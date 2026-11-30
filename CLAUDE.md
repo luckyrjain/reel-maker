@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 4449 tests across 81 files, default run (18 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 4451 tests across 81 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -1591,7 +1591,14 @@ tests/
                               no row at all); a fetcher exception, missing credential, and missing platform
                               fetcher all correctly write zero snapshot rows (extends the file's existing
                               skip-path tests with a row-count assertion)
-  test_compositor.py           31 tests (18 of them need ffmpeg on PATH) — _build_ffmpeg_args no-music/sidechain/no-VO branches, real ffmpeg music-mixing end-to-end, _write_thumbnail_candidates (no ffmpeg — a fake clip object) covering first-candidate-is-original-path, distinct sibling files, short-clip clamping; _build_text_filter text_color — default, a curated color, an uncurated value falling back to default, a filter-graph-injection attempt rejected;
+  test_compositor.py           33 tests (20 of them need ffmpeg on PATH). Every test except the one marked
+                              `full_size_frame` runs at a quarter-size frame (270x480: the autouse _small_frame fixture divides the
+                              shipped compositor.TARGET_W/H, _FONT_SIZE and the import-time _TEXT_Y by four -- never recomputing
+                              them, so a wrong position stays wrong), which, with the one full-size render included, cut the file's run time to about a quarter (76s to 17s, measured back to back); read
+                              sizes as compositor.TARGET_W/H, never a from-import. The marked test renders a captioned two-video
+                              collage at the real 1080x1920 (at 10 fps) and checks size, both halves and that the text sits around 73% of the
+                              height (that test does not cover cropping, exact horizontal placement, still images, voiceover or music; the deselected golden test renders stills and voiceover at full size); another pins the small values and
+                              that no other module-level test function is marked. Coverage: _build_ffmpeg_args no-music/sidechain/no-VO branches, real ffmpeg music-mixing end-to-end, _write_thumbnail_candidates (no ffmpeg — a fake clip object) covering first-candidate-is-original-path, distinct sibling files, short-clip clamping; _build_text_filter text_color — default, a curated color, an uncurated value falling back to default, a filter-graph-injection attempt rejected;
                               _build_text_filter drawtext `%`-expansion fix (Phase 7j) — a pure string-building test
                               asserting `:expansion=none` is always present in the built filter chain, a pure
                               `_escape_drawtext("50% off") == "50% off"` test (the function must no longer
