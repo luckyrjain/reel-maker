@@ -1,4 +1,4 @@
-"""Integration test for composite_cut — the only test that exercises real MoviePy/ffmpeg.
+"""Tests for engine/render/compositor.py, with real MoviePy/ffmpeg where a render is needed.
 
 Added after a live end-to-end run found every rendered video had zero audio
 streams. Root cause: engine/render/compositor.py called `.audio_fadein()` /
@@ -6,9 +6,19 @@ streams. Root cause: engine/render/compositor.py called `.audio_fadein()` /
 (fades are effects: `.with_effects([AudioFadeIn(d), AudioFadeOut(d)])`). The
 AttributeError was swallowed by a bare `except Exception: pass` around the VO
 track builder, so every beat silently rendered with no voiceover, with the
-job still reporting `done`. This test synthesizes a real WAV, renders one
-beat, and asserts the output actually has an audio stream — the assertion
+job still reporting `done`. test_composite_cut_preserves_vo_audio synthesizes a
+real WAV, renders one beat, and asserts the output actually has an audio stream — the assertion
 that would have caught the regression before it shipped.
+
+Frame size: every test here except the one marked `full_size_frame` runs with
+the compositor set to a quarter-size frame (270x480, the `_small_frame` fixture
+below), because encoding 1080x1920 was most of this file's run time. Read sizes
+through `compositor.TARGET_W` / `compositor.TARGET_H`, never a from-import, or a
+test sees the full-size value. Within this file, a bug that only shows at the
+real size (a pixel cap between the two sizes, say) can only be caught by the
+marked test, and only on the code its two-video collage render runs and in what
+it asserts. (tests/test_golden_reel.py, deselected by default, also renders still
+images and voiceover at the real size.)
 """
 import hashlib
 import json
@@ -22,12 +32,98 @@ import soundfile as sf
 from moviepy import AudioFileClip, VideoFileClip
 from PIL import Image
 
+from engine.render import compositor
 from engine.render.compositor import (
-    DEFAULT_TEXT_COLOR, TARGET_H, TARGET_W, _build_beat_clip, _build_collage_clip,
+    DEFAULT_TEXT_COLOR, _build_beat_clip, _build_collage_clip,
     _build_ffmpeg_args, _build_text_filter,
     _write_thumbnail_candidates,
     composite_cut,
 )
+
+_SMALL_SCALE = 4  # 1080x1920 -> 270x480: same 9:16 shape, 1/16 of the pixels
+
+
+@pytest.fixture(autouse=True)
+def _small_frame(request, monkeypatch):
+    """Render at a quarter of the real width and height unless the test is marked
+    `full_size_frame`. _TEXT_Y is computed once at import, so it needs scaling too: left
+    alone, the text would be drawn far below a 480-pixel frame (the frame-comparison test
+    would then fail on its no-text baseline). Each value is the shipped one divided by the
+    scale, never recomputed here, so a wrong position in compositor.py stays wrong."""
+    if request.node.get_closest_marker("full_size_frame"):
+        return
+    for name in ("TARGET_W", "TARGET_H", "_FONT_SIZE", "_TEXT_Y"):
+        monkeypatch.setattr(compositor, name, getattr(compositor, name) // _SMALL_SCALE)
+
+
+def _video_size(path) -> tuple:
+    result = subprocess.run(
+        ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", str(path)],
+        capture_output=True, text=True, timeout=10,
+    )
+    video = next(s for s in json.loads(result.stdout)["streams"] if s.get("codec_type") == "video")
+    return video["width"], video["height"]
+
+
+@pytest.mark.full_size_frame
+def test_composite_cut_renders_at_the_real_frame_size(tmp_path, monkeypatch):
+    """The one render here at the shipped size: a two-video collage beat with burned-in
+    text. It checks the output size, that each colour fills its own side from near the top
+    to near the bottom (at the sampled columns), and which rows the text lands in. It does
+    not check cropping (the sources are solid colours, so any crop looks the same), exact
+    horizontal placement of the halves or the text, or still images, voiceover or music.
+    Rendered at 10 fps: what it checks is spatial, and fewer frames keep it affordable."""
+    assert (compositor.TARGET_W, compositor.TARGET_H) == (1080, 1920)
+    monkeypatch.setattr(compositor, "FPS", 10)
+    red_video = tmp_path / "red.mp4"
+    _make_test_video(red_video, duration_s=1.0, color="red")
+    blue_video = tmp_path / "blue.mp4"
+    _make_test_video(blue_video, duration_s=1.0, color="blue")
+    out = tmp_path / "out.mp4"
+    composite_cut(
+        beats=[{"duration_s": 1.0, "vo_script": "", "on_screen_text": ["FULL SIZE TEXT"]}],
+        beat_video_paths=[[red_video, blue_video]], beat_vo_paths=[None],
+        output_path=out, thumbnail_path=tmp_path / "thumb.jpg",
+    )
+    assert _video_size(out) == (1080, 1920)
+    # both halves fill the frame from near the top to near the bottom
+    for y_frac in (0.05, 0.5, 0.95):
+        _assert_close_to(_sample_pixel(out, 0.5, 0.25, y_frac, tmp_path / "left.png"), (255, 0, 0))
+        _assert_close_to(_sample_pixel(out, 0.5, 0.75, y_frac, tmp_path / "right.png"), (0, 0, 255))
+    # white text pixels exist, and only around 73% of the height. The band is written out
+    # here rather than read from compositor._TEXT_Y, so a _TEXT_Y that moves the text out
+    # of the band fails.
+    _sample_pixel(out, 0.5, 0.0, 0.0, tmp_path / "frame.png")
+    frame = np.asarray(Image.open(tmp_path / "frame.png").convert("RGB"))
+    white_rows = np.flatnonzero((frame > 200).all(axis=2).any(axis=1))
+    assert white_rows.size, "no burned-in text in the rendered frame"
+    assert 0.68 * 1920 <= white_rows.min() and white_rows.max() <= 0.80 * 1920, (
+        f"text rows {white_rows.min()}..{white_rows.max()} are not around 73% of the height"
+    )
+
+
+def test_the_other_tests_render_at_the_small_frame_size(tmp_path):
+    """Guards the speed-up: this fails if the fixture stops reaching a black-frame render
+    (the only path rendered here; video sizing is not checked), or if another module-level
+    test function is decorated full-size (marks on test classes or pytest.param are not
+    looked at).
+    The pinned values are the shipped ones (1080, 1920, 60, 1371) divided by four; the
+    text must also fit inside the frame."""
+    assert (compositor.TARGET_W, compositor.TARGET_H) == (270, 480)
+    assert (compositor._FONT_SIZE, compositor._TEXT_Y) == (15, 342)
+    assert 0 < compositor._TEXT_Y < compositor.TARGET_H - compositor._FONT_SIZE
+    full_size = [
+        name for name, value in globals().items()
+        if name.startswith("test_") and any(m.name == "full_size_frame" for m in getattr(value, "pytestmark", []))
+    ]
+    assert full_size == ["test_composite_cut_renders_at_the_real_frame_size"]
+    out = tmp_path / "out.mp4"
+    composite_cut(
+        beats=[{"duration_s": 1.0, "vo_script": "", "on_screen_text": ["Small"]}],
+        beat_video_paths=[[None]], beat_vo_paths=[None],
+        output_path=out, thumbnail_path=tmp_path / "thumb.jpg",
+    )
+    assert _video_size(out) == (270, 480)
 
 
 def _make_test_video(path, duration_s: float, color: str = "blue") -> None:
@@ -596,14 +692,14 @@ def test_composite_cut_renders_on_screen_text_containing_a_percent_sign(tmp_path
 
 
 def _frame_md5(filter_chain: str | None, duration_s: float, t: float, out_path) -> str:
-    """Render one frame at time `t` on a plain black source at this app's real target
+    """Render one frame at time `t` on a plain black source at the compositor's current
     9:16 dimensions (drawtext's fixed y-position, _TEXT_Y, is computed from TARGET_H and
-    lands off-screen on an arbitrary small test frame -- a 320x240 source would make any
+    lands off-screen on a frame no taller than _TEXT_Y -- a 320x240 source would make any
     frame-comparison test pass vacuously regardless of what the filter did), through
     `filter_chain` if given, and return its content hash. `filter_chain=None` renders the
     plain color source with no drawtext filter at all, as a "definitely no text" baseline
     for proving text was actually drawn, not just that two frames happened to match."""
-    cmd = ["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=black:s={TARGET_W}x{TARGET_H}:d={duration_s}"]
+    cmd = ["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=black:s={compositor.TARGET_W}x{compositor.TARGET_H}:d={duration_s}"]
     if filter_chain:
         cmd += ["-vf", filter_chain]
     cmd += ["-ss", str(t), "-frames:v", "1", "-update", "1", str(out_path)]
@@ -628,8 +724,9 @@ def test_text_filter_percent_expansion_stays_literal_not_expanded(tmp_path):
     app's real 1080x1920 target frame (_TEXT_Y = int(TARGET_H * TEXT_Y_CENTER) - ... =
     1371px down) -- the text landed entirely below the visible 240px-tall test frame, so
     BOTH "frames" were identical plain black regardless of the expansion setting, and the
-    test passed even with :expansion=none removed. Fixed by rendering at this app's real
-    TARGET_W x TARGET_H (matching what `_build_text_filter()`'s `_TEXT_Y` actually assumes)
+    test passed even with :expansion=none removed. Fixed by rendering at the compositor's
+    TARGET_W x TARGET_H (matching what `_build_text_filter()`'s `_TEXT_Y` actually assumes;
+    both are the quarter-size values here, set together by `_small_frame`)
     and by asserting the text-bearing frame differs from a genuinely textless baseline
     frame, so a future off-screen-text regression fails loudly instead of passing quietly."""
     chain = _build_text_filter(
@@ -817,11 +914,11 @@ def test_build_collage_clip_with_one_missing_path_renders_a_black_half(tmp_path)
     with _ReaderTracker() as tracker, ExitStack() as stack:
         clip = _build_collage_clip([red_video, missing], 2.0, stack)
         assert clip.duration == 2.0
-        assert clip.size == (TARGET_W, TARGET_H)
+        assert clip.size == (compositor.TARGET_W, compositor.TARGET_H)
         assert tracker.opened, "the real red_video side should have opened at least one reader"
 
         frame = clip.get_frame(1.0)
-        right_pixel = frame[TARGET_H // 2, int(TARGET_W * 0.75)]
+        right_pixel = frame[compositor.TARGET_H // 2, int(compositor.TARGET_W * 0.75)]
         assert all(c <= 20 for c in right_pixel[:3]), (
             f"missing-path half should render near-black, got {right_pixel}"
         )
