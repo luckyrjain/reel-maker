@@ -137,6 +137,13 @@ def _from_base(node, package):
     return base
 
 
+# How many dotted paths one name may collect through simple aliases (imports are not limited). It is what ends the
+# alias loop: `x = x.a` (a local sharing an imported name) adds a longer path on every pass, and several such lines
+# multiply them. Slots go in the order paths are found (among the paths one assignment adds at once, the one with
+# fewer dots first, then the smaller text), and anything past the limit is invisible to the guards.
+MAX_ALIAS_PATHS = 64
+
+
 def import_bindings(tree, path="<snippet>"):
     """name -> set of dotted paths, from every import in the tree (any scope) and then simple `x = <dotted>` aliases."""
     bindings = collections.defaultdict(set)
@@ -157,16 +164,20 @@ def import_bindings(tree, path="<snippet>"):
                 if alias.name == "*":
                     continue
                 bindings[alias.asname or alias.name].add(f"{base}.{alias.name}" if base else alias.name)
+    aliases = [(node.targets[0].id, node.value) for node in ast.walk(tree)
+               if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)]
     changed = True
     while changed:
         changed = False
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)):
-                paths = dotted(node.value, bindings)
-                name = node.targets[0].id
-                if paths and not paths <= bindings[name]:
-                    bindings[name] |= paths
-                    changed = True
+        for name, value in aliases:
+            paths = dotted(value, bindings)
+            if not paths:
+                continue
+            room = max(0, MAX_ALIAS_PATHS - len(bindings[name]))
+            new = sorted(paths - bindings[name], key=lambda p: (p.count("."), p))[:room]
+            if new:
+                bindings[name].update(new)
+                changed = True
     return bindings
 
 
