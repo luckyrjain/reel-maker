@@ -56,7 +56,14 @@ def _fernet():
     if not key:
         return None
     from cryptography.fernet import Fernet
+    # A key is exactly 44 characters (32 bytes, url-safe base64 with its "=" padding). The length and the strip are
+    # checked here rather than left to cryptography, whose key parsing changed between releases: 51.0.0 stopped
+    # tolerating surrounding whitespace (an env var or docker secret with a trailing newline) and started accepting a
+    # key without its padding.
+    key = key.strip() if isinstance(key, (str, bytes)) else key
     try:
+        if len(key) != 44:
+            raise ValueError("wrong key length")
         return Fernet(key.encode() if isinstance(key, str) else key)
     except ValueError as exc:
         raise ValueError(
