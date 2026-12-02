@@ -27,6 +27,7 @@ Run with `python -m pytest` (a bare `pytest` from a worktree can import the main
 import ast
 import importlib
 import logging
+import signal
 import socket
 import types
 from pathlib import Path
@@ -832,6 +833,74 @@ def test_a_relative_import_resolves_against_the_files_package():
     assert b["safe_fetch"] == {"engine.render.safe_fetch"}
     assert b["fit_image"] == {"engine.render.media_policy.fit_image"}
     assert b["x"] == {"engine.x"}
+
+
+def _bindings_within(seconds, source):
+    """`import_bindings` of `source`, failing instead of hanging the run when it does not finish."""
+    def hung(*_):
+        raise AssertionError("import_bindings did not finish")
+
+    previous = signal.signal(signal.SIGALRM, hung)
+    signal.alarm(seconds)
+    try:
+        return S.import_bindings(S.parse(source, "api/x.py"), "api/x.py")
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+@pytest.mark.parametrize("lines", [1, 12], ids=["one self-alias", "twelve self-aliases"])
+def test_import_bindings_ends_when_a_local_shares_an_imported_name(lines):
+    """`status = job.status; status = status.value` beside `from fastapi import status` used to loop forever, and
+    a limit on path length alone still took exponential time with several such lines."""
+    source = "from fastapi import status\ndef f(job):\n    status = job.status\n" + "".join(
+        f"    status = status.a{i}\n" for i in range(lines))
+    assert S.MAX_ALIAS_PATHS == 64  # the number the spec and CLAUDE.md state
+    paths = _bindings_within(10, source)["status"]
+    assert "fastapi.status.a0" in paths
+    assert len(paths) == S.MAX_ALIAS_PATHS
+
+
+def test_import_bindings_keeps_long_and_repeated_aliases_whole():
+    """The limit is on how many paths a name collects, never on how long one is."""
+    source = ("import api.oauth\n"
+              "deep = api.oauth.m1.m2.m3.m4.m5.m6.m7.m8\nreached = deep.httpx\n"
+              + "".join(f"many = api.oauth.n{i}\n" for i in range(8)))
+    b = _bindings_within(10, source)
+    assert b["reached"] == {"api.oauth.m1.m2.m3.m4.m5.m6.m7.m8.httpx"}
+    assert b["many"] == {f"api.oauth.n{i}" for i in range(8)}
+
+
+def test_import_bindings_does_not_limit_imports_and_aliases_add_nothing_past_the_limit():
+    n = S.MAX_ALIAS_PATHS + 6
+    imports = "".join(f"import m{i}.shared as x\n" for i in range(n))
+    from_imports = "".join(f"from f{i} import shared as x\n" for i in range(n))
+    paths = _bindings_within(10, imports + from_imports + "x = x.more\n")["x"]
+    assert paths == {f"m{i}.shared" for i in range(n)} | {f"f{i}.shared" for i in range(n)}
+
+
+def test_import_bindings_keeps_the_shorter_path_at_the_limit():
+    """One slot is left and ten paths compete for it. "Shorter" means fewer dots, not fewer characters: the winner
+    has the fewest dots and the most characters, so ordering by text length, by text, or not at all picks another.
+    Among paths with equal dots the smaller text wins."""
+    winner = "api.oauth." + "z" * 20
+    losers = [f"api.oauth.{c}.b.c" for c in "abcdefghi"]
+    source = ("import api.oauth\n"
+              + "".join(f"source = {p}\n" for p in [winner, *losers])
+              + "".join(f"full = api.oauth.n{i}\n" for i in range(S.MAX_ALIAS_PATHS - 1))
+              + "full = source\n")
+    full = _bindings_within(10, source)["full"]
+    assert len(full) == S.MAX_ALIAS_PATHS
+    assert winner in full and not set(losers) & full
+    # equal dots: the text decides, so the result does not depend on set order (hash seed)
+    tied = [f"api.oauth.{c}" for c in "zyxwvutsrqponmlkjihgfedcba"]
+    source = ("import api.oauth\n"
+              + "".join(f"source = {p}\n" for p in tied)
+              + "".join(f"full = api.oauth.n{i}\n" for i in range(S.MAX_ALIAS_PATHS - 1))
+              + "full = source\n")
+    full = _bindings_within(10, source)["full"]
+    assert len(full) == S.MAX_ALIAS_PATHS
+    assert "api.oauth.a" in full and not {f"api.oauth.{c}" for c in "bcdefghijklmnopqrstuvwxyz"} & full
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════

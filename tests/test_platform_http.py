@@ -22,6 +22,7 @@ import copy
 import dataclasses
 import functools
 import inspect
+import itertools
 import re
 import socket
 import urllib.parse
@@ -815,6 +816,180 @@ def test_guard_runs_before_the_request_and_checks_every_pair(verb, bind):
     assert len(bind.calls) == 1
 
 
+# ── every rule beside every other argument ─────────────────────────────────────────────────────────
+# A rule must not switch off because another argument is present. Each rejection in RULES is repeated
+# beside every valid combination of OTHER_ARGUMENTS (and the bare call), on every verb it applies to.
+# server_supplied_url=True changes which rules apply, so it is not one of those arguments: SERVER_RULES
+# repeats the rules that hold with it, beside the arguments the real upload call sends.
+
+OTHER_ARGUMENTS = {
+    "bearer": "tok",
+    "headers": {"X-A": "1"},
+    "params": {"fields": "id"},
+    "data": {"a": "b"},
+    "json": {"a": 1},
+    "content": b"raw",
+    "timeout": platform_http.UPLOAD_TIMEOUT_S,
+}
+# What may legitimately accompany server_supplied_url=True: the shape of the one real upload call.
+SERVER_ARGUMENTS = {
+    "headers": {"Content-Type": "video/mp4", "Content-Length": "3"},
+    "content": b"abc",
+    "timeout": platform_http.UPLOAD_TIMEOUT_S,
+}
+BODY_ARGUMENTS = {"data", "json", "content"}
+
+
+def combinations_of(arguments, verb, rule):
+    """Every subset of `arguments` that can sit beside `rule`. An argument the rule itself sets is left
+    out, except mapping headers, which are merged so the other headers stay present."""
+    free = [name for name in arguments
+            if (name not in rule or (name == "headers" and isinstance(rule[name], dict)))
+            and not (verb == "get" and name in BODY_ARGUMENTS)]
+    for size in range(len(free) + 1):
+        for chosen in itertools.combinations(free, size):
+            others = {name: arguments[name] for name in chosen}
+            merged = {**others, **rule}
+            if "headers" in others and "headers" in rule:
+                merged["headers"] = {**others["headers"], **rule["headers"]}
+            yield others, merged
+
+
+_SECRET = "secret-named query parameter (accesstoken)"
+_BEARER_FORMAT = "bearer must be a non-empty str"
+RULES = {
+    "secret in url": ({"url": f"{URL}?access_token=v"}, ValueError, _SECRET),
+    "secret in url, harmless params": ({"url": f"{URL}?access_token=v", "params": {"fields": "id"}},
+                                       ValueError, _SECRET),
+    "secret in params": ({"params": {"access_token": "v"}}, ValueError, _SECRET),
+    "secret in params, harmless url query": ({"url": f"{URL}?fields=id", "params": {"access_token": "v"}},
+                                             ValueError, _SECRET),
+    "name encoded too many times": ({"params": {layered("access_token", 9): "v"}}, ValueError,
+                                    "encoded too many times"),
+    "userinfo": ({"url": "https://user:pw@api.example/x"}, ValueError, "userinfo"),
+    "padded url": ({"url": f"{URL} "}, ValueError, "unparseable URL"),
+    "unparseable url": ({"url": "https://[bad"}, ValueError, "unparseable URL"),
+    "unparseable params": ({"params": [("a",)]}, ValueError, "unparseable params"),
+    "bytes params key": ({"params": {b"fields": "v"}}, ValueError, "unparseable params"),
+    "url not a str": ({"url": 5}, TypeError, "url must be a str"),
+    "headers not a mapping": ({"headers": [("X-B", "v")]}, TypeError, "headers must be a mapping"),
+    "header value not a str": ({"headers": {"X-B": 5}}, TypeError, "headers must be a mapping"),
+    "header name": ({"headers": {"Bad Name": "v"}}, ValueError, "invalid header name"),
+    "header value": ({"headers": {"X-B": "a\r\nb"}}, ValueError, "invalid header value"),
+    "params type": ({"params": {1, 2}}, TypeError, "unsupported type"),
+    "timeout type": ({"timeout": True}, TypeError, "timeout must be a number"),
+    "timeout range": ({"timeout": 0}, ValueError, "timeout must be greater than 0"),
+    "bearer none": ({"bearer": None}, ValueError, _BEARER_FORMAT),
+    "bearer with a newline": ({"bearer": "a\nb"}, ValueError, _BEARER_FORMAT),
+    "bearer over http": ({"bearer": "tok", "url": "http://api.example/x"}, ValueError,
+                         "bearer requires an https URL"),
+    "bearer and Authorization": ({"bearer": "tok", "headers": {"authorization": "v"}}, ValueError,
+                                 "already carry Authorization"),
+    # A check with several conditions needs a value for each: one value alone leaves the others free to be
+    # switched off.
+    "url padded in front": ({"url": f" {URL}"}, ValueError, "unparseable URL"),
+    "userinfo without a password": ({"url": "https://user@api.example/x"}, ValueError, "userinfo"),
+    "url name encoded too many times": ({"url": f"{URL}?{layered('access_token', 9)}=v"}, ValueError,
+                                        "encoded too many times"),
+    "secret in str params": ({"params": "access_token=v"}, ValueError, _SECRET),
+    "secret in bytes params": ({"params": b"access_token=v"}, ValueError, _SECRET),
+    "secret in list params": ({"params": [("access_token", "v")]}, ValueError, _SECRET),
+    "timeout over the cap": ({"timeout": 3601}, ValueError, "timeout must be greater than 0"),
+    "timeout infinite": ({"timeout": float("inf")}, ValueError, "timeout must be greater than 0"),
+    "timeout negative": ({"timeout": -1}, ValueError, "timeout must be greater than 0"),
+    "bearer empty": ({"bearer": ""}, ValueError, _BEARER_FORMAT),
+    "bearer not a str": ({"bearer": 5}, ValueError, _BEARER_FORMAT),
+    "bearer over another scheme": ({"bearer": "tok", "url": "ftp://api.example/x"}, ValueError,
+                                   "bearer requires an https URL"),
+    "header name not a str": ({"headers": {5: "v"}}, TypeError, "headers must be a mapping"),
+    "timeout not a number": ({"timeout": "30"}, TypeError, "timeout must be a number"),
+}
+# Arguments that cannot sit beside a rule because they change which rule rejects first: with a bearer, a URL
+# padded in front fails the https rule.
+CANNOT_ACCOMPANY = {"url padded in front": {"bearer"}}
+
+
+@pytest.mark.parametrize("verb", VERBS)
+@pytest.mark.parametrize("label", RULES)
+def test_rule_holds_beside_every_other_argument(label, verb, bind):
+    rule, exc_type, fragment = RULES[label]
+    arguments = {n: v for n, v in OTHER_ARGUMENTS.items() if n not in CANNOT_ACCOMPANY.get(label, ())}
+    for others, kwargs in combinations_of(arguments, verb, rule):
+        exc = reject(bind, verb, exc_type, **kwargs)
+        assert fragment in str(exc), f"{sorted(others)}: {exc}"
+
+
+SERVER_RULES = {
+    "params": ({"params": {"a": "1"}}, ValueError, "params not allowed with a server-supplied URL"),
+    "empty params": ({"params": {}}, ValueError, "params not allowed with a server-supplied URL"),
+    "data": ({"data": {"a": "b"}}, ValueError, "only content="),
+    "json": ({"json": {"a": 1}}, ValueError, "only content="),
+    "authorization header": ({"headers": {"Authorization": "v"}}, ValueError, "header not allowed"),
+    "cookie header": ({"headers": {"Cookie": "v"}}, ValueError, "header not allowed"),
+    "api key header": ({"headers": {"X-Goog-Api-Key": "v"}}, ValueError, "header not allowed"),
+    "duplicate header": ({"headers": {"Content-Type": "a/b", "content-type": "c/d"}}, ValueError,
+                         "header not allowed"),
+    "bearer": ({"bearer": "tok"}, ValueError, "bearer is not allowed with a server-supplied URL"),
+    "flag not a bool": ({"server_supplied_url": "yes"}, TypeError, "server_supplied_url must be a bool"),
+    "flag zero": ({"server_supplied_url": 0}, TypeError, "server_supplied_url must be a bool"),
+    "flag None": ({"server_supplied_url": None}, TypeError, "server_supplied_url must be a bool"),
+    "empty data": ({"data": {}}, ValueError, "only content="),
+    "empty json": ({"json": {}}, ValueError, "only content="),
+}
+# Every rule of RULES that the flag does not replace holds for a server-supplied URL too. Left out are the rules the
+# flag replaces: the secret-name scans of the URL's query and of params, the params-only rules, the URL-name decode
+# limit and the bearer rules about https and Authorization (the flag refuses params and bearer outright, above).
+# Rules that run before that refusal (params type, a bad bearer value) stay in the list.
+STILL_APPLYING = (
+    "userinfo", "padded url", "unparseable url", "url not a str", "headers not a mapping",
+    "header value not a str", "header name", "header value", "params type", "timeout type", "timeout range",
+    "bearer none", "bearer with a newline", "bearer empty", "bearer not a str",
+    "userinfo without a password", "timeout over the cap", "timeout infinite", "timeout negative",
+    "url padded in front", "header name not a str", "timeout not a number",
+)
+SERVER_RULES.update({label: RULES[label] for label in STILL_APPLYING})
+
+
+@pytest.mark.parametrize("label", SERVER_RULES)
+def test_server_supplied_rule_holds_beside_the_upload_arguments(label, bind):
+    rule, exc_type, fragment = SERVER_RULES[label]
+    rule = {"server_supplied_url": True, **rule}
+    for others, kwargs in combinations_of(SERVER_ARGUMENTS, "put", rule):
+        exc = reject(bind, "put", exc_type, **kwargs)
+        assert fragment in str(exc), f"{sorted(others)}: {exc}"
+
+
+def _forwarded(supplied):
+    """What httpx must receive for these arguments (the flag itself is not passed on)."""
+    expected = {n: v for n, v in supplied.items() if n not in ("bearer", "server_supplied_url")}
+    if "bearer" in supplied:
+        expected["headers"] = {"Authorization": f"Bearer {supplied['bearer']}", **supplied.get("headers", {})}
+    expected["timeout"] = supplied.get("timeout", platform_http.DEFAULT_TIMEOUT_S)
+    return expected
+
+
+@pytest.mark.parametrize("verb, arguments, extra", [
+    pytest.param(verb, OTHER_ARGUMENTS, {}, id=verb) for verb in VERBS
+] + [pytest.param("put", SERVER_ARGUMENTS, {"server_supplied_url": True}, id="put-server-supplied")])
+def test_valid_combinations_are_sent_and_an_error_status_raises(verb, arguments, extra, monkeypatch):
+    # the control for the two tests above (every combination is itself accepted), and the status check
+    # must not depend on which arguments are there either
+    for status in (200, 302, 308, 404, 500):
+        recorder = BindRecorder(monkeypatch, status=status)
+        sent = 0
+        for _, kwargs in combinations_of(arguments, verb, extra):
+            recorder.calls.clear()
+            if status == 200:
+                call(verb, **kwargs)
+            else:
+                with pytest.raises(httpx.HTTPStatusError):
+                    call(verb, **kwargs)
+            sent += 1
+            assert recorder.kwargs == _forwarded(kwargs), kwargs
+        assert sent == 2 ** len([n for n in arguments if not (verb == "get" and n in BODY_ARGUMENTS)])
+
+
+
 def test_normalise_fixpoint():
     for raw, expected in [
         ("access_token", "accesstoken"), ("Access-Token", "accesstoken"), ("accessToken", "accesstoken"),
@@ -917,6 +1092,10 @@ def test_unparseable_params_real_smokes(verb, bind):
     for params in ([("a",)], {_BadKey(): "v"}, [(_BadKey(), "v")], b"\xff=1", b"a=\xc3\xa9", b"\x80"):
         exc = reject(bind, verb, ValueError, params=params)
         _assert_replacement(exc, PARAMS_MESSAGE)
+    # an unsupported type is a TypeError even when it is empty or zero (not an "unparseable params" ValueError)
+    for params in (0, False, 0.0, set(), frozenset()):
+        exc = reject(bind, verb, TypeError, params=params)
+        assert "unsupported type" in str(exc)
 
 
 BYTES_KEY_PARAMS = [

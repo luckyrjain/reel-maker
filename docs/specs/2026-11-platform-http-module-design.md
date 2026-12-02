@@ -150,8 +150,9 @@ imports `json` (the `json=` parameter shadows the stdlib name inside `post`/`put
    stay at the call sites.
 7. **Input validation, before any request.** `TypeError` for: a `url` that is not a `str` (not `bytes`, not `httpx.URL`; the
    message never echoes the object, whose `repr` can carry userinfo); `headers` that is not a `Mapping[str, str]`; a
-   `params` that is not `None`, a `Mapping`, an `httpx.QueryParams`, a list/tuple of pairs, a `str` or `bytes`; a `timeout`
-   that is not a number (R8). `ValueError` for a `timeout` outside R8's range, for a header name that is not an RFC 7230
+   `params` that is not `None`, a `Mapping`, an `httpx.QueryParams`, a list or tuple, a `str` or `bytes`; a `timeout`
+   that is not a number (R8). `ValueError` for a list or tuple of `params` that `httpx.QueryParams` cannot parse (the
+   guard raises `unparseable params`), for a `timeout` outside R8's range, for a header name that is not an RFC 7230
    token, and for a header value that does not `fullmatch` `[\x21-\x7e]([\x20-\x7e\t]*[\x21-\x7e])?` (so CR, LF, NUL, `\x0b`,
    DEL, non-ASCII, leading/trailing whitespace and the empty string are rejected: h11 would echo the whole value in its error
    text, which reaches `job.error`; a non-ASCII header value is rejected on purpose, no site sends one). **No message raised
@@ -207,7 +208,7 @@ import platform_http` and called as `platform_http.get(...)` (module attribute, 
   (d) Outside `ALLOWED_REQUEST`, two indirections fail too: `httpx` taken from another module (`from api.oauth import httpx`, `oauth.httpx`, `api.oauth.httpx`, or any star import of an `api`/`engine`/`worker` module or a relative one, which can re-export it) and `httpx` used as a value rather than as `httpx.<name>` (an annotated or tuple assignment, a walrus, an argument default, passing it on). Non-vacuity on the real tree, outside the three allowed files: the only `httpx` names used are `QueryParams`
   (`api/oauth.py`), `TransportError` and `HTTPStatusError` (`worker/tasks/common.py`); `youtube.py`, `instagram.py` and
   `metrics.py` use none; and the three allowed files do use request-capable names.
-- **PH-G2 module-attribute access.** The module is reached only through its own import: a from-import of the name `platform_http` out of any module but `api`, a `.platform_http` attribute that does not resolve to `api.platform_http`, and a use in a file that never imports it (`import api.config` then `api.platform_http.post`) are failures, because PH-G4's caller list is built from imports. In production code `api.platform_http` is imported only as a module (`from api import
+- **PH-G2 module-attribute access.** The module is reached only through its own import: a from-import of the name `platform_http` out of any module but `api`, a `.platform_http` attribute on a base that resolves to some other dotted path (`oauth.platform_http`), and a use in a file that never imports it (`import api.config` then `api.platform_http.post`) are failures, because PH-G4's caller list is built from imports. PH-G2 does not see an attribute on a base it cannot resolve (a parameter, `self.x`, a call result), nor a name brought in by a star import: PH-G1 fails a first-party star import everywhere except the three `ALLOWED_REQUEST` files, so there neither guard reports it. In production code `api.platform_http` is imported only as a module (`from api import
   platform_http`, `import api.platform_http`, with or without `as`), never `from api.platform_http import get/post/put/...`;
   its functions are used only as the callee of an attribute call (a capture such as `x = platform_http.get`, a tuple-unpacking
   or conditional alias is a failure), and `DEFAULT_TIMEOUT_S`/`UPLOAD_TIMEOUT_S` only as reads inside a function (one
@@ -319,7 +320,7 @@ import platform_http` and called as `platform_http.get(...)` (module attribute, 
   `/me/accounts` JSON) and 5 (`credentials.py:85` assigns `long_lived.get("access_token", access_token)`, so a JSON `null`
   from the long-lived exchange reaches `discover_account(None)`). Both outcomes are non-retried failures and `_pull_one` and
   the credentials router catch the error either way, but the exception class and `job.error` text differ (`ValueError`, not
-  `HTTPStatusError`); (c) a wrong-typed `url`, `headers`, `params` or `timeout` raises `TypeError`; a `timeout` outside `0 < t <= 3600`, a header name that is not an RFC 7230 token and a header value with CR/LF/NUL/`\x0b`/DEL/non-ASCII, leading or trailing whitespace or empty raise `ValueError` (no site passes one).
+  `HTTPStatusError`); (c) a wrong-typed `url`, `headers`, `params` or `timeout` raises `TypeError` (a list or tuple of `params` that `httpx.QueryParams` cannot parse raises `ValueError`); a `timeout` outside `0 < t <= 3600`, a header name that is not an RFC 7230 token and a header value with CR/LF/NUL/`\x0b`/DEL/non-ASCII, leading or trailing whitespace or empty raise `ValueError` (no site passes one).
 - Not changed: timeouts (30 and 300), redirects (not followed), call order, per-cut isolation in `pull_publish_metrics`, the
   `record_stage` composition in `youtube.py` and `metrics.py`.
 
@@ -371,7 +372,7 @@ files) makes `httpx.request`, `socket.socket.connect`, `socket.socket.connect_ex
 bypasses the patched functions fails even where production code swallows the `AssertionError` (`_upload_captions`'s
 best-effort `except Exception`, `_pull_one`'s per-cut handler) instead of reaching the network. The new files patch only
 literal targets or use `monkeypatch.setattr(httpx, ...)`, because `tests/test_module_seams.py` G1 walks every test file and
-fails a `patch(...)` whose target it cannot resolve. The guard is a plain generator `network_guard() -> Iterator[list]` (it installs the patches, yields the recording list and, on resumption, restores them in a `finally` and then asserts the list empty; its patches raise and record to their own list, never chaining to an outer guard, so the control can nest under the autouse one); the autouse fixture only wraps it. A control test drives it by hand: `gen = network_guard(); blocked = next(gen)`, triggers a blocked call and swallows the `AssertionError` as production code would, asserts `blocked` is non-empty, then `with pytest.raises(AssertionError): next(gen)` and asserts, with `is`, that `socket.getaddrinfo`, `socket.socket.connect`, `connect_ex` and `httpx.request` are back to the values they had before the first `next(gen)` (the control calls `gen.close()` in a `finally` if it fails earlier) (so the recording, the teardown assertion and the restoration are killed: M137, M164). The list is cleared in place, never rebound. For each row the **full literal wire request** is asserted from the
+fails a `patch(...)` whose target it cannot resolve. The guard is a plain generator `network_guard() -> Iterator[list]` (it installs the patches, yields the recording list and, on resumption, restores them in a `finally` and then asserts the list empty; its patches raise and record to their own list, never chaining to an outer guard, so the control can nest under the autouse one); the autouse fixture only wraps it. A control test drives it by hand: `gen = network_guard(); blocked = next(gen)`, triggers a blocked call and swallows the `AssertionError` as production code would, asserts `blocked` is non-empty, then `with pytest.raises(AssertionError): next(gen)` and asserts, with `is`, that `socket.getaddrinfo`, `socket.socket.connect`, `connect_ex` and `httpx.request` are back to the values they had before the first `next(gen)` (the control calls `gen.close()` in a `finally` if it fails earlier) (so the recording, the teardown assertion and the restoration are killed: M137, M164). The guard only appends to that list and never rebinds it. For each row the **full literal wire request** is asserted from the
 handler: method; full URL including the query string (compared through `request.url.params`, so encodings such as
 `part=snippet%2Cstatus` do not matter); the caller-supplied headers by name and value (`Authorization`, `Content-Type`,
 `X-Upload-Content-Type`, `X-Upload-Content-Length`, `Content-Length`; **no Authorization at all for site 9**), their relative
@@ -466,7 +467,7 @@ Equivalent mutants are named as such in §10 with the reason, not silently dropp
   `HTTPStatusError.__str__` includes that path (not secret). An id containing `?` followed by a secret-named pair (for
   example `?access_token=`) makes the guard raise `ValueError` (fail loud, a new exception class at those sites); `?x=1` or
   an `@` in the path is accepted (PH-G3), an id at the very end of the URL (sites 6 and 11) with trailing whitespace makes the guard raise `unparseable URL` before the request (interior whitespace, at sites 10, 12 and 14, is accepted), and an id cannot change the host because the host prefix is a constant.
-- **PH-G4 and the caller list.** A fifth caller module of `platform_http` is picked up automatically (PH-G4's list is derived from PH-G2's walk) and fails the "equals the pinned four" assertion until it is deliberately added; a module that bypasses `platform_http` is blocked by PH-G1 from using raw `httpx`. PH-G1/G2/G4 are AST tripwires, not proofs: they do not see `importlib`, `__import__`, `sys.modules["httpx"]`, `globals()["httpx"]`, a dynamically built module name, or a module reached by name through another object (`getattr(oauth, "httpx")`, `vars(oauth)["httpx"]`, a parameter that holds `oauth` and is then used as `m.httpx`). `getattr(httpx, "post")` itself fails PH-G1(d), which flags `httpx` used as a value. Same limit as C3's G-C.
+- **PH-G4 and the caller list.** A fifth caller module of `platform_http` is picked up automatically (PH-G4's list is derived from PH-G2's walk) and fails the "equals the pinned four" assertion until it is deliberately added; a module that bypasses `platform_http` is blocked by PH-G1 from using raw `httpx`. PH-G1/G2/G4 are AST tripwires, not proofs: they do not see `importlib`, `__import__`, `sys.modules["httpx"]`, `globals()["httpx"]`, a dynamically built module name, or a module reached by name through another object (`getattr(oauth, "httpx")`, `vars(oauth)["httpx"]`, a parameter that holds `oauth` and is then used as `m.httpx`). `getattr(httpx, "post")` itself fails PH-G1(d), which flags `httpx` used as a value. In the three `ALLOWED_REQUEST` files a star import that brings in `platform_http` is reported by neither PH-G1 nor PH-G2. In the alias resolution behind these guards (`import_bindings`), once a name has 64 dotted paths (imported ones counted) simple assignments add no more. Paths take slots in the order they are found (among those one assignment adds at once, the shorter first), so even a short path found late is invisible. The most any name collects in the repository today is 4. Same limit as C3's G-C.
 - **Third-party error text.** The "no message raised by the module contains caller text" claim covers only messages the module raises. What httpx, h11 or the stdlib raise on input that passes the module's validation is outside it: an `httpx.InvalidURL` quoting a bad port, a `UnicodeEncodeError` naming a lone surrogate in `data`, `params` values or the URL path. None carries a stored credential at today's sites, and the guard rejects the header and bearer shapes h11 would echo.
 - **Non-ASCII header values** (for example `filename="café.mp4"`) are rejected on purpose; no site sends one.
 - **Sites 10 and 12 send `access_token` in a form body**, which Meta also accepts as a bearer header. A body is not a URL,
@@ -950,3 +951,113 @@ an implementer's report):
   section 5 left rejected `params` out of the deltas. All fixed in one follow-up commit. A replay of 16 mutants aimed at
   these fixes killed all 16 (one survived the first run and got a control), and the 25 round-2 mutants were killed again.
   A further round runs on the fixed code; its result is recorded in the pull request.
+- **Code review round 4** (four fresh personas on `1b49607..5fe05fe`, the code that was squash-merged as `75d0d30`; the
+  pull request was merged while it ran; the test-quality and documentation reviews stopped at a session restart and were
+  run again afterwards): security found nothing; correctness found no defect in the diff and one nit in the unchanged
+  `tests/_seam_ast.py` (`import_bindings` never returned on `x = x.a` where `x` is also an imported name); documentation
+  found 3 nits (the PH-G2 description claimed more than the guard sees, the exception type for a malformed `params` list,
+  and a "cleared in place" claim about the network guard); test quality found 1 major and 1 minor test gap and no
+  production bug: the guard's secret-name rejections were never tested beside `bearer=`, `data=` or `json=`, and invalid
+  header names and values never beside a bearer, so switching off the secret-name check for every `bearer=` call passed
+  the whole suite. Fixed on a follow-up branch: 27 cases that repeat the rejections
+  beside `bearer`, `headers`, `timeout`, `data`, `json` and `content` (and header validation beside a bearer), a limit in
+  `import_bindings` so that it ends, with its tests, and the three doc corrections. The 7 mutants the reviewer reported
+  and 3 more of the same kind were all killed.
+- **Code review round 5** (four fresh personas on the round-4 fixes): no blocker and no production bug; security 2 nits,
+  correctness 1 minor and 1 nit, documentation 1 minor and 1 nit, test quality 2 major, 1 minor and 1 nit.
+  - Test quality: the round-4 fix had repeated only the secret-name rejection (and two header cases) beside other
+    arguments. The server-supplied-URL refusals, the `bearer=` rules, header validation and the status check could still
+    be switched off by another argument with the suite green. The 27 round-4 cases were replaced by a matrix (as it stood
+    at this round: 22 rejection rules beside every valid combination of seven other arguments on every verb, 12
+    server-supplied-URL rules beside every combination of the upload call's arguments, and a send/error-status control).
+  - The first version of the loop fix limited the length of an alias path: an alias longer than that was dropped, which
+    two guards would have missed (no repository file comes close); several self-assignments still took exponential time;
+    and the comment gave a wrong reason for the number. It now limits how many paths one name collects (64, imports
+    counted; shorter first only among the paths one assignment adds), with no limit on length; old and new
+    `import_bindings` give the same result on all 173 Python files.
+  - Documentation: this section first said the whole guard could be switched off for `bearer=` calls without a failing
+    test (it could not: only the secret-name check), and rule 7 contradicted itself about lists of `params`.
+  - A further round runs on the fixed code; its result is recorded in the pull request.
+- **Code review round 6** (four fresh personas on the round-5 fixes): no blocker and no production bug; security 1 minor
+  and 1 nit, correctness 1 minor and 1 nit, test quality 1 minor and 1 nit, documentation 2 major, 2 minor and 3 nit.
+  - Tests: most of the rules that still apply to a server-supplied URL were not tested with the flag, and the status
+    check was only repeated with a 500. Every rule of the first matrix that the flag does not replace is now also in the
+    server-supplied matrix (23 rules), and the control repeats each combination with 302, 308, 404 and 500.
+  - Documentation, major: the round-5 outcome was misstated in `CLAUDE.md`, and the systematic mutation run recorded for
+    round 5 was wrong. Its follow-up script rewrote the module in a way that always failed a source-reading guard
+    (PH-G5), so every run of the full files looked like a kill; it had no run on unbroken code to show that.
+  - The run was redone, starting with controls (the instrumented module with nothing disabled passes both selections) and
+    leaving the source-reading `PH-G` tests out of the full-file selection. Steps: each `if` that raises or returns (two of them only return
+    early and reject nothing) in the module's checking functions, including the two in the secret-name matcher, and the three
+    `raise_for_status()` calls (27; the `except` handlers of the guard are not among them). Each was disabled whenever one
+    of the seven other arguments, or `server_supplied_url=True`, is given: 216 mutants. The matrix and its control kill
+    173; the rest of the two platform test files kill 4 more; 39 survive. Of those, 8 change the `params is None` early
+    return, which rejects nothing; 5 cannot happen (`get` takes no body, and `get` and `post` take no
+    `server_supplied_url`); 1 never fires (the flag-type check with the flag `True`); and in 25 the call is still
+    rejected by another rule or cannot reach the step with the flag set (in the mutant with the flag-type check removed, a falsy non-bool flag such as `0` behaves as without the flag, so
+    its URL is scanned; the real module raises `TypeError` for it).
+  - The documentation review reported that all 26 mutants in the round-5 test review's three scripts are killed by the
+    round-5 fixes.
+  - Smaller corrections: the alias limit's ordering and what it counts, how much the matrix covers, and a `CLAUDE.md`
+    sentence about PH-G2.
+  - A further round runs on the fixed code; its result is recorded in the pull request.
+- **Code review round 7** (four fresh personas on the round-6 fixes): security and correctness found nothing;
+  documentation 2 nits (the description of the mutated steps above, and a `CLAUDE.md` sentence about star imports), and
+  it reran the 216-mutant run with the same result; test quality 1 minor. No production bug.
+  - Test quality: a check with several conditions was exercised by one value, so one half could be switched off by
+    another argument. The timeout's upper bound was one: a change letting a request with a body ask for any timeout
+    passed both platform test files. Rows were added for the further values that sweep split out (both matrices then had 34 rules; a URL
+    padded in front cannot sit beside a bearer, which rejects it first), the control now also compares what `httpx`
+    receives with what was supplied, and a test pins that the alias limit does not apply to imports. The reviewer's
+    sweep, which splits 12 such conditions and disables one half per accompanying argument, was run in full (96 mutants,
+    37 of which it had not finished), after passing its control: the matrix and its control kill 84, and none of the 12
+    survivors lets a call through that the module rejects, apart from, in the mutant with the flag-type check removed, a
+    falsy non-bool flag beside another argument, which behaves as without the flag (so the URL is scanned; the real
+    module raises `TypeError` for such a flag).
+  - A further round runs on the fixed code; its result is recorded in the pull request.
+- **Code review round 8** (four fresh personas on the round-7 fixes): security, correctness and test quality found
+  nothing (the test-quality review ran 43 new mutants); documentation 1 minor. No production bug.
+  - Two checks with two conditions each still had a value for only one: the timeout type (so a change letting a
+    non-number through beside another argument went unnoticed) and the header name type. They had been left out because
+    round 7 listed the conditions by hand. A row was added for each (both matrices now have 36 rules).
+  - The conditions were then listed from the syntax tree instead: every operand of every `and`/`or`, and each side of
+    the chained timeout comparison, in an `if` test of the module (19). Each was neutralised unconditionally and beside
+    each accompanying argument (171 mutants, after a passing control): the matrix and its control kill 126, the rest of
+    the two files 0 more, and 45 survive. 27 are the URL-padding check, whose three operands are redundant with each
+    other (`str.strip` and `str.isspace` agree on every character); 2 neutralise an operand that the accompanying
+    argument already makes true; and in the other 16 another rule still rejects the same call.
+  - A further round runs on the fixed code; its result is recorded in the pull request.
+- **Code review round 9** (four fresh personas on the round-8 fixes): security, correctness and test quality found
+  nothing (the test-quality review ran 14 mutants, 12 killed; the two survivors cannot let a call through: an unsupported
+  falsy `params` value is still refused, as `ValueError` instead of `TypeError`, and a harmless header name added to the
+  upload allowlist is a tailored widening); documentation 1 nit, a comment above `STILL_APPLYING` that named the wrong
+  rules as left out. No production bug. The comment was corrected; a round on that fix is recorded in the pull request.
+- **Code review round 10** (four fresh personas on the round-9 fix): security and correctness found nothing (correctness
+  compared the old and new `import_bindings` on 1200 random snippets: the old one hung on 139, none differed); documentation
+  1 optional nit; test quality 2 nits. No production bug; the test-quality review ran 78 mutants of the module and the alias
+  loop, and none that survived lets a call through that the module rejects.
+  - Documentation: the `test_module_seams.py` entry in `CLAUDE.md` did not say what the five added tests are. It does now.
+  - Test quality: the alias-limit tests used `MAX_ALIAS_PATHS` as both input and expected value, so changing the constant
+    passed; the literal 64 is now asserted. The shorter-path test had two candidates for one slot, so a missing sort
+    passed on some hash seeds and ordering by text length passed always; it now has ten candidates, the winner having the
+    fewest dots and the most characters. Ordering by text length, by text and not at all each fail it on four hash seeds.
+- **Code review round 11** (four fresh personas on the round-10 fixes; the first test-quality run died on an API error and
+  was repeated): security and correctness found nothing; documentation 2 nits (a total labelled as current when it was
+  the figure at the #56 merge; the round 8 summary did not say who found its minor); test quality 2 nits after about 100
+  mutants of the module and 15 of the alias loop (none lets a call through that the module rejects). No production bug.
+  - Test quality: the sort key's text tie-break was not pinned (dropping it passed on all 12 hash seeds tried), and an
+    unsupported but empty `params` (`0`, `False`, `set()`) was refused with the right exception only by accident of
+    which check ran first. The shorter-path test now also has 26 equal-dot candidates for one slot, and the params
+    smoke test asserts `TypeError` for five empty unsupported values. The first mutant now fails on every hash seed tried (3), the
+    second (`if params and not isinstance(...)`) fails 3 tests.
+- **Code review round 12** (four fresh personas on the round-11 fixes): correctness found nothing; security 1 doc nit,
+  documentation 3 nits, test quality 1 nit (about 90 module mutants and 16 alias-loop mutants; every survivor that
+  matters is equivalent, none lets a call through that the module rejects). No production bug.
+  - Documentation: two bullets above described a falsy non-bool `server_supplied_url` as if the real module treated it
+    like `False`; they described the mutant with the flag-type check removed (the real module raises `TypeError`) and
+    now say so. A `CLAUDE.md` sentence had no verb, a comment said "shorter" for "fewer dots, then smaller text", and
+    "3 hash seeds" read as a limit.
+  - Test quality: only the `import X as y` form of "imports are not limited" was pinned; the test now also has 70
+    `from fN import shared as x` lines, and a mutant limiting that branch to 64 paths fails it. Not pinned, and not a
+    finding: a secret key deep in a very long query or params (a truncating scan would pass); no code truncates.
+  - A further round runs on the fixed code; its result is recorded in the pull request.
