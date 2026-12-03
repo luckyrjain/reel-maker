@@ -153,7 +153,7 @@ def test_a_non_football_niche_gets_neutral_fallbacks():
         "personal finance detail close up shot",
         "personal finance midfield detail close up shot",
         "personal finance the verdict detail close up shot",
-        "Warren Buffett personal finance notes close up portrait",
+        "Warren Buffett personal finance detail close up shot",
         "personal finance ending detail close up shot",
     ]
     visuals = [p for p in llm.prompts if "video director" in p]
@@ -189,6 +189,9 @@ def test_every_football_keyword_gets_the_football_fallbacks(niche):
     ("Formula 1", "formula1"),     # digits stay
     ("C++ coding_tips", "ccodingtips"),  # symbols and underscores go
     ("!\u0301", ""),                # a lone combining mark is not a tag
+    ("\u845b\U000e0100", "\u845b"),   # supplementary variation selector
+    ("Love \u263a\ufe0e", "love"),     # text-style variation selector
+    ("2048", "2048"),               # digits alone are a tag
 ])
 def test_neutral_hashtags_are_clean_unique_and_enough(niche, tag):
     guide, _ = _run(niche)
@@ -220,7 +223,7 @@ def test_a_hostile_niche_reaches_fallbacks_cleaned_and_capped():
 def test_non_football_fallback_visual_never_uses_the_football_shot_words():
     stub = BeatStub(index=1, beat_type="body", section="ENDING", player="Serena Williams",
                     vo_script="A penalty save and a goal.", duration_s=4.0, on_screen_text=[])
-    assert _fallback_visual(stub, "tennis") == "Serena Williams tennis ending close up portrait"
+    assert _fallback_visual(stub, "tennis") == "Serena Williams tennis detail close up shot"
     assert _fallback_visual(stub, "football") == "Serena Williams penalty save dramatic dive"
 
 

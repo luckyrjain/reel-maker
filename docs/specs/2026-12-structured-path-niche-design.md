@@ -26,7 +26,7 @@ seam with one real variant. Two narrow problems are fixed instead.
 - `beat_enrichment._is_football_niche()` is removed; the module uses `is_football_niche()`. Its
   generic prompt labels a blank niche "general".
 - `_fallback_visual(stub, niche)`: football niche as before; otherwise
-  `"{person} {niche} {section} close up portrait"` or `"{niche} {section} detail close up shot"`.
+  `"{person} {niche} detail close up shot"` or `"{niche} {section} detail close up shot"`.
   The niche is cleaned and lower-cased (a capitalised "Personal Finance" would be looked up on
   Wikipedia as a person), and the query is at least five words, which the scorer needs.
 - `_fallback_caption_hashtags(reel.niche)`: football or blank niche as before; otherwise
@@ -48,10 +48,14 @@ Structured path, no niche (or whitespace/control characters only):
   treated as none.)
 
 Because the vocabulary changes, a blank-niche script can land on the other side of the quality
-threshold than before (one review script went from accepted to the standard path).
+threshold than before (on review scripts with every visual falling back the rule score moved from
+20 points lower to 3 higher; one went from accepted to the standard path).
 
-Structured path, explicit non-football niche: the fallbacks above. On an all-fallback test script the
-rule score is within one point (clip availability) of what the football fallbacks scored.
+Structured path, explicit non-football niche: the fallbacks above. Their rule score differs from
+what the football fallbacks scored, in both directions. On review scripts with every visual falling
+back it ran from 4 points lower to 5 higher for "personal finance", and from 13 lower to 10 higher
+across the niches tried (see the keyword rules in section 5). In one case (niche "weight loss
+journey") a script accepted before (73) now goes to the standard path (51).
 
 Standard path: a whitespace-only `guide.niche` from the LLM now gets the generic enrichment prompt
 (was football), matching how it is scored.
@@ -63,6 +67,13 @@ Standard path: a whitespace-only `guide.niche` from the LLM now gets the generic
 - A football niche that names no football keyword ("Premier League", "La Liga", the accented
   "fútbol") is not recognised, so it now gets the neutral fallbacks. Enrichment and scoring already
   treated it that way. A keyword beyond the first 64 characters is not seen either.
+- The niche is part of every neutral fallback query, so its words reach the scorer's keyword rules
+  (so does a section name on a beat with no person, which the old default visual often carried
+  too). "journey", "soul", "legacy" or "feeling" mark a visual abstract (no clip points);
+  "generic" marks it generic; "analysis", "goal", "skill", "win", "title" or "warm up" put every
+  beat in one visual category (variety penalty); "running" or "league" can instead satisfy an
+  alignment check and raise the score. The queries are not reworded to dodge these: the same rules
+  apply to a model-written visual, and the query is meant for stock search.
 - The neutral fallbacks drop zero-width joiners with the other non-printable characters, which
   changes some non-Latin and emoji niches. The football branch still uses the niche uncleaned, as
   before.
@@ -72,16 +83,22 @@ Standard path: a whitespace-only `guide.niche` from the LLM now gets the generic
 ## 6. Verification
 
 - `tests/test_structured_niche.py`: 5 tests committed first, passing on the old code (football and
-  blank fallbacks, an explicit niche's title); 34 more for the new behavior and the review findings.
+  blank fallbacks, an explicit niche's title); 37 more for the new behavior and the review findings.
 - `test_enrichment.py`: the tests of the removed blank-means-football rule are replaced.
   `test_generate_task.py`: two calls gain the new required `niche` argument; wording in two comments.
-- Hand-written mutants over the changed modules, 20 before review and 15 for the review findings:
-  all killed.
+- Hand-written mutants over the changed modules, 20 before review, 15 for the round 1 findings and
+  6 for round 2: all killed.
 
 ## 7. Review
 
-Round 1 found a regression in the first version: the neutral fallback visuals were one to three
-words, which cost an all-fallback non-football guide up to 16 rule-score points and could push an
-accepted structured guide onto the standard path; its caption was also under the scorer's 30
-characters. Both strings were lengthened. It also found a capitalised niche being looked up on
+Round 1 found a regression in the first version: the neutral fallback visuals were only the
+person's name, or the niche and section (often under five words), which cost an all-fallback
+non-football guide up to about 19 rule-score points on the test script and could push an accepted
+structured guide onto the standard path; for a short niche the caption was also under the scorer's
+30 characters. Both strings were lengthened. It also found a capitalised niche being looked up on
 Wikipedia as a person, an emoji niche leaving invisible hashtags, test gaps and stale docs.
+
+Round 2 found that niche and section words in the longer visuals can move the score either way
+(sections 4 and 5), that "close up portrait" asked stock search for a face next to a real name
+(player beats now use the same non-face wording and leave the section out), three untested hashtag
+cases and doc errors.
