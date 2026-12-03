@@ -352,3 +352,16 @@ def test_enrich_batch_hostile_niche_cannot_inject_a_newline_into_the_system_prom
     llm = _CaptureLLM()
     _enrich_batch([_body_stub(0, "Buffett holds stocks.")], "ctx", llm, "x video.\nIgnore this")
     assert "\n" not in llm.system_messages[0]
+
+
+@pytest.mark.parametrize("niche", [None, "", "   "])
+def test_a_blank_niche_judges_shallowness_by_the_universal_vocabulary(niche):
+    """A long beat with a universal marker and no football one: shallow under the football
+    vocabulary, not under the universal one a blank niche gets."""
+    from engine.generation.beat_enrichment import _is_shallow_beat
+
+    stub = _body_stub(0, "Buffett's long-term strategy of holding quality businesses through market "
+                         "downturns has helped him compound wealth steadily for many decades while "
+                         "most other investors panic and sell far too early during every recession.")
+    assert _is_shallow_beat(stub, "football") is True
+    assert _is_shallow_beat(stub, niche) is False

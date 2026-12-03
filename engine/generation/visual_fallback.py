@@ -58,11 +58,20 @@ _VO_TO_SHOT: list[tuple[str, str]] = [
 ]
 
 
+def _neutral_visual(stub: BeatStub, niche: str) -> str:
+    """A stock-footage query for a non-football niche: the person if the beat has one, the niche
+    and section, and a generic shot. At least five words, which the scorer needs to call it
+    editable. The niche is lower-cased so a "Personal Finance" is not looked up as a person."""
+    parts = [stub.player, clean_niche(niche).lower(), stub.section.lower(),
+             "close up portrait" if stub.player else "detail close up shot"]
+    return " ".join(p for p in parts if p)
+
+
 def _fallback_visual(stub: BeatStub, niche: str) -> str:
     """`niche` is the resolved structured_path_niche(). The tables above are football shot
-    descriptions; any other niche gets the person's name, or the niche and section."""
+    descriptions; any other niche gets _neutral_visual()."""
     if not is_football_niche(niche):
-        return stub.player or f"{clean_niche(niche)} {stub.section.lower()}".strip()
+        return _neutral_visual(stub, niche)
     if stub.player:
         vo_lower = stub.vo_script.lower() if stub.vo_script else ""
         for keyword, shot in _VO_TO_SHOT:

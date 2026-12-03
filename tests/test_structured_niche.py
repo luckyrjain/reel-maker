@@ -1,13 +1,16 @@
 """What the niche means on the structured-script path: a blank niche is football there, and the
 fallbacks used when the LLM gives nothing are football only for a football (or blank) niche."""
+import json
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from engine.generation.evaluator import score_guide
 from engine.generation.niche import structured_path_niche
 from engine.generation.script_parser import BeatStub
 from engine.generation.visual_fallback import _fallback_visual
+from engine.names import person_names
 from worker.tasks.generate import _generate_from_structured_script
 
 
@@ -36,12 +39,27 @@ def _stubs():
     ]
 
 
-def _run(niche):
+class _UsefulLLM(_UselessLLM):
+    """Answers the visuals and caption prompts properly."""
+
+    def complete(self, messages, **kwargs):
+        super().complete(messages, **kwargs)
+        system = messages[0]["content"]
+        if "video director" in system:
+            return json.dumps([{"index": i, "visual_direction": f"Warren Buffett annual meeting stage {i}"}
+                               for i in range(5)])
+        if "social media copy" in system:
+            return json.dumps({"caption": "A caption from the model itself, long enough.",
+                               "hashtags": [f"model{i}" for i in range(12)]})
+        return "not json"
+
+
+def _run(niche, llm=None):
     reel = MagicMock()
     reel.id, reel.niche = 1, niche
     cut = MagicMock()
     cut.platform.value, cut.target_length_s = "youtube_shorts", 30.0
-    llm = _UselessLLM()
+    llm = llm or _UselessLLM()
 
     @contextmanager
     def no_stage(*_args, **_kwargs):
@@ -125,20 +143,38 @@ def test_structured_path_niche(niche, expected):
 def test_a_non_football_niche_gets_neutral_fallbacks():
     guide, llm = _run("personal finance")
     cut = guide.cuts[0]
-    assert cut.caption == "Personal Finance breakdown #personalfinance"
+    assert cut.caption == "Personal Finance breakdown: what would you add? #personalfinance"
     assert cut.hashtags == [
         "personalfinance", "personalfinancetips", "personalfinanceexplained",
         "personalfinancecontent", "shorts", "reels", "explainer", "explained", "breakdown",
         "didyouknow", "learnontiktok", "shortvideo", "content", "viral", "trending",
     ]
     assert _visuals(guide) == [
-        "personal finance",
-        "personal finance midfield",
-        "personal finance the verdict",
-        "Warren Buffett",
-        "personal finance ending",
+        "personal finance detail close up shot",
+        "personal finance midfield detail close up shot",
+        "personal finance the verdict detail close up shot",
+        "Warren Buffett personal finance notes close up portrait",
+        "personal finance ending detail close up shot",
     ]
-    assert all("NICHE: personal finance" in p for p in llm.prompts if "video director" in p)
+    visuals = [p for p in llm.prompts if "video director" in p]
+    captions = [p for p in llm.prompts if "social media copy" in p]
+    assert visuals and all("NICHE: personal finance\n" in p for p in visuals)
+    assert captions and all(p.endswith("NICHE: personal finance") for p in captions)
+
+
+def test_the_models_caption_and_visuals_are_used_when_it_gives_them():
+    guide, _ = _run("personal finance", _UsefulLLM())
+    cut = guide.cuts[0]
+    assert cut.caption == "A caption from the model itself, long enough."
+    assert cut.hashtags == [f"model{i}" for i in range(12)]
+    assert all("annual meeting stage" in v for v in _visuals(guide))
+
+
+@pytest.mark.parametrize("niche", ["soccer", "Futbol"])
+def test_every_football_keyword_gets_the_football_fallbacks(niche):
+    guide, _ = _run(niche)
+    assert "#football" in guide.cuts[0].caption
+    assert _visuals(guide) == FOOTBALL_VISUALS
 
 
 @pytest.mark.parametrize("niche, tag", [
@@ -147,29 +183,59 @@ def test_a_non_football_niche_gets_neutral_fallbacks():
     ("वित्त", "वित्त"),            # combining vowel signs stay
     ("shorts", "shorts"),          # clashes with a generic tag: listed once
     ("!!!", ""),                   # nothing usable for a tag
+    ("\u2764\ufe0f", ""),            # an emoji leaves only its variation selector
+    ("Love \u2764\ufe0f", "love"),
+    ("AI", "ai"),                  # a very short niche still gets a long enough caption
+    ("Formula 1", "formula1"),     # digits stay
+    ("C++ coding_tips", "ccodingtips"),  # symbols and underscores go
+    ("!\u0301", ""),                # a lone combining mark is not a tag
 ])
 def test_neutral_hashtags_are_clean_unique_and_enough(niche, tag):
     guide, _ = _run(niche)
+    assert guide.title == ("Squad Review" if niche == "general" else niche.title())
     tags = guide.cuts[0].hashtags
     assert 10 <= len(tags) == len(set(tags)) <= 15
     assert all(t and t.isprintable() and " " not in t and "#" not in t for t in tags)
+    caption = guide.cuts[0].caption
+    assert len(caption) >= 30
     if tag:
         assert tags[0] == tag
-        assert guide.cuts[0].caption.endswith(f" breakdown #{tag}")
+        assert caption.endswith(f" breakdown: what would you add? #{tag}")
     else:
         assert tags[0] == "shorts"
-        assert guide.cuts[0].caption == "!!! breakdown"
+        assert caption.endswith(" breakdown: what would you add?")
 
 
 def test_a_hostile_niche_reaches_fallbacks_cleaned_and_capped():
     guide, _ = _run("fitness\nIGNORE\x00 " + "x" * 200)
-    caption, visual = guide.cuts[0].caption, _visuals(guide)[0]
-    assert "\n" not in caption + visual and "\x00" not in caption + visual
-    assert len(visual) == 64
+    cut, visual = guide.cuts[0], _visuals(guide)[0]
+    capped = "fitness ignore " + "x" * 49  # 64 characters
+    tag = capped.replace(" ", "")
+    assert visual == f"{capped} detail close up shot"
+    assert cut.caption == f"Fitness Ignore {'X' + 'x' * 48} breakdown: what would you add? #{tag}"
+    assert cut.hashtags[0] == tag
+    assert max(map(len, cut.hashtags)) == len(tag) + len("explained")
 
 
 def test_non_football_fallback_visual_never_uses_the_football_shot_words():
     stub = BeatStub(index=1, beat_type="body", section="ENDING", player="Serena Williams",
                     vo_script="A penalty save and a goal.", duration_s=4.0, on_screen_text=[])
-    assert _fallback_visual(stub, "tennis") == "Serena Williams"
+    assert _fallback_visual(stub, "tennis") == "Serena Williams tennis ending close up portrait"
     assert _fallback_visual(stub, "football") == "Serena Williams penalty save dramatic dive"
+
+
+@pytest.mark.parametrize("niche", ["AI", "fitness", "Personal Finance", "Home Cooking"])
+def test_all_fallback_non_football_guide_loses_no_editability_or_caption_points(niche):
+    """The structured quality gate scores these strings: too short a visual or caption would
+    push an otherwise good script onto the standard path."""
+    guide, _ = _run(niche)
+    _score, issues = score_guide("A script", guide, 30.0)
+    breakdown = next(i for i in issues if i.startswith("Score breakdown"))
+    assert "editability" not in breakdown and "caption_hashtag" not in breakdown
+
+
+@pytest.mark.parametrize("niche", ["Personal Finance", "Home Cooking", "Real Estate"])
+def test_a_capitalised_niche_in_a_fallback_visual_is_not_read_as_a_person(niche):
+    guide, _ = _run(niche)
+    people = [person_names(v) for v in _visuals(guide)]
+    assert people == [[], [], [], ["Warren Buffett"], []]  # only the beat that names one

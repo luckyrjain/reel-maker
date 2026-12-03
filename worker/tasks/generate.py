@@ -211,6 +211,17 @@ _GENERIC_HASHTAGS = (
 )
 
 
+def _hashtag_from(label: str) -> str:
+    """Letters, digits and combining marks (dropping marks would mangle e.g. Devanagari), without
+    emoji variation selectors; "" when no letter or digit is left."""
+    tag = "".join(
+        ch for ch in label.lower()
+        if unicodedata.category(ch)[0] in "LMN"
+        and not ("\ufe00" <= ch <= "\ufe0f" or "\U000e0100" <= ch <= "\U000e01ef")
+    )
+    return tag if any(ch.isalnum() for ch in tag) else ""
+
+
 def _fallback_caption_hashtags(reel_niche: str | None) -> tuple[str, list[str]]:
     """The structured path's caption and hashtags when the LLM gives none. A football or blank
     niche gets the football set; any other niche gets one built from the niche itself.
@@ -226,10 +237,10 @@ def _fallback_caption_hashtags(reel_niche: str | None) -> tuple[str, list[str]]:
             "footballcontent", "sportstiktok", "footballtactics", "sportsreels",
         ][:15]
     label = clean_niche(reel_niche)
-    # letters, combining marks and digits: dropping marks would mangle e.g. Devanagari
-    tag = "".join(ch for ch in label.lower() if unicodedata.category(ch)[0] in "LMN")
+    tag = _hashtag_from(label)
     own = [tag, f"{tag}tips", f"{tag}explained", f"{tag}content"] if tag else []
-    caption = f"{label.title()} breakdown" + (f" #{tag}" if tag else "")
+    # the scorer wants at least 30 characters, whatever the niche's length
+    caption = f"{label.title()} breakdown: what would you add?" + (f" #{tag}" if tag else "")
     return caption, list(dict.fromkeys([*own, *_GENERIC_HASHTAGS]))[:15]
 
 
