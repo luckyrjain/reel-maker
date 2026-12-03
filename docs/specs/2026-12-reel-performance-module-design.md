@@ -42,15 +42,16 @@ query (the old `load_reel_stats()` ran one with an empty `IN`). Page output is i
 reels, the same single reels query and single jobs query run.
 
 One difference for corrupt data only: the old detail page read jobs newest first and stopped at the
-first score, so a job whose `meta` is not a dict, older than a scored one, was never read.
+first score, so a job whose `meta` is a truthy non-dict, older than a scored one, was never read.
 `quality_from()` reads every job and raises on it, as the list page always did. No code path writes
 such a `meta`.
 
 ## 4. Not done
 
 - The detail panel's `StageEvent` cost, latency and per-stage aggregation stays in
-  `_pipeline_summary()`: nothing else computes it, so moving it would remove no duplicate
-  (`engine/generation/estimate.py` totals cost per reel separately, for its historical average).
+  `_pipeline_summary()`: nothing else computes its latency totals or per-stage breakdown
+  (`engine/generation/estimate.py` does total cost per reel separately, for its historical average,
+  without the panel's excluded stages), so the move is left out of this change.
 - The jobs query still loads every job type; only `generate` jobs record a score. A
   `Job.type == generate` filter would change the query, not the result.
 - How `load_reel_stats()` loads reels (every reel with its cuts, once per insights page) is unchanged.
