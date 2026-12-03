@@ -15,8 +15,8 @@ def clean_niche(niche: str | None) -> str:
 def structured_path_niche(niche: str | None) -> str:
     """The niche a structured-script reel is generated under. That path is football-shaped (its
     section headers and conflict beat), so a blank niche means football there and nowhere else.
-    The generation steps take the resolved value; only the title and the fallback caption also
-    need the raw niche."""
+    The steps inside _generate_from_structured_script() take the resolved value; only its title
+    and fallback caption also need the raw niche."""
     return niche if clean_niche(niche) else "football"
 
 

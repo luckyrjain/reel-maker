@@ -32,7 +32,7 @@ seam with one real variant. Two narrow problems are fixed instead.
 - `_fallback_caption_hashtags(reel.niche)`: football or blank niche as before; otherwise
   `"{Niche} breakdown: what would you add? #{tag}"` (at least 30 characters, the scorer's minimum)
   and up to 15 hashtags, the niche's own four first, then generic ones, duplicates removed. The tag
-  keeps letters, combining marks and digits, without emoji variation selectors; with no letter or
+  keeps letters, combining marks and digits, without variation selectors; with no letter or
   digit left it is omitted. `PlatformGuide` needs 5 hashtags and the scorer wants 10; the list has at least 11.
 
 ## 4. Behavior changes
@@ -53,9 +53,10 @@ threshold than before (on review scripts with every visual falling back the rule
 
 Structured path, explicit non-football niche: the fallbacks above. Their rule score differs from
 what the football fallbacks scored, in both directions. On review scripts with every visual falling
-back it ran from 4 points lower to 5 higher for "personal finance", and from 13 lower to 10 higher
-across the niches tried (see the keyword rules in section 5). In one case (niche "weight loss
-journey") a script accepted before (73) now goes to the standard path (51).
+back it ran from 4 points lower to 2 higher for "personal finance", and from 13 lower to 10 higher
+across the niches tried (see the keyword rules in section 5). For example, with niche "weight loss
+journey" one script's rule score fell from 64 to 51, so a script accepted before (combined score 73,
+judge stubbed at 80) now goes to the standard path.
 
 Standard path: a whitespace-only `guide.niche` from the LLM now gets the generic enrichment prompt
 (was football), matching how it is scored.
@@ -77,7 +78,11 @@ Standard path: a whitespace-only `guide.niche` from the LLM now gets the generic
 - The neutral fallbacks drop zero-width joiners with the other non-printable characters, which
   changes some non-Latin and emoji niches. The football branch still uses the niche uncleaned, as
   before.
-- `hook_variants` still receives `reel.niche`, so a blank niche reads as general there.
+- `hook_variants` still receives `reel.niche`: an unset or empty niche reads as general there, and
+  a whitespace-only one is passed through as it is.
+- A named beat with no Wikipedia photo still searches stock footage and the Hugging Face tiers with
+  the name in the query, so someone else's face (or a generated likeness) can appear under it. The
+  football fallbacks did and do the same.
 - The visuals prompt examples, the judge prompt and the default TTS voice are unchanged.
 
 ## 6. Verification
@@ -100,5 +105,9 @@ Wikipedia as a person, an emoji niche leaving invisible hashtags, test gaps and 
 
 Round 2 found that niche and section words in the longer visuals can move the score either way
 (sections 4 and 5), that "close up portrait" asked stock search for a face next to a real name
-(player beats now use the same non-face wording and leave the section out), three untested hashtag
+(player beats now use the same non-portrait wording and leave the section out), three untested hashtag
 cases and doc errors.
+
+Round 3 found only doc errors: a comment that promised more than dropping the portrait wording
+does, score figures that mixed rule and combined scores or came from a script the parser cannot
+produce, and two imprecise statements about selectors and blank niches.

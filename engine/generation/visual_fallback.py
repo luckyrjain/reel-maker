@@ -61,9 +61,9 @@ _VO_TO_SHOT: list[tuple[str, str]] = [
 def _neutral_visual(stub: BeatStub, niche: str) -> str:
     """A stock-footage query for a non-football niche: the person if the beat has one, else the
     section, plus the niche and a generic shot. At least five words, which the scorer needs to
-    call it editable. No face or portrait wording: stock search must not put a stranger's face
-    under a real name. The niche is lower-cased so a "Personal Finance" is not looked up as a
-    person."""
+    call it editable. No portrait wording, so stock search is not asked for a face to put under a
+    real name (it can still return one). The niche is lower-cased so a "Personal Finance" is not
+    looked up as a person."""
     section = "" if stub.player else stub.section.lower()
     parts = [stub.player, clean_niche(niche).lower(), section, "detail close up shot"]
     return " ".join(p for p in parts if p)
