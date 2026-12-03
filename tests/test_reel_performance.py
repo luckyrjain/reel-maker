@@ -13,6 +13,7 @@ from api import models
 from api.db import get_db
 from api.main import app
 from engine.analytics.correlation import load_reel_stats
+from engine.analytics.reel_performance import ReelPerformance, performance_for, quality_from
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 PLATFORMS = list(models.CutPlatform)
@@ -159,3 +160,38 @@ def test_list_page_reads_jobs_once_for_all_reels(client):
 
 def test_empty_list_page_does_not_read_jobs(client):
     assert _job_selects(client, "/api/reels") == 0
+
+
+# ── the module itself ────────────────────────────────────────────────────────
+
+def _job(meta):
+    return models.Job(type=G, meta=meta)
+
+
+def test_quality_from_takes_the_last_scored_job_in_the_order_given():
+    assert quality_from([_job({"quality_score": 40}), _job({"quality_score": 70})]) == 70
+    assert quality_from([_job({"quality_score": 70}), _job({"quality_score": 40})]) == 40
+    assert quality_from([_job({"quality_score": 55}), _job(None), _job({}),
+                         _job({"quality_score": None})]) == 55
+    assert quality_from([]) is None
+
+
+def test_performance_for_no_reels_does_not_touch_the_database():
+    assert performance_for(None, []) == {}
+
+
+def test_performance_for_covers_only_the_reels_asked_for(client):
+    ids = _seed(client._session_factory)
+    db = client._session_factory()
+    try:
+        asked = [db.get(models.Reel, ids[n]) for n in ("quality_only", "latest_wins")]
+        assert performance_for(db, asked) == {
+            ids["quality_only"]: ReelPerformance(quality_score=81, views=None),
+            ids["latest_wins"]: ReelPerformance(quality_score=70, views=900),
+        }
+    finally:
+        db.close()
+
+
+def test_empty_insights_page_does_not_read_jobs(client):
+    assert _job_selects(client, "/api/insights") == 0

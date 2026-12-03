@@ -140,7 +140,8 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 |---|---|
 | `hidden_text.py` | `strip_tag_chars()` — removes invisible Unicode tag characters from operator text shown to a person and fed to an LLM (a reel's context and niche, performance notes), keeping only the England/Scotland/Wales flag emoji by an exact allowlist (stdlib-only; used by `create_reel`, `estimate_reel`, `create_note` and `generate.py`'s prompt seeding) (Phase 8c) |
 | `names.py` | `person_names()` / `first_person_name()` — the one shared person-name extractor — strips leading sentence openers, excludes clubs/leagues/tournaments (stdlib-only; used by `evaluator.py`, `visual_fallback.py` and `asset_sourcer.py`) |
-| `observability.py` | `record_stage()` context manager — writes a `StageEvent` row on exit (success or failure); `paid_call_count()`; `latest_quality_scores()` (shared by the reel list/detail pages and `engine/analytics/correlation.py`) |
+| `observability.py` | `record_stage()` context manager — writes a `StageEvent` row on exit (success or failure); `paid_call_count()` |
+| `analytics/reel_performance.py` | `ReelPerformance`, `performance_for()`, `quality_from()` — the one definition of a reel's quality score and views, used by the reel list and detail pages and `analytics/correlation.py` |
 
 #### `engine/generation/`
 
@@ -425,7 +426,7 @@ The compositor writes FFmpeg output to `{out}.tmp.mp4`, then `os.replace()` to t
 
 ## Observability
 
-`engine/observability.py` provides `record_stage()` — a context manager that writes a `StageEvent` row on exit (success or failure), and `paid_call_count()` / `latest_quality_scores()` as shared helpers.
+`engine/observability.py` provides `record_stage()` — a context manager that writes a `StageEvent` row on exit (success or failure), and `paid_call_count()` as a shared helper.
 
 ```python
 with record_stage(db, reel_id, "judge", provider="nvidia", model=MODEL, attempt=1) as ev:
@@ -592,7 +593,7 @@ Both fingerprint checks treat `None` as "unknown, don't block" (pre-migration/ne
 
 ## Insights & performance feedback
 
-`engine/analytics/correlation.py::load_reel_stats()` reads every reel, cut and job once (the insights page shares that one load between the two analyses below). `quality_engagement_correlation()` computes a Pearson `r` between each reel's latest `quality_score` (`engine/observability.py::latest_quality_scores()`) and its max per-cut `views`, refusing below `MIN_SAMPLE=5` reels or on zero variance in either series (`GET /api/insights` always shows `r` with `sample_size` together, with a permanent restriction-of-range caveat). `top_bottom_performers()` returns a top/bottom-3 table (or one combined list below `2×k`) for the operator to write `PerformanceNote`s from — a deliberate human-in-the-loop design, not automatic few-shot injection of raw past-reel content (see `docs/specs/2026-09-phase5-quality-engagement-feedback.md`). Every active note is seeded into `generate_guide`'s standard-path `prior_feedback`; `evaluator_axis_weight_multipliers` is a manual, human-set per-axis scoring lever informed by the same data — nothing in this repo fits it statistically.
+`engine/analytics/correlation.py::load_reel_stats()` reads every reel, cut and job once (the insights page shares that one load between the two analyses below). `quality_engagement_correlation()` computes a Pearson `r` between each reel's latest `quality_score` and its max per-cut `views` (both defined in `engine/analytics/reel_performance.py`), refusing below `MIN_SAMPLE=5` reels or on zero variance in either series (`GET /api/insights` always shows `r` with `sample_size` together, with a permanent restriction-of-range caveat). `top_bottom_performers()` returns a top/bottom-3 table (or one combined list below `2×k`) for the operator to write `PerformanceNote`s from — a deliberate human-in-the-loop design, not automatic few-shot injection of raw past-reel content (see `docs/specs/2026-09-phase5-quality-engagement-feedback.md`). Every active note is seeded into `generate_guide`'s standard-path `prior_feedback`; `evaluator_axis_weight_multipliers` is a manual, human-set per-axis scoring lever informed by the same data — nothing in this repo fits it statistically.
 
 ---
 
