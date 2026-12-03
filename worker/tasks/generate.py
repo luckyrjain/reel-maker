@@ -213,7 +213,7 @@ _GENERIC_HASHTAGS = (
 
 def _hashtag_from(label: str) -> str:
     """Letters, digits and combining marks (dropping marks would mangle e.g. Devanagari), without
-    variation selectors; "" when no letter or digit is left."""
+    the U+FE00-FE0F and U+E0100-E01EF variation selectors; "" when no letter or digit is left."""
     tag = "".join(
         ch for ch in label.lower()
         if unicodedata.category(ch)[0] in "LMN"

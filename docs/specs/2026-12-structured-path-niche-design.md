@@ -32,8 +32,8 @@ seam with one real variant. Two narrow problems are fixed instead.
 - `_fallback_caption_hashtags(reel.niche)`: football or blank niche as before; otherwise
   `"{Niche} breakdown: what would you add? #{tag}"` (at least 30 characters, the scorer's minimum)
   and up to 15 hashtags, the niche's own four first, then generic ones, duplicates removed. The tag
-  keeps letters, combining marks and digits, without variation selectors; with no letter or
-  digit left it is omitted. `PlatformGuide` needs 5 hashtags and the scorer wants 10; the list has at least 11.
+  keeps letters, combining marks and digits, without the U+FE00-FE0F and U+E0100-E01EF variation
+  selectors; with no letter or digit left it is omitted. `PlatformGuide` needs 5 hashtags and the scorer wants 10; the list has at least 11.
 
 ## 4. Behavior changes
 
@@ -55,8 +55,9 @@ Structured path, explicit non-football niche: the fallbacks above. Their rule sc
 what the football fallbacks scored, in both directions. On review scripts with every visual falling
 back it ran from 4 points lower to 2 higher for "personal finance", and from 13 lower to 10 higher
 across the niches tried (see the keyword rules in section 5). For example, with niche "weight loss
-journey" one script's rule score fell from 64 to 51, so a script accepted before (combined score 73,
-judge stubbed at 80) now goes to the standard path.
+journey" one script's rule score fell from 64 to 51. At the local threshold (65) it was accepted
+before (combined score 73, judge stubbed at 80) and now goes to the standard path: 51 is below the
+judge cutoff of 55, so the judge is not called and 51 is its final score.
 
 Standard path: a whitespace-only `guide.niche` from the LLM now gets the generic enrichment prompt
 (was football), matching how it is scored.
@@ -110,4 +111,5 @@ cases and doc errors.
 
 Round 3 found only doc errors: a comment that promised more than dropping the portrait wording
 does, score figures that mixed rule and combined scores or came from a script the parser cannot
-produce, and two imprecise statements about selectors and blank niches.
+produce, and two imprecise statements about selectors and blank niches. Round 4 found two more
+imprecisions: the threshold behind the example in section 4, and which selectors are removed.
