@@ -167,3 +167,18 @@ Surfaced via the C4 architecture-review grilling session (Phase 8i,
 
 See CLAUDE.md's "Platform calls go through `api/platform_http.py`" Key-conventions entry for the guards (PH-G1..PH-G5),
 the deliberate deltas and the known gaps.
+
+---
+
+## Reel performance
+
+Surfaced via the C5 architecture-review grilling session
+(`docs/specs/2026-12-reel-performance-module-design.md`).
+
+- **Reel performance** — the two figures the operator compares across reels
+  (`engine/analytics/reel_performance.py::ReelPerformance`): a reel's **quality score** and its **views**.
+- **Quality score** (of a reel) — the last non-null `meta["quality_score"]` among the reel's jobs in
+  `created_at` order. Only `generate` jobs record one.
+- **Views** (of a reel) — the maximum over its cuts' `views`, not the sum: a reel published to two
+  platforms reports its best cut's figure. `None` when no cut has a figure; zero is a figure.
+

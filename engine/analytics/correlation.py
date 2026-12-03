@@ -11,8 +11,8 @@ import numpy as np
 from sqlalchemy.orm import joinedload
 
 from api import models
+from engine.analytics.reel_performance import performance_for
 from engine.generation.guide_schema import PlatformGuide
-from engine.observability import latest_quality_scores
 
 MIN_SAMPLE = 5  # below this, a Pearson r is more noise than signal — refuse to compute one
 
@@ -30,7 +30,7 @@ class ReelStat:
     analysis can use."""
     reel: models.Reel
     quality: int
-    views: int   # max across the reel's cuts, matching _reel_list_metrics()'s "views"
+    views: int   # see engine/analytics/reel_performance.py
 
 
 def load_reel_stats(db) -> list[ReelStat]:
@@ -38,26 +38,13 @@ def load_reel_stats(db) -> list[ReelStat]:
     score with its max-views figure. The insights page needs this for two analyses; both take
     the result so the page does one load, not two (each load reads every cut's guide JSON)."""
     reels = db.query(models.Reel).options(joinedload(models.Reel.cuts)).all()
-    reel_ids = [r.id for r in reels]
-    jobs = (
-        db.query(models.Job)
-        .filter(models.Job.reel_id.in_(reel_ids))
-        .order_by(models.Job.created_at)
-        .all()
-    )   # loads every job type (enrich/generate/render/publish), not just generate — matches
-        # _reel_list_metrics()/_pipeline_summary()'s existing query shape exactly; harmless
-        # since latest_quality_scores() only reads meta["quality_score"] (generate jobs only
-        # ever set it), but a `Job.type == generate` filter would be a cheap follow-up if this
-        # ever shows up in a query-count budget
-    quality_by_reel = latest_quality_scores(jobs)
+    performance = performance_for(db, reels)
 
     stats: list[ReelStat] = []
     for r in reels:
-        q = quality_by_reel.get(r.id)
-        views = [c.views for c in r.cuts if c.views is not None]
-        v = max(views) if views else None
-        if q is not None and v is not None:
-            stats.append(ReelStat(reel=r, quality=q, views=v))
+        p = performance[r.id]
+        if p.quality_score is not None and p.views is not None:
+            stats.append(ReelStat(reel=r, quality=p.quality_score, views=p.views))
     return stats
 
 

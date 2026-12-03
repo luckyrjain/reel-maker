@@ -10,8 +10,8 @@ from engine.hidden_text import strip_tag_chars
 from api import models
 from api.routers.cuts import active_job_for_cut, latest_failed_job_for_cut
 from api.state import transition, REEL_TRANSITIONS
+from engine.analytics.reel_performance import performance_for, quality_from
 from engine.generation.estimate import estimate_generation
-from engine.observability import latest_quality_scores
 from engine.render.compositor import CURATED_TEXT_COLORS
 from engine.render.tts import CURATED_EDGE_VOICES
 from worker.tasks.enrich_context import enrich_context
@@ -138,32 +138,6 @@ def estimate_reel(
     )
 
 
-def _reel_list_metrics(db: Session, reels: list[models.Reel]) -> dict[int, dict]:
-    """Per-reel 'Quality' (latest job's quality_score) and 'Views' (max across
-    the reel's cuts) for the reel-list table — quality-vs-engagement at a glance,
-    no separate dashboard needed."""
-    reel_ids = [r.id for r in reels]
-    if not reel_ids:
-        return {}
-
-    jobs = (
-        db.query(models.Job)
-        .filter(models.Job.reel_id.in_(reel_ids))
-        .order_by(models.Job.created_at)
-        .all()
-    )
-    quality_by_reel = latest_quality_scores(jobs)
-
-    metrics = {}
-    for r in reels:
-        views = [c.views for c in r.cuts if c.views is not None]
-        metrics[r.id] = {
-            "quality_score": quality_by_reel.get(r.id),
-            "views": max(views) if views else None,
-        }
-    return metrics
-
-
 @router.get("/reels", response_class=HTMLResponse)
 def list_reels(
     request: Request,
@@ -182,7 +156,7 @@ def list_reels(
         .limit(REEL_LIST_PAGE_SIZE)
         .all()
     )
-    metrics = _reel_list_metrics(db, reels)
+    metrics = performance_for(db, reels)
 
     return templates.TemplateResponse(
         request, "reels_list.html",
@@ -254,15 +228,6 @@ def _pipeline_summary(db: Session, reel_id: int) -> dict:
     total_latency_ms = sum(
         e.latency_ms or 0 for e in stage_events if e.stage not in _EXCLUDED_FROM_TOTALS
     )
-    quality_score = next(
-        (
-            j.meta.get("quality_score")
-            for j in reversed(jobs)
-            if j.meta and j.meta.get("quality_score") is not None
-        ),
-        None,
-    )
-
     stage_summary: dict[str, dict] = {}
     for e in stage_events:
         s = stage_summary.setdefault(
@@ -280,7 +245,7 @@ def _pipeline_summary(db: Session, reel_id: int) -> dict:
         "stage_summary": stage_summary,
         "total_cost": total_cost,
         "total_latency_ms": total_latency_ms,
-        "quality_score": quality_score,
+        "quality_score": quality_from(jobs),
     }
 
 
