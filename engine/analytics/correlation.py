@@ -30,7 +30,7 @@ class ReelStat:
     analysis can use."""
     reel: models.Reel
     quality: int
-    views: int   # see ReelPerformance for both definitions
+    views: int   # see engine/analytics/reel_performance.py
 
 
 def load_reel_stats(db) -> list[ReelStat]:

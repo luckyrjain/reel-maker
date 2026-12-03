@@ -1,5 +1,5 @@
 """A reel's quality score and views figure: the list page, the detail page and the insights
-analysis must agree on both."""
+analysis must agree on the score, the list page and the insights analysis also on the views."""
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -72,7 +72,7 @@ SCENARIOS = {
     # the latest score wins by created_at, not by insertion order; a later job without a score
     # does not erase it; views is the max over the cuts, ignoring a cut with none
     "latest_wins": ([(G, 20, {"quality_score": 70}), (G, 10, {"quality_score": 40}), (R, 30, {})],
-                    [5, 900, None], 70, 900),
+                    [5, 1900, None], 70, 1900),
     # zero is a value, not "missing"
     "zeros": ([(G, 1, {"quality_score": 0})], [0, 0], 0, 0),
     "nothing": ([(E, 1, None)], [None], None, None),
@@ -113,7 +113,7 @@ def _detail_quality(html):
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
-def test_list_and_detail_pages_show_the_same_quality_and_views(client, name):
+def test_list_page_figures_and_detail_page_quality_agree(client, name):
     ids = _seed(client._session_factory)
     _jobs, _views, quality, views = SCENARIOS[name]
 
@@ -136,7 +136,8 @@ def test_insights_analysis_uses_the_same_figures(client):
     }
 
 
-def _job_selects(client, path):
+def _selects(client, path, pattern):
+    """Number of SELECT statements matching `pattern` that a GET of `path` issues."""
     seen: list[str] = []
 
     def record(conn, cursor, statement, params, context, executemany):
@@ -149,13 +150,25 @@ def _job_selects(client, path):
         event.remove(client._engine, "before_cursor_execute", record)
     return sum(
         1 for q in seen
-        if q.lstrip().upper().startswith("SELECT") and re.search(r"\bFROM jobs\b", q, re.I)
+        if q.lstrip().upper().startswith("SELECT") and re.search(pattern, q, re.I)
     )
+
+
+def _job_selects(client, path):
+    return _selects(client, path, r"\b(FROM|JOIN) jobs\b")
 
 
 def test_list_page_reads_jobs_once_for_all_reels(client):
     _seed(client._session_factory)
     assert _job_selects(client, "/api/reels") == 1
+    # the total count and the page itself, with the cuts joined in: no per-reel or second load
+    assert _selects(client, "/api/reels", r"\bFROM reels\b") == 2
+    assert _selects(client, "/api/reels", r"\bFROM cuts\b") == 0
+
+
+def test_detail_page_reads_jobs_once(client):
+    ids = _seed(client._session_factory)
+    assert _job_selects(client, f"/api/reels/{ids['latest_wins']}") == 1
 
 
 def test_empty_list_page_does_not_read_jobs(client):
@@ -183,14 +196,37 @@ def test_performance_for_no_reels_does_not_touch_the_database():
 def test_performance_for_covers_only_the_reels_asked_for(client):
     ids = _seed(client._session_factory)
     db = client._session_factory()
+    loaded: list[int] = []
+
+    def on_load(job, context):
+        loaded.append(job.reel_id)
+
+    event.listen(models.Job, "load", on_load)
     try:
         asked = [db.get(models.Reel, ids[n]) for n in ("quality_only", "latest_wins")]
         assert performance_for(db, asked) == {
             ids["quality_only"]: ReelPerformance(quality_score=81, views=None),
-            ids["latest_wins"]: ReelPerformance(quality_score=70, views=900),
+            ids["latest_wins"]: ReelPerformance(quality_score=70, views=1900),
         }
     finally:
+        event.remove(models.Job, "load", on_load)
         db.close()
+    assert set(loaded) == {ids["quality_only"], ids["latest_wins"]}  # no other reel's jobs read
+
+
+def test_a_recorded_score_counts_whatever_the_jobs_status(client):
+    reel_id = _add_reel(client._session_factory, jobs=[(G, 1, {"quality_score": 40})], views=[1])
+    db = client._session_factory()
+    try:
+        db.add(models.Job(
+            type=G, reel_id=reel_id, status=models.JobStatus.failed, meta={"quality_score": 66},
+            created_at=T0 + timedelta(minutes=2),
+        ))
+        db.commit()
+        assert performance_for(db, [db.get(models.Reel, reel_id)])[reel_id].quality_score == 66
+    finally:
+        db.close()
+    assert _detail_quality(client.get(f"/api/reels/{reel_id}").text) == "66"
 
 
 def test_empty_insights_page_does_not_read_jobs(client):

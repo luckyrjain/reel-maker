@@ -576,8 +576,9 @@ page via `api/routers/insights.py`):
   than let `"nan"` leak into the UI). Reuses a newly-extracted
   `engine/observability.py::latest_quality_scores(jobs)` helper, also now
   used by `api/routers/reels.py::_reel_list_metrics()` — one definition of
-  "this reel's quality score," not three near-identical copies. (Since moved to
-  `engine/analytics/reel_performance.py`, which also owns the views definition.)
+  "this reel's quality score," not three near-identical copies. (Since replaced by
+  `engine/analytics/reel_performance.py`, which also covers the detail page and owns the views
+  definition.)
 - The page always shows `r` together with `sample_size` (never `r` alone),
   and a permanent, non-dismissable caveat: quality scores cluster near the
   acceptance threshold by construction (generation retries specifically to

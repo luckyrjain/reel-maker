@@ -37,14 +37,20 @@ Callers:
 
 ## 3. Behavior
 
-One difference: `GET /api/insights` with no reels no longer issues a jobs query (the old
-`load_reel_stats()` ran one with an empty `IN`). Page output is identical. With reels, the same
-single reels query and single jobs query run.
+One difference for data the app writes: `GET /api/insights` with no reels no longer issues a jobs
+query (the old `load_reel_stats()` ran one with an empty `IN`). Page output is identical. With
+reels, the same single reels query and single jobs query run.
+
+One difference for corrupt data only: the old detail page read jobs newest first and stopped at the
+first score, so a job whose `meta` is not a dict, older than a scored one, was never read.
+`quality_from()` reads every job and raises on it, as the list page always did. No code path writes
+such a `meta`.
 
 ## 4. Not done
 
-- The `StageEvent` cost, latency and per-stage aggregation stays in `_pipeline_summary()`: nothing
-  else computes it, so moving it would remove no duplicate.
+- The detail panel's `StageEvent` cost, latency and per-stage aggregation stays in
+  `_pipeline_summary()`: nothing else computes it, so moving it would remove no duplicate
+  (`engine/generation/estimate.py` totals cost per reel separately, for its historical average).
 - The jobs query still loads every job type; only `generate` jobs record a score. A
   `Job.type == generate` filter would change the query, not the result.
 - How `load_reel_stats()` loads reels (every reel with its cuts, once per insights page) is unchanged.
@@ -52,9 +58,11 @@ single reels query and single jobs query run.
 ## 5. Verification
 
 - `tests/test_reel_performance.py`: 10 tests committed first, passing on the old code, pinning that
-  the list page, the detail page and the insights analysis agree (latest-by-`created_at`, a later
-  unscored job, zero versus missing, max across cuts) and the list page's jobs query count; 4 more
-  for the new module and the empty insights page.
+  the list page, the detail page and the insights analysis agree on the quality score, and the list
+  page and the insights analysis on views (latest by `created_at`, a later unscored job, zero versus
+  missing, max across cuts), plus the list page's jobs query count; 6 more for the new module, the
+  empty insights page and, after review, the detail page's single jobs query and a score counting
+  whatever the job's status. The list page test also pins its reels and cuts query counts.
 - `test_reels_router.py`, `test_correlation.py` and `test_insights_router.py` pass unmodified.
 - Mutation battery, 13 mutants (first score wins, truthiness on score and views, a later null
   erasing a score, min instead of max, default 0, missing or descending `order_by`, missing empty

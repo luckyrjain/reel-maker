@@ -1,7 +1,7 @@
 """What "a reel's quality score" and "a reel's views" mean, in one place.
 
-The reel list, the reel detail page and the insights analysis all show these figures; each
-definition lives here and nowhere else.
+The reel list and the insights analysis use both figures, the reel detail page uses the
+quality score; each definition lives here and nowhere else.
 """
 from dataclasses import dataclass
 
