@@ -24,8 +24,8 @@ def test_is_football_niche_true_for_football_like(niche):
 
 @pytest.mark.parametrize("niche", [None, "", "   ", "general", "personal finance", "foot care"])
 def test_is_football_niche_false_for_blank_and_other_niches(niche):
-    # Blank is NOT football here: evaluator.py scores a blank niche with the universal
-    # vocabulary, and only beat_enrichment layers an unset-means-football rule on top.
+    # Blank is NOT football here: only the structured-script path means football by it
+    # (structured_path_niche()).
     assert is_football_niche(niche) is False
 
 

@@ -1,5 +1,6 @@
 import json
 import logging
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, NamedTuple, TypeVar
 
@@ -21,6 +22,7 @@ from engine.generation.guide_schema import Beat, MasterGuide, PlatformGuide
 from engine.generation.hook_variants import generate_hook_variants
 from engine.generation.llm import get_llm_provider, get_enrichment_provider, is_nvidia_generation
 from engine.generation.llm_judge import judge_guide
+from engine.generation.niche import clean_niche, is_football_niche, structured_path_niche
 from engine.generation.postprocess import clean_guide
 from engine.generation.pricing import llm_cost_usd
 from engine.generation.prompt import build_messages, build_visuals_messages
@@ -122,12 +124,14 @@ def _stubs_to_platform_guide(
     target_length_s: float,
     caption: str,
     hashtags: list[str],
+    *,
+    niche: str,
 ) -> PlatformGuide:
     beats = []
     for s in stubs:
         vd = visuals.get(s.index, "")
         if _is_degenerate_visual(vd):
-            vd = _fallback_visual(s)
+            vd = _fallback_visual(s, niche)
         # If this beat has a known player, ensure their name leads the visual direction.
         # The evaluator and asset sourcer both rely on finding the name in visual_direction.
         if s.player and vd:
@@ -201,18 +205,47 @@ def _generate_caption_hashtags(
     return "", []
 
 
+_GENERIC_HASHTAGS = (
+    "shorts", "reels", "explainer", "explained", "breakdown", "didyouknow", "learnontiktok",
+    "shortvideo", "content", "viral", "trending",
+)
+
+
+def _fallback_caption_hashtags(reel_niche: str | None) -> tuple[str, list[str]]:
+    """The structured path's caption and hashtags when the LLM gives none. A football or blank
+    niche gets the football set; any other niche gets one built from the niche itself.
+    PlatformGuide needs at least 5 hashtags and the scorer wants 10."""
+    if is_football_niche(structured_path_niche(reel_niche)):
+        label = reel_niche if clean_niche(reel_niche) else "general"
+        tag = label.replace(" ", "").lower()
+        caption = f"{label.title()} breakdown — who makes the cut? #football #{tag}"
+        return caption, [
+            "football", "soccer", "footballanalysis", "socceranalysis",
+            "footballreels", "sports", "sportscontent", "footballpundit",
+            "footballhighlights", "soccerhighlights", tag,
+            "footballcontent", "sportstiktok", "footballtactics", "sportsreels",
+        ][:15]
+    label = clean_niche(reel_niche)
+    # letters, combining marks and digits: dropping marks would mangle e.g. Devanagari
+    tag = "".join(ch for ch in label.lower() if unicodedata.category(ch)[0] in "LMN")
+    own = [tag, f"{tag}tips", f"{tag}explained", f"{tag}content"] if tag else []
+    caption = f"{label.title()} breakdown" + (f" #{tag}" if tag else "")
+    return caption, list(dict.fromkeys([*own, *_GENERIC_HASHTAGS]))[:15]
+
+
 def _generate_from_structured_script(
     reel, cuts, llm, db, target_lengths: dict, stubs: list[BeatStub], context: str
 ) -> MasterGuide:
     enrichment_llm = get_enrichment_provider()
     enrich_provider = "nvidia" if settings.nvidia_api_key else "ollama"
+    niche = structured_path_niche(reel.niche)
 
     with record_stage(db, reel.id, "enrich", provider=enrich_provider) as ev:
         usage_before = dict(getattr(enrichment_llm, "total_usage", {}))
-        shallow_before = sum(1 for s in stubs if _is_shallow_beat(s, reel.niche))
-        _enrich_with_insight(stubs, context, enrichment_llm, reel.niche)
+        shallow_before = sum(1 for s in stubs if _is_shallow_beat(s, niche))
+        _enrich_with_insight(stubs, context, enrichment_llm, niche)
         ev.detail["shallow_beats"] = shallow_before
-        ev.detail["enriched_beats"] = shallow_before - sum(1 for s in stubs if _is_shallow_beat(s, reel.niche))
+        ev.detail["enriched_beats"] = shallow_before - sum(1 for s in stubs if _is_shallow_beat(s, niche))
         usage_after = getattr(enrichment_llm, "total_usage", {})
         ev.tokens_in = usage_after.get("prompt_tokens", 0) - usage_before.get("prompt_tokens", 0)
         ev.tokens_out = usage_after.get("completion_tokens", 0) - usage_before.get("completion_tokens", 0)
@@ -245,7 +278,7 @@ def _generate_from_structured_script(
          "player": s.player}
         for s in stubs
     ]
-    visuals_messages = build_visuals_messages(beat_dicts, reel.niche or "")
+    visuals_messages = build_visuals_messages(beat_dicts, niche)
 
     visuals: dict[int, str] = {}
     generate_provider = "nvidia" if is_nvidia_generation() else "ollama"
@@ -282,8 +315,6 @@ def _generate_from_structured_script(
         if not visuals.get(idx):
             visuals[idx] = cv
 
-    niche = reel.niche or "general"
-    niche_tag = niche.replace(" ", "").lower()
     with record_stage(db, reel.id, "caption_hashtags", provider=enrich_provider) as ev:
         caption, hashtags = _generate_caption_hashtags(
             [s.vo_script for s in stubs], niche, enrichment_llm
@@ -293,13 +324,7 @@ def _generate_from_structured_script(
         ev.tokens_out = usage.get("completion_tokens")
         ev.cost_usd = llm_cost_usd(enrich_provider, ev.tokens_in, ev.tokens_out)
     if not caption:
-        caption = f"{niche.title()} breakdown — who makes the cut? #football #{niche_tag}"
-        hashtags = [
-            "football", "soccer", "footballanalysis", "socceranalysis",
-            "footballreels", "sports", "sportscontent", "footballpundit",
-            "footballhighlights", "soccerhighlights", niche_tag,
-            "footballcontent", "sportstiktok", "footballtactics", "sportsreels",
-        ][:15]
+        caption, hashtags = _fallback_caption_hashtags(reel.niche)
 
     platform_guides = []
     for cut in cuts:
@@ -309,10 +334,12 @@ def _generate_from_structured_script(
             target_length_s=cut.target_length_s or 45.0,
             caption=caption,
             hashtags=hashtags,
+            niche=niche,
         )
         platform_guides.append(pg)
 
-    title = niche.title() if niche and niche != "general" else "Squad Review"
+    # a reel the operator gave no niche keeps the neutral title
+    title = niche.title() if clean_niche(reel.niche) and niche != "general" else "Squad Review"
     return MasterGuide(
         title=title,
         niche=niche,

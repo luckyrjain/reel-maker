@@ -5,6 +5,7 @@ worker/tasks/generate.py when the LLM returns a degenerate or missing
 visual_direction for a beat.
 """
 
+from engine.generation.niche import clean_niche, is_football_niche
 from engine.generation.script_parser import BeatStub
 from engine.names import first_person_name
 
@@ -57,7 +58,11 @@ _VO_TO_SHOT: list[tuple[str, str]] = [
 ]
 
 
-def _fallback_visual(stub: BeatStub) -> str:
+def _fallback_visual(stub: BeatStub, niche: str) -> str:
+    """`niche` is the resolved structured_path_niche(). The tables above are football shot
+    descriptions; any other niche gets the person's name, or the niche and section."""
+    if not is_football_niche(niche):
+        return stub.player or f"{clean_niche(niche)} {stub.section.lower()}".strip()
     if stub.player:
         vo_lower = stub.vo_script.lower() if stub.vo_script else ""
         for keyword, shot in _VO_TO_SHOT:

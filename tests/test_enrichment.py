@@ -334,27 +334,16 @@ def test_enrich_with_insight_threads_niche_into_every_batch():
     assert all("personal finance" in m and "football" not in m.lower() for m in llm.system_messages)
 
 
-@pytest.mark.parametrize("niche", [None, "", "   ", "\x00", "\n\t\x07", "Football", " football ", "Premier League Football", "soccer", "futbol"])
-def test_is_football_niche_true_for_unset_or_football_like(niche):
-    from engine.generation.beat_enrichment import _is_football_niche
-
-    assert _is_football_niche(niche) is True
-
-
-@pytest.mark.parametrize("niche", ["personal finance", "fitness", "general"])
-def test_is_football_niche_false_for_other_niches(niche):
-    from engine.generation.beat_enrichment import _is_football_niche
-
-    assert _is_football_niche(niche) is False
-
-
-def test_enrich_batch_empty_niche_prompt_is_not_malformed():
-    from engine.generation.beat_enrichment import _enrich_batch
+@pytest.mark.parametrize("niche", [None, "", "   ", "\x00", "\n\t\x07"])
+def test_a_blank_niche_gets_the_generic_prompt_with_a_readable_label(niche):
+    """Enrichment has no blank-means-football rule of its own (the structured path resolves a
+    blank niche before calling it), and the generic prompt never reads "for a  video"."""
+    from engine.generation.beat_enrichment import _enrich_with_insight
 
     llm = _CaptureLLM()
-    _enrich_batch([_body_stub(0, "Martinez saves.", player="Martinez")], "ctx", llm, "")
-    assert "  " not in llm.system_messages[0]
-    assert "football tactical analyst" in llm.system_messages[0]
+    _enrich_with_insight([_body_stub(0, "Buffett holds stocks.")], "ctx", llm, niche)
+    assert "content analyst for a general video" in llm.system_messages[0]
+
 
 
 def test_enrich_batch_hostile_niche_cannot_inject_a_newline_into_the_system_prompt():
