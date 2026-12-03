@@ -51,7 +51,7 @@ such a `meta`.
 - The detail panel's `StageEvent` cost, latency and per-stage aggregation stays in
   `_pipeline_summary()`: nothing else computes its latency totals or per-stage breakdown
   (`engine/generation/estimate.py` does total cost per reel separately, for its historical average,
-  without the panel's excluded stages), so the move is left out of this change.
+  and, unlike the panel, excludes no stages), so the move is left out of this change.
 - The jobs query still loads every job type; only `generate` jobs record a score. A
   `Job.type == generate` filter would change the query, not the result.
 - How `load_reel_stats()` loads reels (every reel with its cuts, once per insights page) is unchanged.
