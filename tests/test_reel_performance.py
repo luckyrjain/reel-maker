@@ -1,0 +1,161 @@
+"""A reel's quality score and views figure: the list page, the detail page and the insights
+analysis must agree on both."""
+import re
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from api import models
+from api.db import get_db
+from api.main import app
+from engine.analytics.correlation import load_reel_stats
+
+T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+PLATFORMS = list(models.CutPlatform)
+
+
+@pytest.fixture()
+def client():
+    engine = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool,
+    )
+    models.Base.metadata.create_all(engine)
+    factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+    def override():
+        db = factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override
+    with TestClient(app) as c:
+        c._session_factory = factory
+        c._engine = engine
+        yield c
+    app.dependency_overrides.clear()
+
+
+def _add_reel(factory, *, jobs, views):
+    """`jobs`: (type, minutes after T0, meta) in INSERTION order. `views`: one per cut."""
+    db = factory()
+    try:
+        reel = models.Reel(context="A reel", niche="football", status=models.ReelStatus.guide_ready)
+        db.add(reel)
+        db.flush()
+        for platform, v in zip(PLATFORMS, views):
+            db.add(models.Cut(
+                reel_id=reel.id, platform=platform, status=models.CutStatus.published, views=v,
+            ))
+        for job_type, minutes, meta in jobs:
+            db.add(models.Job(
+                type=job_type, reel_id=reel.id, status=models.JobStatus.done, meta=meta,
+                created_at=T0 + timedelta(minutes=minutes),
+            ))
+        db.add(models.StageEvent(reel_id=reel.id, stage="generate"))  # the detail panel needs one
+        db.commit()
+        return reel.id
+    finally:
+        db.close()
+
+
+G, E, R = models.JobType.generate, models.JobType.enrich, models.JobType.render
+
+# name -> (jobs, cut views, expected quality, expected views)
+SCENARIOS = {
+    # the latest score wins by created_at, not by insertion order; a later job without a score
+    # does not erase it; views is the max over the cuts, ignoring a cut with none
+    "latest_wins": ([(G, 20, {"quality_score": 70}), (G, 10, {"quality_score": 40}), (R, 30, {})],
+                    [5, 900, None], 70, 900),
+    # zero is a value, not "missing"
+    "zeros": ([(G, 1, {"quality_score": 0})], [0, 0], 0, 0),
+    "nothing": ([(E, 1, None)], [None], None, None),
+    "quality_only": ([(G, 1, {"quality_score": 81})], [None, None], 81, None),
+    "views_only": ([(G, 1, {"other": 1})], [12], None, 12),
+    "null_score_later": ([(G, 1, {"quality_score": 55}), (G, 2, {"quality_score": None})],
+                         [7, 3], 55, 7),
+    "no_cuts_no_jobs": ([], [], None, None),
+}
+
+
+def _seed(factory):
+    return {
+        name: _add_reel(factory, jobs=jobs, views=views)
+        for name, (jobs, views, _q, _v) in SCENARIOS.items()
+    }
+
+
+def _cell(value, *, thousands=False):
+    if value is None:
+        return "—"
+    return f"{value:,}" if thousands else str(value)
+
+
+def _list_cells(html, reel_id):
+    row = re.search(rf"<tr onclick=\"window.location='/api/reels/{reel_id}'\".*?</tr>", html, re.S)
+    assert row, f"no list row for reel {reel_id}"
+    quality, views = re.findall(r'<td class="mono">(.*?)</td>', row.group(0), re.S)
+    return quality.strip(), views.strip()
+
+
+def _detail_quality(html):
+    found = re.search(
+        r'<span class="stat-value">([^<]*)</span>\s*<span class="stat-label">quality score</span>', html,
+    )
+    assert found, "no quality stat on the detail page"
+    return found.group(1).strip()
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_list_and_detail_pages_show_the_same_quality_and_views(client, name):
+    ids = _seed(client._session_factory)
+    _jobs, _views, quality, views = SCENARIOS[name]
+
+    listed = _list_cells(client.get("/api/reels").text, ids[name])
+    assert listed == (_cell(quality), _cell(views, thousands=True))
+    assert _detail_quality(client.get(f"/api/reels/{ids[name]}").text) == _cell(quality)
+
+
+def test_insights_analysis_uses_the_same_figures(client):
+    ids = _seed(client._session_factory)
+    db = client._session_factory()
+    try:
+        got = {s.reel.id: (s.quality, s.views) for s in load_reel_stats(db)}
+    finally:
+        db.close()
+    assert got == {
+        ids[name]: (quality, views)
+        for name, (_jobs, _views, quality, views) in SCENARIOS.items()
+        if quality is not None and views is not None
+    }
+
+
+def _job_selects(client, path):
+    seen: list[str] = []
+
+    def record(conn, cursor, statement, params, context, executemany):
+        seen.append(statement)
+
+    event.listen(client._engine, "before_cursor_execute", record)
+    try:
+        assert client.get(path).status_code == 200
+    finally:
+        event.remove(client._engine, "before_cursor_execute", record)
+    return sum(
+        1 for q in seen
+        if q.lstrip().upper().startswith("SELECT") and re.search(r"\bFROM jobs\b", q, re.I)
+    )
+
+
+def test_list_page_reads_jobs_once_for_all_reels(client):
+    _seed(client._session_factory)
+    assert _job_selects(client, "/api/reels") == 1
+
+
+def test_empty_list_page_does_not_read_jobs(client):
+    assert _job_selects(client, "/api/reels") == 0
