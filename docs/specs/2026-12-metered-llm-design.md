@@ -1,7 +1,7 @@
 # Metered LLM stages
 
 Candidate D1 of the 2026-12-07 full-codebase architecture review ("Metered LLM call", rated
-"Strong", found independently by two explorers). Status: design.
+"Strong", found independently by two explorers). Status: implemented.
 
 ## 1. Problem
 
@@ -71,8 +71,10 @@ def metered_call(db, reel_id, stage, llm, call: Callable[[Meter], T], *,
                  best_effort=False, attempt=None) -> T | None
 def budget_exhausted(db, reel_id) -> bool
 def enforce_budget(db, reel_id) -> None   # ValueError, the message of today's _enforce_paid_call_budget
-def json_items(raw: str, *, lone_object_as_item=False) -> list   # ValueError when no list is found
 ```
+
+The JSON unwrap went to `engine/generation/llm.py::unwrap_json_list(raw, *, lone_object_as_item=False)`
+instead (section 4).
 
 Invariants:
 - One `metered_call` writes exactly one StageEvent, through `observability.record_stage`, however
@@ -108,6 +110,17 @@ helpers (judge returns 50, enrich returns `{}`, and so on), and that stays there
 `on_failure` would therefore always be "raise" to keep behaviour, a seam with one value, so it is
 left out. Decision 5 is met without it.
 
+The JSON unwrap was planned inside `metered_llm.py` as `json_items`, raising when no list is found. It
+is `llm.py::unwrap_json_list` instead: `beat_enrichment` and `hook_variants` would otherwise import a
+module that writes StageEvents, and they are DB-free. It returns any non-object JSON value as parsed
+(it does not raise), because that is what each of the three readers did with it (a JSON string reply
+to the hook-variant call was iterated character by character; pinned in
+`tests/test_llm_json_unwrap.py`, not endorsed).
+
+Tokens: "the sum of each successful call's usage" is, precisely, the sum of the usage figures the
+successful calls reported, `None` when none reported one (a provider reply without `usage` used to
+give `None` at the single-call stages, and still does).
+
 ## 5. Behaviour changes (deliberate)
 
 - `StageEvent.model_name` is set for every LLM stage.
@@ -128,8 +141,11 @@ left out. Decision 5 is met without it.
 4. `metered_llm.py` with direct tests (SQLite and a fake provider).
 5. The nine stages moved onto it. Patch strings are retargeted mechanically and the change is
    proved by a normalized-AST diff. The commit-2 tests pass, changed only by the section 5 deltas.
-6. The JSON unwrap (characterization tests first).
-7. Docs: CLAUDE.md, CONTEXT.md and docs/architecture.md.
+6. The JSON unwrap (characterization tests first, own commit).
+7. Docs: CLAUDE.md, CONTEXT.md, README.md and docs/architecture.md.
+
+Done in that order. The commit-2 tests changed in commit 5 only by the section-5 deltas; the full
+suite was 4724 passed and 3 skipped after commit 5, and 4762 tests are selected after commit 6.
 
 ## 7. Known limits
 
