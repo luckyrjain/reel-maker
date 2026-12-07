@@ -12,13 +12,6 @@ from engine.generation.niche import clean_niche, is_football_niche
 from engine.generation.script_parser import BeatStub, calc_duration, derive_on_screen
 
 
-def _is_football_niche(niche: str | None) -> bool:
-    """An unset niche counts as football: this module was football-only before it took a niche,
-    and the structured-script path (the one that can reach here with Reel.niche None) is
-    football-shaped by design. Everything else defers to the shared niche.is_football_niche()."""
-    return not clean_niche(niche) or is_football_niche(niche)
-
-
 _TACTICAL_MARKERS = _re.compile(
     r"\b(allows?|enables?|because|which means|forces?|creates?|"
     r"press(?:ing)?|transition|high line|formation|shape|space|channel|"
@@ -33,7 +26,7 @@ def _is_shallow_beat(stub: BeatStub, niche: str | None) -> bool:
     niche-branching evaluator.py already does for its Insight Density axis, reused here
     rather than re-invented — see docs/specs/2026-09-beat-enrichment-niche-branching-
     module-design.md)."""
-    tactical_re = _TACTICAL_MARKERS if _is_football_niche(niche) else _INSIGHT_TACTICAL_UNIVERSAL
+    tactical_re = _TACTICAL_MARKERS if is_football_niche(niche) else _INSIGHT_TACTICAL_UNIVERSAL
     return (
         stub.beat_type == "body"
         and bool(stub.player)
@@ -52,8 +45,8 @@ def _enrich_batch(batch: list[BeatStub], context: str, llm, niche: str | None) -
         f'  {{"index": {s.index}, "player": "{s.player}", "vo": "{s.vo_script[:100]}"}}'
         for s in batch
     )
-    is_football = _is_football_niche(niche)
-    niche_label = clean_niche(niche)
+    is_football = is_football_niche(niche)
+    niche_label = clean_niche(niche) or "general"
     system_content = (
         "You are a football tactical analyst. "
         "Return ONLY valid JSON — a list, one object per beat, "

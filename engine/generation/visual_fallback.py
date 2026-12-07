@@ -5,6 +5,7 @@ worker/tasks/generate.py when the LLM returns a degenerate or missing
 visual_direction for a beat.
 """
 
+from engine.generation.niche import clean_niche, is_football_niche
 from engine.generation.script_parser import BeatStub
 from engine.names import first_person_name
 
@@ -57,7 +58,22 @@ _VO_TO_SHOT: list[tuple[str, str]] = [
 ]
 
 
-def _fallback_visual(stub: BeatStub) -> str:
+def _neutral_visual(stub: BeatStub, niche: str) -> str:
+    """A stock-footage query for a non-football niche: the person if the beat has one, else the
+    section, plus the niche and a generic shot. At least five words, which the scorer needs to
+    call it editable. No portrait wording, so stock search is not asked for a face to put under a
+    real name (it can still return one). The niche is lower-cased so a "Personal Finance" is not
+    looked up as a person."""
+    section = "" if stub.player else stub.section.lower()
+    parts = [stub.player, clean_niche(niche).lower(), section, "detail close up shot"]
+    return " ".join(p for p in parts if p)
+
+
+def _fallback_visual(stub: BeatStub, niche: str) -> str:
+    """`niche` is the resolved structured_path_niche(). The tables above are football shot
+    descriptions; any other niche gets _neutral_visual()."""
+    if not is_football_niche(niche):
+        return _neutral_visual(stub, niche)
     if stub.player:
         vo_lower = stub.vo_script.lower() if stub.vo_script else ""
         for keyword, shot in _VO_TO_SHOT:

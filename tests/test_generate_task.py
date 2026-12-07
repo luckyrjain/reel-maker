@@ -160,7 +160,7 @@ def test_structured_path_hook_beat_gets_a_default_music_cue():
     stubs = [_stub(0, "hook"), _stub(1, "body"), _stub(2, "cta")]
     guide = _stubs_to_platform_guide(
         stubs, visuals={}, platform="youtube_shorts", target_length_s=30.0,
-        caption="Caption", hashtags=["tag"] * 6,
+        caption="Caption", hashtags=["tag"] * 6, niche="football",
     )
     assert guide.beats[0].type == "hook"
     assert guide.beats[0].music_cue == "upbeat energetic"
@@ -173,7 +173,7 @@ def test_structured_path_non_hook_beats_have_no_music_cue():
     stubs = [_stub(0, "hook"), _stub(1, "body"), _stub(2, "cta")]
     guide = _stubs_to_platform_guide(
         stubs, visuals={}, platform="youtube_shorts", target_length_s=30.0,
-        caption="Caption", hashtags=["tag"] * 6,
+        caption="Caption", hashtags=["tag"] * 6, niche="football",
     )
     assert guide.beats[1].music_cue is None
     assert guide.beats[2].music_cue is None
@@ -940,8 +940,8 @@ def test_enrich_standard_path_guide_threads_the_guides_real_niche_through():
 
 def test_enrich_standard_path_guide_blank_niche_defaults_to_general_not_football():
     """prompt.py substitutes "general" for a blank niche, and the standard path is
-    niche-generic — a blank guide.niche must reach enrichment as "general" (generic
-    vocabulary/prompt), not as "" (which beat_enrichment treats as football)."""
+    niche-generic — a blank guide.niche reaches enrichment as "general" (generic
+    vocabulary/prompt); only the structured path means football by a blank niche."""
     from worker.tasks.generate import _enrich_standard_path_guide
 
     guide = MasterGuide(
@@ -969,8 +969,8 @@ def test_enrich_standard_path_guide_blank_niche_defaults_to_general_not_football
 #
 # The structured path is the main enrichment path and was never exercised by any
 # test (every test patches _generate_from_structured_script out). Reel.niche is
-# nullable, and an unset niche must keep the pre-niche-parameter football behavior
-# rather than crash or fall to the generic prompt. Runs the REAL _enrich_with_insight
+# nullable, and on this path an unset niche means football (structured_path_niche())
+# rather than a crash or the generic prompt. Runs the REAL _enrich_with_insight
 # through a capturing LLM, bailing out right after the enrich stage.
 
 class _StopAfterEnrich(Exception):
