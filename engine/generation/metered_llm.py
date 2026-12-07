@@ -1,0 +1,142 @@
+"""Metered LLM stages: one StageEvent per LLM stage, however many calls the stage makes.
+
+A stage hands its work to `metered_call()` as a `call(meter)` function. The `Meter` it receives is
+the stage's LLM (it satisfies LLMProvider, so DB-free helpers such as `judge_guide` or
+`_enrich_with_insight` take it unchanged) and also holds the stage's own `detail` keys and `score`.
+Everything else that used to be written out at each stage happens here, once:
+
+- the StageEvent's `provider` and `model_name`, read off the provider (the factory sets its
+  `billing_label` from the branch that picks the endpoint);
+- tokens: the sum of each successful call's reported usage (None when no call reported one);
+- `cost_usd` from those tokens and the label;
+- `detail["calls"]` / `detail["failed_calls"]`: how many `complete()` calls the stage made and how many
+  raised, including ones a helper caught and degraded;
+- the paid-call budget: `best_effort=True` skips the stage (no call, no row) once it is spent, and
+  `enforce_budget()` is the hard gate at task entry and before each standard attempt;
+- Celery's soft time limit: a `SoftTimeLimitExceeded` raised by a call is raised again even when the
+  stage's helper caught it, so a runtime-limit breach can never be reported as "no result".
+
+An exception that leaves `call` propagates, and `record_stage` records `ok=False` with the error, as it
+did at each stage before. `metered_call` commits (through `record_stage`): call it on a commit
+boundary only. `record_stage` and `paid_call_count` are read from `engine.observability` when called,
+so each has one patch point.
+
+docs/specs/2026-12-metered-llm-design.md.
+"""
+from collections.abc import Callable, Mapping
+from typing import TypeVar
+
+from celery.exceptions import SoftTimeLimitExceeded
+
+from api.config import settings
+from engine import observability
+from engine.generation.pricing import llm_cost_usd
+
+T = TypeVar("T")
+
+
+def _str_or_none(value):
+    return value if isinstance(value, str) else None
+
+
+class Meter:
+    """The LLM a metered stage calls, plus the stage's own StageEvent keys.
+
+    `detail` is the StageEvent's detail dict: the stage adds its keys there (`calls` and
+    `failed_calls` are written by `metered_call` after the stage returns). `score` becomes the
+    StageEvent's score when set.
+    """
+
+    def __init__(self, llm, detail):
+        self._llm = llm
+        self.detail = detail
+        self.score: int | None = None
+        self.calls = 0
+        self.failed_calls = 0
+        self._tokens_in: int | None = None
+        self._tokens_out: int | None = None
+        self._soft_limit: SoftTimeLimitExceeded | None = None
+
+    @property
+    def model(self) -> str | None:
+        return _str_or_none(getattr(self._llm, "model", None))
+
+    @property
+    def billing_label(self) -> str | None:
+        return _str_or_none(getattr(self._llm, "billing_label", None))
+
+    def complete(self, messages: list[dict], json_mode: bool = True) -> str:
+        self.calls += 1
+        try:
+            raw = self._llm.complete(messages, json_mode=json_mode)
+        except SoftTimeLimitExceeded as exc:
+            self.failed_calls += 1
+            self._soft_limit = exc
+            raise
+        except BaseException:
+            self.failed_calls += 1
+            raise
+        usage = getattr(self._llm, "last_usage", None)
+        if isinstance(usage, Mapping):
+            self._tokens_in = _add(self._tokens_in, usage.get("prompt_tokens"))
+            self._tokens_out = _add(self._tokens_out, usage.get("completion_tokens"))
+        return raw
+
+
+def _add(total: int | None, value) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return total
+    return (total or 0) + value
+
+
+def budget_exhausted(db, reel_id: int) -> bool:
+    """True once the reel has used its paid-call budget (Settings.max_paid_llm_calls_per_reel), counted
+    as StageEvents billed as NVIDIA (observability.paid_call_count)."""
+    return observability.paid_call_count(db, reel_id) >= settings.max_paid_llm_calls_per_reel
+
+
+def enforce_budget(db, reel_id: int) -> None:
+    """Raise a deterministic (non-retried) ValueError once the reel has used its paid-call budget.
+
+    The hard gate at generate_guide's entry (catches a stuck Celery retry re-running the whole task)
+    and before each standard-path attempt (catches one run's own generate/enrich/judge loop). Local
+    Ollama calls are free and never count.
+    """
+    count = observability.paid_call_count(db, reel_id)
+    if count >= settings.max_paid_llm_calls_per_reel:
+        raise ValueError(
+            f"Paid LLM call budget exceeded for this reel ({count}/"
+            f"{settings.max_paid_llm_calls_per_reel} calls) — see the reel's pipeline "
+            "panel for cost history, or raise MAX_PAID_LLM_CALLS_PER_REEL in .env."
+        )
+
+
+def metered_call(
+    db, reel_id: int, stage: str, llm, call: Callable[[Meter], T], *,
+    best_effort: bool = False, attempt: int | None = None,
+) -> T | None:
+    """Run one LLM stage as `call(meter)` and record it as one StageEvent; return what `call` returns.
+
+    `best_effort=True`: return None without calling `llm` or writing a row once the paid-call budget
+    is spent. Otherwise the budget is not checked here (see `enforce_budget`).
+    """
+    if best_effort and budget_exhausted(db, reel_id):
+        return None
+    label = _str_or_none(getattr(llm, "billing_label", None))
+    model = _str_or_none(getattr(llm, "model", None))
+    with observability.record_stage(db, reel_id, stage, provider=label, model=model, attempt=attempt) as ev:
+        meter = Meter(llm, ev.detail)
+        try:
+            result = call(meter)
+        finally:
+            ev.tokens_in = meter._tokens_in
+            ev.tokens_out = meter._tokens_out
+            ev.cost_usd = llm_cost_usd(label, meter._tokens_in, meter._tokens_out)
+            if meter.score is not None:
+                ev.score = meter.score
+            ev.detail["calls"] = meter.calls
+            ev.detail["failed_calls"] = meter.failed_calls
+        if meter._soft_limit is not None:
+            # A helper caught the soft time limit and degraded: the runtime limit still ends the task.
+            raise meter._soft_limit
+    return result

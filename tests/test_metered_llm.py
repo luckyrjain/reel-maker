@@ -1,0 +1,307 @@
+"""engine/generation/metered_llm.py, tested directly on SQLite with a scripted fake provider.
+
+docs/specs/2026-12-metered-llm-design.md section 3. Each invariant has its own test; the end-to-end
+picture through the real tasks is tests/test_llm_stage_events.py.
+"""
+from unittest.mock import MagicMock, patch
+
+import pytest
+from celery.exceptions import SoftTimeLimitExceeded
+
+from api import models
+from api.config import settings
+from engine.generation import metered_llm
+from engine.generation.metered_llm import Meter, budget_exhausted, enforce_budget, metered_call
+
+
+class FakeLLM:
+    """Replies from a script: a string is returned, an exception raised. Each successful reply reports
+    `usage` (a dict, or None for no usage at all)."""
+
+    def __init__(self, script, usage=(100, 20), billing_label="nvidia", model="m-1"):
+        self.script = list(script)
+        self.usage = usage
+        self.billing_label = billing_label
+        self.model = model
+        self.last_usage = {}
+        self.seen = []
+
+    def complete(self, messages, json_mode=True):
+        self.seen.append((messages, json_mode))
+        self.last_usage = {}
+        item = self.script.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        if self.usage is not None:
+            self.last_usage = {"prompt_tokens": self.usage[0], "completion_tokens": self.usage[1]}
+        return item
+
+
+@pytest.fixture
+def reel(db_session):
+    reel = models.Reel(context="c", status=models.ReelStatus.generating)
+    db_session.add(reel)
+    db_session.commit()
+    return reel
+
+
+@pytest.fixture
+def prices(monkeypatch):
+    monkeypatch.setattr(settings, "nvidia_price_per_1m_input_tokens", 1.0)
+    monkeypatch.setattr(settings, "nvidia_price_per_1m_output_tokens", 2.0)
+
+
+def _events(db, reel_id):
+    return db.query(models.StageEvent).filter_by(reel_id=reel_id).order_by(models.StageEvent.id).all()
+
+
+# ── one row per stage, filled from the provider and the calls ───────────────────────────────────
+
+def test_one_call_writes_one_row_with_label_model_tokens_cost_and_counts(db_session, reel, prices):
+    llm = FakeLLM(["out"])
+    result = metered_call(db_session, reel.id, "judge", llm, lambda m: m.complete([{"x": 1}]) + "!", attempt=2)
+    assert result == "out!"
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.stage, ev.provider, ev.model_name, ev.attempt, ev.ok) == ("judge", "nvidia", "m-1", 2, True)
+    assert (ev.tokens_in, ev.tokens_out) == (100, 20)
+    assert ev.cost_usd == pytest.approx(100 / 1e6 + 2 * 20 / 1e6)
+    assert ev.detail == {"calls": 1, "failed_calls": 0}
+    assert ev.latency_ms is not None
+
+
+def test_several_calls_are_one_row_with_summed_tokens(db_session, reel, prices):
+    llm = FakeLLM(["a", "b", "c"])
+
+    def three(m):
+        return [m.complete([]) for _ in range(3)]
+
+    assert metered_call(db_session, reel.id, "enrich", llm, three) == ["a", "b", "c"]
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.detail["calls"]) == (300, 60, 3)
+
+
+def test_a_call_a_helper_caught_counts_as_failed_and_adds_no_tokens(db_session, reel):
+    llm = FakeLLM([RuntimeError("boom"), "ok"])
+
+    def degrading(m):
+        try:
+            m.complete([])
+        except RuntimeError:
+            pass
+        return m.complete([])
+
+    assert metered_call(db_session, reel.id, "visuals", llm, degrading) == "ok"
+    (ev,) = _events(db_session, reel.id)
+    assert ev.ok is True
+    assert (ev.detail["calls"], ev.detail["failed_calls"]) == (2, 1)
+    assert (ev.tokens_in, ev.tokens_out) == (100, 20)
+
+
+def test_no_successful_call_means_no_token_figures_and_no_cost(db_session, reel, prices):
+    llm = FakeLLM([RuntimeError("down")])
+
+    def swallow(m):
+        try:
+            m.complete([])
+        except RuntimeError:
+            return None
+
+    metered_call(db_session, reel.id, "judge", llm, swallow)
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.cost_usd) == (None, None, 0.0)
+
+
+def test_a_stage_that_makes_no_call_records_zero_calls_and_no_tokens(db_session, reel):
+    metered_call(db_session, reel.id, "enrich", FakeLLM([]), lambda m: None)
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.detail) == (None, None, {"calls": 0, "failed_calls": 0})
+
+
+def test_a_reply_without_usage_records_no_token_figures(db_session, reel):
+    metered_call(db_session, reel.id, "judge", FakeLLM(["x"], usage=None), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out) == (None, None)
+
+
+@pytest.mark.parametrize("bad", [None, True, "12", 1.5])
+def test_a_usage_figure_that_is_not_an_int_is_ignored(db_session, reel, bad):
+    llm = FakeLLM(["x"])
+    llm.complete = lambda messages, json_mode=True: (setattr(llm, "last_usage", {
+        "prompt_tokens": bad, "completion_tokens": 7}), "x")[1]
+    metered_call(db_session, reel.id, "judge", llm, lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out) == (None, 7)
+
+
+def test_an_ollama_label_costs_nothing(db_session, reel, prices):
+    metered_call(db_session, reel.id, "judge", FakeLLM(["x"], billing_label="ollama"), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.provider, ev.cost_usd, ev.tokens_in) == ("ollama", 0.0, 100)
+
+
+def test_a_provider_without_a_string_label_or_model_records_none(db_session, reel):
+    llm = MagicMock()
+    llm.complete.return_value = "x"
+    metered_call(db_session, reel.id, "judge", llm, lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.provider, ev.model_name, ev.tokens_in) == (None, None, None)
+
+
+def test_the_meter_forwards_messages_and_json_mode_and_exposes_label_and_model(db_session, reel):
+    llm = FakeLLM(["x", "y"])
+    seen = {}
+
+    def call(m):
+        seen["label"], seen["model"] = m.billing_label, m.model
+        m.complete([{"role": "user", "content": "a"}])
+        m.complete([{"role": "user", "content": "b"}], json_mode=False)
+
+    metered_call(db_session, reel.id, "context_enrich", llm, call)
+    assert llm.seen == [([{"role": "user", "content": "a"}], True), ([{"role": "user", "content": "b"}], False)]
+    assert seen == {"label": "nvidia", "model": "m-1"}
+
+
+def test_stage_detail_keys_and_score_are_recorded_and_calls_wins_over_a_stage_key(db_session, reel):
+    def call(m):
+        m.detail["reasons"] = ["r"]
+        m.detail["calls"] = 99
+        m.score = 87
+        return m.complete([])
+
+    metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), call)
+    (ev,) = _events(db_session, reel.id)
+    assert ev.score == 87
+    assert ev.detail == {"reasons": ["r"], "calls": 1, "failed_calls": 0}
+
+
+def test_no_score_set_leaves_the_column_empty(db_session, reel):
+    metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert ev.score is None
+
+
+# ── failures ──────────────────────────────────────────────────────────────────────────────────
+
+def test_an_exception_leaving_the_stage_propagates_and_is_recorded(db_session, reel):
+    llm = FakeLLM(["first", RuntimeError("down")])
+
+    def call(m):
+        m.complete([])
+        m.detail["attempts"] = 2
+        m.complete([])
+
+    with pytest.raises(RuntimeError, match="down"):
+        metered_call(db_session, reel.id, "generate", llm, call)
+    (ev,) = _events(db_session, reel.id)
+    assert ev.ok is False
+    assert ev.detail["error"] == "RuntimeError('down')"
+    assert (ev.detail["attempts"], ev.detail["calls"], ev.detail["failed_calls"]) == (2, 2, 1)
+    assert (ev.tokens_in, ev.tokens_out) == (100, 20)
+
+
+def test_a_soft_time_limit_a_helper_swallowed_is_raised_again(db_session, reel):
+    """The structural half of the soft-limit rule: a future helper that catches it with a broad
+    except still cannot hide it."""
+    def swallowing_helper(m):
+        try:
+            m.complete([])
+        except Exception:
+            return "fallback"
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "judge", FakeLLM([SoftTimeLimitExceeded()]), swallowing_helper)
+    (ev,) = _events(db_session, reel.id)
+    assert ev.ok is False and ev.detail["failed_calls"] == 1
+
+
+def test_a_soft_time_limit_that_propagates_is_recorded_and_raised(db_session, reel):
+    with pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "judge", FakeLLM([SoftTimeLimitExceeded()]), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert ev.ok is False
+
+
+# ── budget ───────────────────────────────────────────────────────────────────────────────────
+
+def _spend(db, reel_id, n, provider="nvidia"):
+    for _ in range(n):
+        db.add(models.StageEvent(reel_id=reel_id, stage="x", provider=provider, ok=True))
+    db.commit()
+
+
+def test_best_effort_skips_without_calling_or_recording_once_the_budget_is_spent(db_session, reel, monkeypatch):
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 2)
+    _spend(db_session, reel.id, 2)
+    llm = FakeLLM(["x"])
+    assert metered_call(db_session, reel.id, "hook_variants", llm, lambda m: m.complete([]),
+                        best_effort=True) is None
+    assert llm.seen == []
+    assert len(_events(db_session, reel.id)) == 2
+
+
+def test_best_effort_runs_below_the_budget(db_session, reel, monkeypatch):
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 2)
+    _spend(db_session, reel.id, 1)
+    assert metered_call(db_session, reel.id, "hook_variants", FakeLLM(["x"]), lambda m: m.complete([]),
+                        best_effort=True) == "x"
+
+
+def test_without_best_effort_the_budget_is_not_checked(db_session, reel, monkeypatch):
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 1)
+    _spend(db_session, reel.id, 5)
+    assert metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), lambda m: m.complete([])) == "x"
+
+
+def test_budget_counts_only_nvidia_rows_of_this_reel(db_session, reel, monkeypatch):
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 2)
+    other = models.Reel(context="o", status=models.ReelStatus.generating)
+    db_session.add(other)
+    db_session.commit()
+    _spend(db_session, reel.id, 1)
+    _spend(db_session, reel.id, 5, provider="ollama")
+    _spend(db_session, other.id, 5)
+    assert budget_exhausted(db_session, reel.id) is False
+    _spend(db_session, reel.id, 1)
+    assert budget_exhausted(db_session, reel.id) is True
+
+
+def test_enforce_budget_raises_the_actionable_message_at_the_cap(db_session, reel, monkeypatch):
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 2)
+    _spend(db_session, reel.id, 1)
+    enforce_budget(db_session, reel.id)
+    _spend(db_session, reel.id, 1)
+    with pytest.raises(ValueError, match=r"Paid LLM call budget exceeded for this reel \(2/2 calls\)"):
+        enforce_budget(db_session, reel.id)
+
+
+def test_a_metered_nvidia_stage_counts_against_the_budget(db_session, reel, monkeypatch):
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 1)
+    metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), lambda m: m.complete([]))
+    assert budget_exhausted(db_session, reel.id) is True
+
+
+def test_record_stage_and_paid_call_count_are_read_from_observability_at_call_time(db_session, reel):
+    """One patch point each: a patch of engine.observability is seen by the module."""
+    with patch("engine.observability.paid_call_count", return_value=10**6) as count:
+        assert metered_call(db_session, reel.id, "x", FakeLLM(["y"]), lambda m: m.complete([]),
+                            best_effort=True) is None
+    count.assert_called_once_with(db_session, reel.id)
+    stage = MagicMock()
+    stage.return_value.__enter__.return_value = MagicMock(detail={})
+    with patch("engine.observability.record_stage", stage):
+        metered_call(db_session, reel.id, "x", FakeLLM(["y"]), lambda m: m.complete([]), attempt=3)
+    stage.assert_called_once_with(db_session, reel.id, "x", provider="nvidia", model="m-1", attempt=3)
+    assert _events(db_session, reel.id) == []
+
+
+def test_the_meter_is_an_llm_provider():
+    from engine.generation.llm import LLMProvider
+    assert isinstance(Meter(FakeLLM([]), {}), LLMProvider)
+
+
+def test_the_module_reads_settings_at_call_time(db_session, reel, monkeypatch):
+    _spend(db_session, reel.id, 3)
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 4)
+    assert metered_llm.budget_exhausted(db_session, reel.id) is False
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 3)
+    assert metered_llm.budget_exhausted(db_session, reel.id) is True
