@@ -10,10 +10,19 @@ class LLMProvider(Protocol):
     def complete(self, messages: list[dict], json_mode: bool = True) -> str: ...
 
 
+NVIDIA = "nvidia"
+OLLAMA = "ollama"
+
+
 class OllamaProvider:
-    def __init__(self, base_url: str, model: str, api_key: str = ""):
+    def __init__(self, base_url: str, model: str, api_key: str = "", *, billing_label: str = OLLAMA):
         self.base_url = base_url.rstrip("/")
         self.model = model
+        # What a call through this provider is billed as ("nvidia" is metered, "ollama" is free). The
+        # factories below set it from the same branch that picks the endpoint, so the StageEvent's
+        # provider, the cost and the paid-call cap (engine/observability.paid_call_count) cannot
+        # disagree with where the call actually went.
+        self.billing_label = billing_label
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         # Usage from the most recent complete() call (cleared before each call, so a
         # failed call never leaks a prior call's tokens into cost accounting).
@@ -56,16 +65,22 @@ def get_llm_provider() -> LLMProvider:
             base_url=settings.nvidia_base_url,
             model=settings.nvidia_generation_model,
             api_key=settings.nvidia_api_key,
+            billing_label=NVIDIA,
         )
-    # When LLM_BASE_URL points at NVIDIA manually, pass the API key automatically.
-    api_key = settings.nvidia_api_key if "nvidia" in settings.llm_base_url else ""
-    return OllamaProvider(base_url=settings.llm_base_url, model=settings.llm_model, api_key=api_key)
+    # When LLM_BASE_URL points at NVIDIA manually, pass the API key automatically (and bill it as NVIDIA).
+    manual_nvidia = "nvidia" in settings.llm_base_url
+    return OllamaProvider(
+        base_url=settings.llm_base_url,
+        model=settings.llm_model,
+        api_key=settings.nvidia_api_key if manual_nvidia else "",
+        billing_label=NVIDIA if manual_nvidia else OLLAMA,
+    )
 
 
 def is_nvidia_generation() -> bool:
-    """True when the main generation LLM is routed through NVIDIA NIM."""
-    return bool(settings.nvidia_api_key and settings.use_nvidia_for_generation) or \
-           "nvidia" in settings.llm_base_url
+    """True when the main generation LLM is routed through NVIDIA NIM: read off the provider the
+    factory builds, so the quality threshold and the billing label cannot drift apart."""
+    return get_llm_provider().billing_label == NVIDIA
 
 
 def get_enrichment_provider() -> LLMProvider:
@@ -79,8 +94,10 @@ def get_enrichment_provider() -> LLMProvider:
             base_url=settings.nvidia_base_url,
             model=settings.nvidia_enrichment_model,
             api_key=settings.nvidia_api_key,
+            billing_label=NVIDIA,
         )
-    return OllamaProvider(base_url=settings.llm_base_url, model=settings.llm_enrichment_model)
+    return OllamaProvider(base_url=settings.llm_base_url, model=settings.llm_enrichment_model,
+                          billing_label=OLLAMA)
 
 
 def check_model_available(base_url: str, model: str, headers: dict, timeout: float = 5.0) -> tuple[bool, str]:
