@@ -73,7 +73,7 @@ def test_reel_rolled_back_to_failed_is_not_generated():
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate.get_llm_provider") as mock_llm,
     ):
         with pytest.raises(ValueError, match="not 'generating'"):
@@ -94,7 +94,7 @@ def test_paid_call_budget_exceeded_fails_without_retry():
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
-        patch("worker.tasks.generate.paid_call_count", return_value=20),
+        patch("engine.observability.paid_call_count", return_value=20),
         patch.object(generate_guide, "retry", side_effect=Retry()) as mock_retry,
     ):
         with pytest.raises(ValueError, match="Paid LLM call budget exceeded"):
@@ -125,7 +125,7 @@ def test_structured_path_skipped_when_parse_disagrees_with_is_structured():
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate.script_parser.parse", return_value=None),
         patch("worker.tasks.generate.resolve_generation_path", return_value="structured"),
         patch("worker.tasks.generate._generate_from_structured_script") as mock_structured,
@@ -349,7 +349,7 @@ def test_standard_path_regenerates_caption_hashtags_from_real_vo_content():
     ctx = _generation_context(reel, db)
 
     with (
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch(
             "worker.tasks.generate._generate_caption_hashtags",
             return_value=("Content-aware caption from real VO.", ["a", "b", "c", "d", "e"]),
@@ -418,7 +418,7 @@ def test_standard_path_regenerates_caption_hashtags_for_every_platform_not_just_
     ctx = _generation_context(reel, db)
 
     with (
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch(
             "worker.tasks.generate._generate_caption_hashtags",
             return_value=("Content-aware caption from real VO.", ["a", "b", "c", "d", "e"]),
@@ -467,7 +467,7 @@ def test_standard_path_skips_caption_regeneration_when_every_vo_script_is_empty(
     ctx = _generation_context(reel, db)
 
     with (
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate._generate_caption_hashtags") as mock_caption,
     ):
         _maybe_regenerate_caption_hashtags(ctx, guide)
@@ -491,7 +491,7 @@ def test_standard_path_keeps_original_caption_when_regeneration_fails():
     ctx = _generation_context(reel, db)
 
     with (
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate._generate_caption_hashtags", return_value=("", [])),
     ):
         _maybe_regenerate_caption_hashtags(ctx, guide)
@@ -582,7 +582,7 @@ def test_seeded_performance_notes_survive_past_attempt_1_on_retry():
         return 90, []
 
     with (
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate.score_guide", return_value=(0, [])),
         patch("worker.tasks.generate._combined_score", side_effect=_combined_score_side_effect),
         patch("worker.tasks.generate._enrich_standard_path_guide"),
@@ -625,7 +625,7 @@ def test_active_performance_notes_text_is_correctly_extracted_and_seeded():
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate.script_parser.parse", return_value=None),  # force standard path
         patch("worker.tasks.generate.get_llm_provider") as mock_get_llm,
         patch(
@@ -684,7 +684,7 @@ def test_structured_path_success_does_not_nameerror_on_performance_notes():
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate.get_llm_provider"),
         patch("worker.tasks.generate.script_parser.parse", return_value=[MagicMock()]),
         patch("worker.tasks.generate.resolve_generation_path", return_value="structured"),
@@ -742,7 +742,7 @@ def test_structured_path_success_does_not_regenerate_caption_hashtags_a_second_t
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate.get_llm_provider"),
         patch("worker.tasks.generate.script_parser.parse", return_value=[MagicMock()]),
         patch("worker.tasks.generate.resolve_generation_path", return_value="structured"),
@@ -815,7 +815,7 @@ def test_stale_structured_fallback_does_not_leak_into_a_clean_success():
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate.get_llm_provider"),
         patch("worker.tasks.generate.script_parser.parse", return_value=[MagicMock()]),
         patch("worker.tasks.generate.resolve_generation_path", return_value="structured"),
@@ -881,7 +881,7 @@ def test_genuine_structured_fallback_still_recorded_after_the_strip():
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate.get_llm_provider") as mock_get_llm,
         patch("worker.tasks.generate.script_parser.parse", return_value=[MagicMock()]),
         patch("worker.tasks.generate.resolve_generation_path", return_value="structured"),
@@ -1027,7 +1027,7 @@ def test_structured_path_threads_reel_niche_into_enrichment(
 
     with (
         patch("worker.tasks.generate.get_enrichment_provider", return_value=CaptureLLM()),
-        patch("worker.tasks.generate.record_stage", stage_cm),
+        patch("engine.observability.record_stage", stage_cm),
         patch("worker.tasks.generate._has_conflict_beat", return_value=True),
         patch("worker.tasks.generate.build_visuals_messages", side_effect=_StopAfterEnrich),
     ):
@@ -1096,7 +1096,7 @@ def test_hidden_text_in_a_stored_note_never_reaches_the_generation_prompt():
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate.script_parser.parse", return_value=None),
         patch("worker.tasks.generate.get_llm_provider") as mock_get_llm,
         patch(

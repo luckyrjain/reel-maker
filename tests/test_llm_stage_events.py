@@ -7,7 +7,9 @@ reply carries a distinct usage, so a token figure names the calls that produced 
 
 Written first, against the code before the metered-stage module (docs/specs/2026-12-metered-llm-design.md,
 commit 2), as the characterization the move must keep. Two settings: NVIDIA for everything, and local
-Ollama with no key.
+Ollama with no key. The move changed it only by the design's section-5 deltas: every row now carries
+model_name and detail["calls"] / detail["failed_calls"], and a stage with no successful call records
+no token figures (the standard path's enrich row, previously 0/0).
 """
 import json
 from unittest.mock import patch
@@ -174,15 +176,22 @@ def _rows(sf, reel_id):
     db = sf()
     events = db.query(models.StageEvent).filter_by(reel_id=reel_id).order_by(models.StageEvent.id).all()
     rows = [(e.stage, e.provider, e.model_name, e.tokens_in, e.tokens_out, round(e.cost_usd or 0.0, 9),
-             e.ok, e.attempt, e.score, sorted((e.detail or {}).keys())) for e in events]
+             e.ok, e.attempt, e.score, sorted((e.detail or {}).keys()),
+             (e.detail or {}).get("calls"), (e.detail or {}).get("failed_calls")) for e in events]
     db.close()
     return rows
 
 
-def _row(stage, label, tokens, *, attempt=None, score=None, detail=()):
+def _model(role):
+    if role == "generation":
+        return settings.nvidia_generation_model if settings.use_nvidia_for_generation else settings.llm_model
+    return settings.nvidia_enrichment_model if settings.nvidia_api_key else settings.llm_enrichment_model
+
+
+def _row(stage, label, tokens, *, calls, role="enrichment", attempt=None, score=None, detail=()):
     tokens_in, tokens_out = tokens
-    return (stage, label, None, tokens_in, tokens_out, _cost(label, tokens_in, tokens_out),
-            True, attempt, score, sorted(detail))
+    return (stage, label, _model(role), tokens_in, tokens_out, _cost(label, tokens_in, tokens_out),
+            True, attempt, score, sorted([*detail, "calls", "failed_calls"]), calls, 0)
 
 
 def _times(kind, n):
@@ -202,12 +211,13 @@ def test_structured_path_stage_events(scenario, sf):
     enrich_calls = kinds.count("enrich")
     assert enrich_calls == 1 and kinds.count("visuals") == 2   # two shallow player beats, one batch
     assert _rows(sf, reel_id) == [
-        _row("enrich", label, _times("enrich", enrich_calls), detail=("shallow_beats", "enriched_beats")),
-        _row("enrich_conflict", label, USAGE["conflict"]),
-        _row("visuals", gen_label, _times("visuals", 2), detail=("attempts",)),
-        _row("caption_hashtags", label, USAGE["caption"]),
-        _row("judge", label, USAGE["judge"], attempt=1, score=100, detail=("reasons",)),
-        _row("hook_variants", label, USAGE["hooks"], detail=("variant_count",)),
+        _row("enrich", label, _times("enrich", enrich_calls), calls=enrich_calls,
+             detail=("shallow_beats", "enriched_beats")),
+        _row("enrich_conflict", label, USAGE["conflict"], calls=1),
+        _row("visuals", gen_label, _times("visuals", 2), calls=2, role="generation", detail=("attempts",)),
+        _row("caption_hashtags", label, USAGE["caption"], calls=1),
+        _row("judge", label, USAGE["judge"], calls=1, attempt=1, score=100, detail=("reasons",)),
+        _row("hook_variants", label, USAGE["hooks"], calls=1, detail=("variant_count",)),
     ]
 
 
@@ -223,12 +233,12 @@ def test_standard_path_stage_events(scenario, sf):
     gen_label = "nvidia" if scenario == "nvidia" else "ollama"
     assert [c[0] for c in endpoint.calls] == ["generate", "judge", "caption", "hooks"]
     assert _rows(sf, reel_id) == [
-        _row("generate", gen_label, USAGE["generate"], attempt=1, detail=("raw_len",)),
+        _row("generate", gen_label, USAGE["generate"], calls=1, role="generation", attempt=1, detail=("raw_len",)),
         # no shallow body beat (no person in any visual direction): no enrichment call at all
-        _row("enrich", label, (0, 0), attempt=1, detail=("shallow_beats",)),
-        _row("judge", label, USAGE["judge"], attempt=1, score=100, detail=("reasons",)),
-        _row("caption_hashtags", label, USAGE["caption"], detail=("replaced",)),
-        _row("hook_variants", label, USAGE["hooks"], detail=("variant_count",)),
+        _row("enrich", label, (None, None), calls=0, attempt=1, detail=("shallow_beats",)),
+        _row("judge", label, USAGE["judge"], calls=1, attempt=1, score=100, detail=("reasons",)),
+        _row("caption_hashtags", label, USAGE["caption"], calls=1, detail=("replaced",)),
+        _row("hook_variants", label, USAGE["hooks"], calls=1, detail=("variant_count",)),
     ]
 
 
@@ -241,7 +251,7 @@ def test_context_enrich_stage_event(scenario, sf):
 
     assert [c[0] for c in endpoint.calls] == ["context"]
     assert _rows(sf, reel_id) == [
-        _row("context_enrich", scenario, USAGE["context"], detail=("score_before", "issues")),
+        _row("context_enrich", scenario, USAGE["context"], calls=1, detail=("score_before", "issues")),
     ]
 
 

@@ -1,13 +1,11 @@
 import logging
 
 from api import models
-from api.config import settings
 from api.state import REEL_TRANSITIONS, transition
 from engine.generation.context_enricher import evaluate_context, llm_enrich, ENRICH_THRESHOLD
 from engine.generation.llm import get_enrichment_provider
-from engine.generation.pricing import llm_cost_usd
+from engine.generation.metered_llm import metered_call
 from engine.generation.script_parser import is_structured as _is_structured_script
-from engine.observability import record_stage
 from worker.celery_app import celery_app
 from worker.tasks.common import heartbeat, job_task, lock_job, rollback_owner, time_limits
 from worker.tasks.generate import generate_guide
@@ -71,16 +69,13 @@ def enrich_context(self, db, job, reel):
     is_structured = _is_structured_script(reel.context)
     if score < ENRICH_THRESHOLD and not is_structured:
         heartbeat(db, job, 40)
-        llm = get_enrichment_provider()
-        enrich_provider = "nvidia" if settings.nvidia_api_key else "ollama"
-        with record_stage(db, reel.id, "context_enrich", provider=enrich_provider) as ev:
-            enriched = llm_enrich(reel.context, reel.niche or "", llm)
-            ev.detail["score_before"] = score
-            ev.detail["issues"] = issues
-            usage = getattr(llm, "last_usage", {})
-            ev.tokens_in = usage.get("prompt_tokens")
-            ev.tokens_out = usage.get("completion_tokens")
-            ev.cost_usd = llm_cost_usd(enrich_provider, ev.tokens_in, ev.tokens_out)
+        def enrich(m):
+            enriched = llm_enrich(reel.context, reel.niche or "", m)
+            m.detail["score_before"] = score
+            m.detail["issues"] = issues
+            return enriched
+
+        enriched = metered_call(db, reel.id, "context_enrich", get_enrichment_provider(), enrich)
 
         if enriched:
             reel.enriched_context = enriched

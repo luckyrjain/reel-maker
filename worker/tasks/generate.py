@@ -2,7 +2,7 @@ import json
 import logging
 import unicodedata
 from dataclasses import dataclass
-from typing import Any, Callable, NamedTuple, TypeVar
+from typing import Any, NamedTuple
 
 from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import ValidationError
@@ -21,10 +21,10 @@ from engine.generation.evaluator import score_guide
 from engine.generation.guide_schema import Beat, MasterGuide, PlatformGuide
 from engine.generation.hook_variants import generate_hook_variants
 from engine.generation.llm import get_llm_provider, get_enrichment_provider, is_nvidia_generation
+from engine.generation.metered_llm import enforce_budget, metered_call
 from engine.generation.llm_judge import judge_guide
 from engine.generation.niche import clean_niche, is_football_niche, structured_path_niche
 from engine.generation.postprocess import clean_guide
-from engine.generation.pricing import llm_cost_usd
 from engine.generation.prompt import build_messages, build_visuals_messages
 from engine.generation.script_parser import BeatStub
 from engine.generation import script_parser
@@ -34,7 +34,6 @@ from engine.generation.visual_fallback import (
     _first_person,
     _is_degenerate_visual,
 )
-from engine.observability import paid_call_count, record_stage
 from worker.celery_app import celery_app
 from worker.tasks.common import heartbeat, job_task, time_limits
 
@@ -43,23 +42,6 @@ _log = logging.getLogger(__name__)
 QUALITY_THRESHOLD = 80
 QUALITY_THRESHOLD_LOCAL = 65  # lower bar for local Ollama models
 _JUDGE_RULE_MIN = 55
-
-
-def _enforce_paid_call_budget(db, reel_id: int) -> None:
-    """Raise a deterministic (non-retried) error once a reel hits its paid-call cap.
-
-    Checked at task entry (catches a stuck Celery retry re-running the whole task)
-    and again before each standard-path attempt (catches a single run's own
-    generate/enrich/judge loop). A no-op when NVIDIA isn't configured, since local
-    Ollama calls are free and never count toward the cap.
-    """
-    count = paid_call_count(db, reel_id)
-    if count >= settings.max_paid_llm_calls_per_reel:
-        raise ValueError(
-            f"Paid LLM call budget exceeded for this reel ({count}/"
-            f"{settings.max_paid_llm_calls_per_reel} calls) — see the reel's pipeline "
-            "panel for cost history, or raise MAX_PAID_LLM_CALLS_PER_REEL in .env."
-        )
 
 
 # Reaper-resume cost note (design §7; corrected after a second review pass found the first
@@ -79,7 +61,7 @@ def _enforce_paid_call_budget(db, reel_id: int) -> None:
 # conservative choice given the uncertainty here, not a value derived from a proven bound.
 # record_stage() and paid_call_count() (engine/observability.py) have zero fencing/claim_token-
 # awareness at all: nothing stops a zombie's StageEvent writes or a concurrent
-# _enforce_paid_call_budget() read from happening at any point in either path. See
+# metered_llm.enforce_budget() read from happening at any point in either path. See
 # _RESUMABLE_TASKS in worker/tasks/maintenance.py.
 
 
@@ -97,18 +79,13 @@ def _combined_score(
     if rule < _JUDGE_RULE_MIN:
         return rule, rule_issues
     enrichment_llm = get_enrichment_provider()
-    judge_provider = "nvidia" if settings.nvidia_api_key else "ollama"
     if db and reel_id:
-        with record_stage(db, reel_id, "judge",
-                          provider=judge_provider,
-                          attempt=attempt) as ev:
-            llm_score, llm_issues = judge_guide(context, guide, enrichment_llm)
-            ev.score = llm_score
-            ev.detail["reasons"] = llm_issues
-            usage = getattr(enrichment_llm, "last_usage", {})
-            ev.tokens_in = usage.get("prompt_tokens")
-            ev.tokens_out = usage.get("completion_tokens")
-            ev.cost_usd = llm_cost_usd(judge_provider, ev.tokens_in, ev.tokens_out)
+        def judge(m):
+            score, reasons = judge_guide(context, guide, m)
+            m.score = score
+            m.detail["reasons"] = reasons
+            return score, reasons
+        llm_score, llm_issues = metered_call(db, reel_id, "judge", enrichment_llm, judge, attempt=attempt)
     else:
         llm_score, llm_issues = judge_guide(context, guide, enrichment_llm)
     combined = int(rule * 0.4 + llm_score * 0.6)
@@ -248,28 +225,20 @@ def _generate_from_structured_script(
     reel, cuts, llm, db, target_lengths: dict, stubs: list[BeatStub], context: str
 ) -> MasterGuide:
     enrichment_llm = get_enrichment_provider()
-    enrich_provider = "nvidia" if settings.nvidia_api_key else "ollama"
     niche = structured_path_niche(reel.niche)
 
-    with record_stage(db, reel.id, "enrich", provider=enrich_provider) as ev:
-        usage_before = dict(getattr(enrichment_llm, "total_usage", {}))
+    def enrich(m):
         shallow_before = sum(1 for s in stubs if _is_shallow_beat(s, niche))
-        _enrich_with_insight(stubs, context, enrichment_llm, niche)
-        ev.detail["shallow_beats"] = shallow_before
-        ev.detail["enriched_beats"] = shallow_before - sum(1 for s in stubs if _is_shallow_beat(s, niche))
-        usage_after = getattr(enrichment_llm, "total_usage", {})
-        ev.tokens_in = usage_after.get("prompt_tokens", 0) - usage_before.get("prompt_tokens", 0)
-        ev.tokens_out = usage_after.get("completion_tokens", 0) - usage_before.get("completion_tokens", 0)
-        ev.cost_usd = llm_cost_usd(enrich_provider, ev.tokens_in, ev.tokens_out)
+        _enrich_with_insight(stubs, context, m, niche)
+        m.detail["shallow_beats"] = shallow_before
+        m.detail["enriched_beats"] = shallow_before - sum(1 for s in stubs if _is_shallow_beat(s, niche))
+
+    metered_call(db, reel.id, "enrich", enrichment_llm, enrich)
 
     conflict_visual: dict[int, str] = {}
     if not _has_conflict_beat(stubs):
-        with record_stage(db, reel.id, "enrich_conflict", provider=enrich_provider) as ev:
-            result = _make_conflict_stub(context, enrichment_llm, index=len(stubs) - 1)
-            usage = getattr(enrichment_llm, "last_usage", {})
-            ev.tokens_in = usage.get("prompt_tokens")
-            ev.tokens_out = usage.get("completion_tokens")
-            ev.cost_usd = llm_cost_usd(enrich_provider, ev.tokens_in, ev.tokens_out)
+        result = metered_call(db, reel.id, "enrich_conflict", enrichment_llm,
+                              lambda m: _make_conflict_stub(context, m, index=len(stubs) - 1))
         if result:
             conflict_stub, cv = result
             stubs.insert(-1, conflict_stub)
@@ -292,13 +261,12 @@ def _generate_from_structured_script(
     visuals_messages = build_visuals_messages(beat_dicts, niche)
 
     visuals: dict[int, str] = {}
-    generate_provider = "nvidia" if is_nvidia_generation() else "ollama"
-    with record_stage(db, reel.id, "visuals", provider=generate_provider) as ev:
-        usage_before = dict(getattr(llm, "total_usage", {}))
+
+    def ask_visuals(m):
         attempts_made = 0
         for attempt in range(3):
             attempts_made += 1
-            raw = llm.complete(visuals_messages, json_mode=True)
+            raw = m.complete(visuals_messages, json_mode=True)
             try:
                 parsed = json.loads(raw)
                 # Handle LLMs that wrap the array in a dict {"items": [...]} etc.
@@ -314,11 +282,9 @@ def _generate_from_structured_script(
                         break
             except Exception:
                 continue
-        ev.detail["attempts"] = attempts_made
-        usage_after = getattr(llm, "total_usage", {})
-        ev.tokens_in = usage_after.get("prompt_tokens", 0) - usage_before.get("prompt_tokens", 0)
-        ev.tokens_out = usage_after.get("completion_tokens", 0) - usage_before.get("completion_tokens", 0)
-        ev.cost_usd = llm_cost_usd(generate_provider, ev.tokens_in, ev.tokens_out)
+        m.detail["attempts"] = attempts_made
+
+    metered_call(db, reel.id, "visuals", llm, ask_visuals)
     if not visuals:
         _log.warning("reel_id=%s: all 3 visuals attempts failed — using fallback visuals", reel.id)
 
@@ -326,14 +292,10 @@ def _generate_from_structured_script(
         if not visuals.get(idx):
             visuals[idx] = cv
 
-    with record_stage(db, reel.id, "caption_hashtags", provider=enrich_provider) as ev:
-        caption, hashtags = _generate_caption_hashtags(
-            [s.vo_script for s in stubs], niche, enrichment_llm
-        )
-        usage = getattr(enrichment_llm, "last_usage", {})
-        ev.tokens_in = usage.get("prompt_tokens")
-        ev.tokens_out = usage.get("completion_tokens")
-        ev.cost_usd = llm_cost_usd(enrich_provider, ev.tokens_in, ev.tokens_out)
+    caption, hashtags = metered_call(
+        db, reel.id, "caption_hashtags", enrichment_llm,
+        lambda m: _generate_caption_hashtags([s.vo_script for s in stubs], niche, m),
+    )
     if not caption:
         caption, hashtags = _fallback_caption_hashtags(reel.niche)
 
@@ -401,7 +363,7 @@ def _prepare_generate(db, job):
     # an un-enqueued generate job first, so this is rarely reached.
     if reel.status.value != "generating":
         raise ValueError(f"Reel {reel.id} is '{reel.status.value}', not 'generating' — not running")
-    _enforce_paid_call_budget(db, reel.id)
+    enforce_budget(db, reel.id)
     return reel
 
 
@@ -485,37 +447,6 @@ class GuideResult(NamedTuple):
     exc: Exception | None
 
 
-T = TypeVar("T")
-
-
-def _best_effort_llm_call(
-    db, reel_id: int, stage: str, call: Callable[[Any], T],
-    detail: Callable[[T], dict] | None = None,
-) -> T | None:
-    """Run call(llm) under this reel's paid-call budget, best-effort — returns None (never
-    raises for a budget or ordinary-failure reason) when the budget is already exhausted.
-    `call` itself owns its own failure-degradation contract (e.g. _generate_caption_hashtags
-    degrades to ("", []); generate_hook_variants degrades to []) — this wrapper only owns
-    budget gating, provider selection, and record_stage instrumentation, identical across both
-    current call sites (caption/hashtags regeneration and hook-variant generation) before this
-    decomposition. `detail`, if given, is applied to ev.detail from inside the same
-    record_stage transaction, preserving each call site's own diagnostic keys
-    ("replaced"/"variant_count") exactly as before.
-    """
-    if paid_call_count(db, reel_id) >= settings.max_paid_llm_calls_per_reel:
-        return None
-    provider = "nvidia" if settings.nvidia_api_key else "ollama"
-    llm = get_enrichment_provider()
-    with record_stage(db, reel_id, stage, provider=provider) as ev:
-        result = call(llm)
-        usage = getattr(llm, "last_usage", {})
-        ev.tokens_in = usage.get("prompt_tokens")
-        ev.tokens_out = usage.get("completion_tokens")
-        ev.cost_usd = llm_cost_usd(provider, ev.tokens_in, ev.tokens_out)
-        if detail is not None:
-            ev.detail.update(detail(result))
-    return result
-
 
 def _try_structured_path(ctx: _GenerationContext, stubs: list[BeatStub]) -> GuideResult:
     """Run the structured-script fast path: generate + score. On success records
@@ -569,7 +500,6 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
     """
     ctx.job.meta = {**(ctx.job.meta or {}), "path": "standard", "stub_count": len(stubs) if stubs else 0}
     ctx.db.commit()
-    generate_provider = "nvidia" if is_nvidia_generation() else "ollama"
     # Seeded from attempt 1, not just retries — every active PerformanceNote is automatic
     # prompt-injection plumbing once an operator has curated it (see
     # docs/specs/2026-09-phase5-quality-engagement-feedback.md §3.2).
@@ -582,7 +512,7 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
     guide: MasterGuide | None = None
 
     for attempt in range(3):
-        _enforce_paid_call_budget(ctx.db, ctx.reel.id)
+        enforce_budget(ctx.db, ctx.reel.id)
         heartbeat(ctx.db, ctx.job, 20 + attempt * 20)
 
         messages = build_messages(
@@ -594,14 +524,12 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
             prior_feedback=feedback or None,
         )
 
-        with record_stage(ctx.db, ctx.reel.id, "generate",
-                          provider=generate_provider, attempt=attempt + 1) as ev:
-            raw = ctx.llm.complete(messages, json_mode=True)
-            ev.detail["raw_len"] = len(raw)
-            usage = getattr(ctx.llm, "last_usage", {})
-            ev.tokens_in = usage.get("prompt_tokens")
-            ev.tokens_out = usage.get("completion_tokens")
-            ev.cost_usd = llm_cost_usd(generate_provider, ev.tokens_in, ev.tokens_out)
+        def ask_guide(m):
+            raw = m.complete(messages, json_mode=True)
+            m.detail["raw_len"] = len(raw)
+            return raw
+
+        raw = metered_call(ctx.db, ctx.reel.id, "generate", ctx.llm, ask_guide, attempt=attempt + 1)
 
         try:
             candidate = MasterGuide.model_validate_json(raw)
@@ -610,23 +538,16 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
             continue
 
         clean_guide(candidate, ctx.voiceover_mode)
-        enrich_provider = "nvidia" if settings.nvidia_api_key else "ollama"
-        enrichment_llm = get_enrichment_provider()
-        with record_stage(ctx.db, ctx.reel.id, "enrich",
-                          provider=enrich_provider,
-                          attempt=attempt + 1) as ev:
-            usage_before = dict(getattr(enrichment_llm, "total_usage", {}))
+        def enrich(m, candidate=candidate):
             shallow_before = sum(
                 1 for pg in candidate.cuts for b in pg.beats
                 if b.type == "body" and b.vo_script
                 and len(b.vo_script.split()) < 25
             )
-            _enrich_standard_path_guide(candidate, ctx.effective_context, enrichment_llm)
-            ev.detail["shallow_beats"] = shallow_before
-            usage_after = getattr(enrichment_llm, "total_usage", {})
-            ev.tokens_in = usage_after.get("prompt_tokens", 0) - usage_before.get("prompt_tokens", 0)
-            ev.tokens_out = usage_after.get("completion_tokens", 0) - usage_before.get("completion_tokens", 0)
-            ev.cost_usd = llm_cost_usd(enrich_provider, ev.tokens_in, ev.tokens_out)
+            _enrich_standard_path_guide(candidate, ctx.effective_context, m)
+            m.detail["shallow_beats"] = shallow_before
+
+        metered_call(ctx.db, ctx.reel.id, "enrich", get_enrichment_provider(), enrich, attempt=attempt + 1)
 
         rule_s, rule_i = score_guide(ctx.effective_context, candidate, ctx.max_target, ctx.axis_multipliers)
         last_score, last_issues = _combined_score(
@@ -684,11 +605,13 @@ def _maybe_regenerate_caption_hashtags(ctx: _GenerationContext, guide: MasterGui
     if not any(v.strip() for v in vo_scripts):
         return
     niche = ctx.reel.niche or "general"
-    result = _best_effort_llm_call(
-        ctx.db, ctx.reel.id, "caption_hashtags",
-        lambda llm: _generate_caption_hashtags(vo_scripts, niche, llm),
-        detail=lambda r: {"replaced": bool(r[0] and r[1])},
-    )
+    def regenerate(m):
+        caption, hashtags = _generate_caption_hashtags(vo_scripts, niche, m)
+        m.detail["replaced"] = bool(caption and hashtags)
+        return caption, hashtags
+
+    result = metered_call(ctx.db, ctx.reel.id, "caption_hashtags", get_enrichment_provider(), regenerate,
+                          best_effort=True)
     if result is None:
         return
     new_caption, new_hashtags = result
@@ -709,11 +632,13 @@ def _maybe_generate_hook_variants(ctx: _GenerationContext, guide: MasterGuide) -
         return []
     context = ctx.effective_context
     niche = ctx.reel.niche or ""
-    result = _best_effort_llm_call(
-        ctx.db, ctx.reel.id, "hook_variants",
-        lambda llm: generate_hook_variants(hook_beat.vo_script, context, niche, llm),
-        detail=lambda r: {"variant_count": len(r)},
-    )
+    def hooks(m):
+        variants = generate_hook_variants(hook_beat.vo_script, context, niche, m)
+        m.detail["variant_count"] = len(variants)
+        return variants
+
+    result = metered_call(ctx.db, ctx.reel.id, "hook_variants", get_enrichment_provider(), hooks,
+                          best_effort=True)
     return result or []
 
 

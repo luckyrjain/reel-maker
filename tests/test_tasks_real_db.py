@@ -229,7 +229,7 @@ def test_enrich_enqueues_generate_with_the_id_of_the_job_row_it_created(factory)
     with (
         patch("worker.tasks.enrich_context.evaluate_context", return_value=(80, [])),
         patch("worker.tasks.enrich_context.get_enrichment_provider", return_value=MagicMock()),
-        patch("worker.tasks.enrich_context.record_stage"),
+        patch("engine.observability.record_stage"),
         patch("worker.tasks.enrich_context.generate_guide") as generate,
     ):
         enrich_context(job_id)
