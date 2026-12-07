@@ -9,6 +9,8 @@ Threshold: score < 60 triggers enrichment.
 import logging
 import re
 
+from celery.exceptions import SoftTimeLimitExceeded
+
 _log = logging.getLogger(__name__)
 
 ENRICH_THRESHOLD = 60
@@ -168,6 +170,10 @@ def llm_enrich(context: str, niche: str, llm) -> str | None:
         if result and result.strip():
             return result.strip()
         return None
+    except SoftTimeLimitExceeded:
+        # Celery's soft time limit is an Exception subclass: the broad except below would report a
+        # runtime-limit breach as "no result" and let the task run on past its limit.
+        raise
     except Exception as exc:
         _log.warning("llm_enrich failed: %s", exc)
         return None

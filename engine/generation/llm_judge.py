@@ -14,6 +14,7 @@ Falls back to a neutral score (50) on any LLM/parse error so generation never bl
 
 import json
 
+from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import BaseModel, Field
 
 from engine.generation.guide_schema import MasterGuide
@@ -136,6 +137,10 @@ def judge_guide(
         raw = provider.complete(messages, json_mode=True)
         data = json.loads(raw)
         result = _JudgeResult.model_validate(data)
+    except SoftTimeLimitExceeded:
+        # Celery's soft time limit is an Exception subclass: the broad except below would report a
+        # runtime-limit breach as "no result" and let the task run on past its limit.
+        raise
     except Exception as exc:
         return 50, [f"LLM judge unavailable (neutral score applied): {exc}"]
 

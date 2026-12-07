@@ -2,9 +2,11 @@
 
 One cheap post-acceptance LLM call so the operator can swap the opening line
 without paying for a full guide regeneration. Pure content generation — no
-Celery, no db, no Job — mirrors engine/generation/beat_enrichment.py's shape.
+Celery task, no db, no Job (it imports Celery only to re-raise its soft time limit) — mirrors engine/generation/beat_enrichment.py's shape.
 """
 import json
+
+from celery.exceptions import SoftTimeLimitExceeded
 
 N_VARIANTS = 3
 
@@ -41,5 +43,9 @@ def generate_hook_variants(hook_vo: str, context: str, niche: str, llm) -> list[
             data = next((v for v in data.values() if isinstance(v, list)), [])
         variants = [str(v).strip() for v in data if isinstance(v, str) and str(v).strip()]
         return [v for v in variants if v != hook_vo][:N_VARIANTS]
+    except SoftTimeLimitExceeded:
+        # Celery's soft time limit is an Exception subclass: the broad except below would report a
+        # runtime-limit breach as "no result" and let the task run on past its limit.
+        raise
     except Exception:
         return []
