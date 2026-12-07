@@ -8,6 +8,8 @@ import json
 
 from celery.exceptions import SoftTimeLimitExceeded
 
+from engine.generation.llm import unwrap_json_list
+
 N_VARIANTS = 3
 
 
@@ -37,10 +39,7 @@ def generate_hook_variants(hook_vo: str, context: str, niche: str, llm) -> list[
         return []
     messages = build_hook_variant_messages(hook_vo, context, niche)
     try:
-        raw = llm.complete(messages, json_mode=True)
-        data = json.loads(raw)
-        if isinstance(data, dict):
-            data = next((v for v in data.values() if isinstance(v, list)), [])
+        data = unwrap_json_list(llm.complete(messages, json_mode=True))
         variants = [str(v).strip() for v in data if isinstance(v, str) and str(v).strip()]
         return [v for v in variants if v != hook_vo][:N_VARIANTS]
     except SoftTimeLimitExceeded:

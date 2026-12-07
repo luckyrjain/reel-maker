@@ -1,3 +1,4 @@
+import json
 from typing import Protocol, runtime_checkable
 
 import httpx
@@ -12,6 +13,21 @@ class LLMProvider(Protocol):
 
 NVIDIA = "nvidia"
 OLLAMA = "ollama"
+
+
+def unwrap_json_list(raw: str, *, lone_object_as_item: bool = False):
+    """Parse a JSON reply that should be a list. Models in json_mode often wrap the list in an
+    object ({"items": [...]}): an object yields its first list value ([] when it has none). With
+    lone_object_as_item, an object with an "index" key is a single item ([obj]). Any other JSON value
+    is returned as parsed, for the caller to judge. Raises ValueError (json.JSONDecodeError) on
+    invalid JSON.
+    """
+    data = json.loads(raw)
+    if isinstance(data, dict):
+        if lone_object_as_item and "index" in data:
+            return [data]
+        return next((v for v in data.values() if isinstance(v, list)), [])
+    return data
 
 
 class OllamaProvider:

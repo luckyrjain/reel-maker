@@ -121,3 +121,27 @@ def _items(*pairs):
 ])
 def test_visuals_reply_shapes(raws, expected):
     assert _visuals(*raws) == expected
+
+
+# ── the shared unwrap itself ──────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("raw,flag,expected", [
+    ("[1, 2]", False, [1, 2]),
+    ('{"a": 1, "b": [3], "c": [4]}', False, [3]),
+    ('{"a": 1}', False, []),
+    ('{"index": 0, "x": [9]}', False, [9]),
+    ('{"index": 0, "x": [9]}', True, [{"index": 0, "x": [9]}]),
+    ('{"x": [9]}', True, [9]),
+    ('"s"', False, "s"),
+    ("5", True, 5),
+    ("null", False, None),
+])
+def test_unwrap_json_list(raw, flag, expected):
+    from engine.generation.llm import unwrap_json_list
+    assert unwrap_json_list(raw, lone_object_as_item=flag) == expected
+
+
+def test_unwrap_json_list_raises_on_invalid_json():
+    from engine.generation.llm import unwrap_json_list
+    with pytest.raises(ValueError):
+        unwrap_json_list("not json")

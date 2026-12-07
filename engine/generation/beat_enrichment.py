@@ -10,6 +10,7 @@ import re as _re
 from celery.exceptions import SoftTimeLimitExceeded
 
 from engine.generation.evaluator import _INSIGHT_TACTICAL_UNIVERSAL
+from engine.generation.llm import unwrap_json_list
 from engine.generation.niche import clean_niche, is_football_niche
 from engine.generation.script_parser import BeatStub, calc_duration, derive_on_screen
 
@@ -82,14 +83,7 @@ def _enrich_batch(batch: list[BeatStub], context: str, llm, niche: str | None) -
         )},
     ]
     try:
-        raw = llm.complete(messages, json_mode=True)
-        data = json.loads(raw)
-        if isinstance(data, dict):
-            items = [data] if "index" in data else next(
-                (v for v in data.values() if isinstance(v, list)), []
-            )
-        else:
-            items = data
+        items = unwrap_json_list(llm.complete(messages, json_mode=True), lone_object_as_item=True)
         return {item["index"]: item.get("tactical_sentence", "").strip() for item in items
                 if isinstance(item, dict)}
     except SoftTimeLimitExceeded:

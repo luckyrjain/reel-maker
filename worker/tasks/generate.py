@@ -20,7 +20,12 @@ from engine.generation.estimate import resolve_generation_path
 from engine.generation.evaluator import score_guide
 from engine.generation.guide_schema import Beat, MasterGuide, PlatformGuide
 from engine.generation.hook_variants import generate_hook_variants
-from engine.generation.llm import get_llm_provider, get_enrichment_provider, is_nvidia_generation
+from engine.generation.llm import (
+    get_enrichment_provider,
+    get_llm_provider,
+    is_nvidia_generation,
+    unwrap_json_list,
+)
 from engine.generation.metered_llm import enforce_budget, metered_call
 from engine.generation.llm_judge import judge_guide
 from engine.generation.niche import clean_niche, is_football_niche, structured_path_niche
@@ -268,10 +273,7 @@ def _generate_from_structured_script(
             attempts_made += 1
             raw = m.complete(visuals_messages, json_mode=True)
             try:
-                parsed = json.loads(raw)
-                # Handle LLMs that wrap the array in a dict {"items": [...]} etc.
-                if isinstance(parsed, dict):
-                    parsed = next((v for v in parsed.values() if isinstance(v, list)), [])
+                parsed = unwrap_json_list(raw)
                 if isinstance(parsed, list):
                     for item in parsed:
                         idx = item.get("index")
