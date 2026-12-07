@@ -3,6 +3,9 @@ equals its version at BASE (the commit before the move) with exactly the three m
 rewritten, compared by ast.dump (so comments and formatting do not count, but any other change
 does), and no old name is left. A negative control checks the comparison detects an extra edit.
 
+It compares BASE with the working tree, so it holds only while those six files carry no later
+edit; a later change to them makes it fail by design (a pinned one-time proof, not a CI guard).
+
 Run from the repository root: python docs/specs/2026-12-metered-llm-retarget-proof.py
 """
 import ast

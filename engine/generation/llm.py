@@ -31,13 +31,16 @@ def unwrap_json_list(raw: str, *, lone_object_as_item: bool = False):
 
 
 class OllamaProvider:
-    def __init__(self, base_url: str, model: str, api_key: str = "", *, billing_label: str = OLLAMA):
+    def __init__(self, base_url: str, model: str, api_key: str = "", *, billing_label: str | None = None):
         self.base_url = base_url.rstrip("/")
         self.model = model
         # What a call through this provider is billed as ("nvidia" is metered, "ollama" is free). The
         # factories below set it from the same branch that picks the endpoint, so the StageEvent's
-        # provider, the cost and the paid-call cap (engine/observability.paid_call_count) cannot
-        # disagree with where the call actually went.
+        # provider, the cost and the paid-call cap (engine/observability.paid_call_count) agree with
+        # where the call actually went. Left out, it follows the URL, so a provider built by hand for
+        # an NVIDIA endpoint is counted against the cap rather than treated as free.
+        if billing_label is None:
+            billing_label = NVIDIA if "nvidia" in self.base_url else OLLAMA
         self.billing_label = billing_label
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         # Usage from the most recent complete() call (cleared before each call, so a
@@ -112,8 +115,10 @@ def get_enrichment_provider() -> LLMProvider:
             api_key=settings.nvidia_api_key,
             billing_label=NVIDIA,
         )
+    # LLM_BASE_URL pointed at NVIDIA by hand: billed as NVIDIA, like the generation provider on the same
+    # URL (it sends no key here, so a hosted endpoint refuses it; a key-adding proxy would bill it).
     return OllamaProvider(base_url=settings.llm_base_url, model=settings.llm_enrichment_model,
-                          billing_label=OLLAMA)
+                          billing_label=NVIDIA if "nvidia" in settings.llm_base_url else OLLAMA)
 
 
 def check_model_available(base_url: str, model: str, headers: dict, timeout: float = 5.0) -> tuple[bool, str]:

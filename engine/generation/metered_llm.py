@@ -7,14 +7,17 @@ Everything else that used to be written out at each stage happens here, once:
 
 - the StageEvent's `provider` and `model_name`, read off the provider (the factory sets its
   `billing_label` from the branch that picks the endpoint);
-- tokens: the sum of each successful call's reported usage (None when no call reported one);
+- tokens: the sum of the usage each call reported, a failed call's included (None when no call
+  reported one);
 - `cost_usd` from those tokens and the label;
 - `detail["calls"]` / `detail["failed_calls"]`: how many `complete()` calls the stage made and how many
   raised, including ones a helper caught and degraded;
 - the paid-call budget: `best_effort=True` skips the stage (no call, no row) once it is spent, and
   `enforce_budget()` is the hard gate at task entry and before each standard attempt;
-- Celery's soft time limit: a `SoftTimeLimitExceeded` raised by a call is raised again even when the
-  stage's helper caught it, so a runtime-limit breach can never be reported as "no result".
+- Celery's soft time limit: a `SoftTimeLimitExceeded` raised by a call is raised again, inside
+  `record_stage` (so the row records ok=False), when the stage's helper caught it and returned, or
+  caught it and then raised something else, so a runtime-limit breach is never reported as "no
+  result" or as a different error.
 
 An exception that leaves `call` propagates, and `record_stage` records `ok=False` with the error, as it
 did at each stage before. `metered_call` commits (through `record_stage`): call it on a commit
@@ -72,15 +75,23 @@ class Meter:
         except SoftTimeLimitExceeded as exc:
             self.failed_calls += 1
             self._soft_limit = exc
+            self._add_usage()
             raise
         except BaseException:
             self.failed_calls += 1
+            # A call can fail after the provider was billed (OllamaProvider records usage before it
+            # reads the reply's content), so its usage counts too. OllamaProvider clears last_usage
+            # at the start of every call, so a failure before the reply arrived adds nothing.
+            self._add_usage()
             raise
+        self._add_usage()
+        return raw
+
+    def _add_usage(self) -> None:
         usage = getattr(self._llm, "last_usage", None)
         if isinstance(usage, Mapping):
             self._tokens_in = _add(self._tokens_in, usage.get("prompt_tokens"))
             self._tokens_out = _add(self._tokens_out, usage.get("completion_tokens"))
-        return raw
 
 
 def _add(total: int | None, value) -> int | None:
@@ -128,6 +139,12 @@ def metered_call(
         meter = Meter(llm, ev.detail)
         try:
             result = call(meter)
+        except BaseException as exc:
+            if meter._soft_limit is not None and exc is not meter._soft_limit:
+                # A helper caught the soft time limit and then failed some other way: the runtime
+                # limit, not the later error, is what ends the task.
+                raise meter._soft_limit from exc
+            raise
         finally:
             ev.tokens_in = meter._tokens_in
             ev.tokens_out = meter._tokens_out

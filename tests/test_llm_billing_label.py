@@ -4,8 +4,10 @@ is_nvidia_generation() reads that label (decision 9).
 
 The truth tables below cover every combination of the three settings involved. The "old" columns are
 the expressions the call sites used before the move (`"nvidia" if settings.nvidia_api_key else
-"ollama"` for enrichment/judge, the old is_nvidia_generation() for generation), so the label cannot
-have changed for any configuration.
+"ollama"` for enrichment/judge, the old is_nvidia_generation() for generation). The generation label
+never changed. The enrichment label changed in one configuration, deliberately (review round 1): no
+key and LLM_BASE_URL pointed at NVIDIA by hand is now billed as NVIDIA, like generation on that URL,
+instead of free.
 """
 import itertools
 
@@ -41,27 +43,33 @@ def test_generation_label_matches_the_old_is_nvidia_generation(configure, key, u
 def test_enrichment_label_matches_the_old_call_site_expression(configure, key, use_nvidia, base_url):
     configure(key, use_nvidia, base_url)
     provider = llm.get_enrichment_provider()
-    assert provider.billing_label == (NVIDIA if key else OLLAMA)
+    old = NVIDIA if key else OLLAMA
+    manual_nvidia_without_key = not key and "nvidia" in base_url
+    assert provider.billing_label == (NVIDIA if manual_nvidia_without_key else old)
 
 
 @pytest.mark.parametrize("key,use_nvidia,base_url", _COMBOS)
 def test_a_provider_labelled_nvidia_calls_an_nvidia_endpoint(configure, key, use_nvidia, base_url):
-    """The label is set where the endpoint is picked: an NVIDIA label always goes with an NVIDIA url.
-    An Ollama label reaches an NVIDIA host in one configuration only, unchanged from before: the
-    enrichment fallback with LLM_BASE_URL pointed at NVIDIA and no key, which sends no key and so
-    cannot be billed (NVIDIA rejects it)."""
+    """The label is set where the endpoint is picked: a provider is labelled NVIDIA exactly when it
+    calls an NVIDIA url."""
     configure(key, use_nvidia, base_url)
     for provider in (llm.get_llm_provider(), llm.get_enrichment_provider()):
-        if provider.billing_label == NVIDIA:
-            assert "nvidia" in provider.base_url
-        elif "nvidia" in provider.base_url:
-            assert not key and provider._headers == {}
+        assert (provider.billing_label == NVIDIA) == ("nvidia" in provider.base_url)
 
 
 def test_the_constants_are_the_strings_the_cap_counts():
     assert (NVIDIA, OLLAMA) == ("nvidia", "ollama")
 
 
-def test_a_hand_built_provider_defaults_to_free():
-    """Only the factories build providers in production; a provider built by hand (tests) is free."""
-    assert OllamaProvider(base_url="http://x", model="m").billing_label == OLLAMA
+@pytest.mark.parametrize("url,label", [
+    ("http://x", OLLAMA), ("http://localhost:11434/v1", OLLAMA),
+    ("https://integrate.api.nvidia.com/v1", NVIDIA), ("http://proxy/nvidia/v1", NVIDIA),
+])
+def test_a_hand_built_provider_is_labelled_by_its_url(url, label):
+    """Only the factories build providers in production; one built by hand without a label follows
+    its URL, so an NVIDIA endpoint is never treated as free."""
+    assert OllamaProvider(base_url=url, model="m").billing_label == label
+
+
+def test_an_explicit_label_wins_over_the_url():
+    assert OllamaProvider(base_url="http://proxy/nvidia/v1", model="m", billing_label=OLLAMA).billing_label == OLLAMA

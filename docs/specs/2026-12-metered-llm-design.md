@@ -81,17 +81,23 @@ Invariants:
   many `complete()` calls `call` makes:
   - `provider` = `llm.billing_label`, `model_name` = `llm.model` (each recorded only when it is a
     `str`; a MagicMock or a fake without them records `None`, which the cap counts as not paid);
-  - `tokens_in`/`tokens_out` = the sum of `llm.last_usage` read after each successful call (`None`
-    when none succeeded);
+  - `tokens_in`/`tokens_out` = the sum of `llm.last_usage` read after each call, a failed one
+    included (`None` when no call reported usage);
   - `cost_usd` = `llm_cost_usd(label, tokens_in, tokens_out)`;
   - `detail["calls"]` and `detail["failed_calls"]` are written last, over anything the stage set;
-  - `ev.score` = `meter.score`.
+  - `ev.score` = `meter.score` when the stage set one;
+  - all of these are written in a `finally`, so a stage that raises still records its tokens, cost and
+    call counts.
+- `llm.billing_label` and `llm.model` are read before the budget check is skipped or the stage runs,
+  so the provider object is built (no network call) even for a best-effort stage that is then
+  skipped.
 - `best_effort=True` and `budget_exhausted`: returns `None`, writes no row and makes no call.
 - An exception that leaves `call` propagates, and `record_stage` records `ok=False` and
   `detail["error"]` exactly as today.
 - `SoftTimeLimitExceeded` raised by a delegated `complete()` is remembered. If `call` swallows it
-  and returns normally, `metered_call` raises it again after the row is recorded. This makes the
-  rule structural: a future helper that swallows it again cannot hide it.
+  and returns normally, or swallows it and then raises another exception, `metered_call` raises the
+  soft limit (chained to the other exception) inside `record_stage`, so the row records `ok=False`.
+  This makes the rule structural: a future helper that swallows it again cannot hide it.
 - `metered_call` commits (through `record_stage`), so it is called only on a commit boundary, as
   every current site already is.
 - `record_stage` and `paid_call_count` are read as `observability.<name>` when called, so there is one
@@ -117,16 +123,29 @@ module that writes StageEvents, and they are DB-free. It returns any non-object 
 to the hook-variant call was iterated character by character; pinned in
 `tests/test_llm_json_unwrap.py`, not endorsed).
 
-Tokens: "the sum of each successful call's usage" is, precisely, the sum of the usage figures the
-successful calls reported, `None` when none reported one (a provider reply without `usage` used to
-give `None` at the single-call stages, and still does).
+Tokens: decision 6 said "the sum of each successful call's usage". Review round 1 found that a call
+can be billed and still fail (`OllamaProvider` records `last_usage` before it reads the reply's
+content, so an empty or malformed reply raises after the tokens were spent), and that the old
+difference-based sites counted those tokens. So the rule is the sum of the usage figures every call
+reported, a failed one included, `None` when none reported one (a provider reply without `usage` used
+to give `None` at the single-call stages, and still does). `OllamaProvider` clears `last_usage` at the
+start of each call, so a call that fails before a reply adds nothing.
+
+Enrichment label: `get_enrichment_provider()`'s fallback (no NVIDIA key) used to be labelled
+`"ollama"` at every call site even when `LLM_BASE_URL` pointed at NVIDIA (a manual NVIDIA setup). The
+label now follows the endpoint the provider calls, as `get_llm_provider()`'s already did, so those
+calls count toward the budget. `OllamaProvider` built by hand without a label is labelled by its
+`base_url` the same way.
 
 ## 5. Behaviour changes (deliberate)
 
 - `StageEvent.model_name` is set for every LLM stage.
 - `detail["calls"]` and `detail["failed_calls"]` are added to every LLM stage.
-- Tokens on a stage that made no successful call are `None` (the three difference-based sites
-  stored 0). Cost stays 0.0.
+- Tokens on a stage where no call reported usage are `None` (the three difference-based sites
+  stored 0). Cost stays 0.0. A stage that raises still records the tokens and cost of the calls it
+  made (the old single-call sites recorded none when the helper raised).
+- An enrichment provider pointed at an NVIDIA URL without `NVIDIA_API_KEY` is labelled `"nvidia"`
+  (was `"ollama"`), so its stages count toward the paid-call budget.
 - A stage whose provider has no string `billing_label` (a test fake or a MagicMock) records
   `provider=None`. Production providers always have one.
 - The five helpers re-raise `SoftTimeLimitExceeded`. A soft limit in those calls now fails the task
@@ -141,8 +160,11 @@ give `None` at the single-call stages, and still does).
 4. `metered_llm.py` with direct tests (SQLite and a fake provider).
 5. The nine stages moved onto it. Patch strings are retargeted mechanically and the change is
    proved by a normalized-AST diff. The commit-2 tests pass, changed only by the section 5 deltas.
-6. The JSON unwrap (characterization tests first, own commit).
+6. The JSON unwrap: characterization tests first (own commit), then the change (own commit).
 7. Docs: CLAUDE.md, CONTEXT.md, README.md and docs/architecture.md.
+8. Review round 1 fixes (section 8).
+
+`OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
 Done in that order. The commit-2 tests changed in commit 5 only by the section-5 deltas; the full
 suite was 4724 passed and 3 skipped after commit 5, and 4762 tests are selected after commit 6.
@@ -154,3 +176,35 @@ suite was 4724 passed and 3 skipped after commit 5, and 4762 tests are selected 
 - The structured path's stages are still not gated by the budget (unchanged).
 - `record_stage` and the budget are still not fenced by the job's claim (unchanged, see the
   reaper-resume note in `generate.py`).
+
+## 8. Review round 1
+
+Four personas (security, correctness, test quality, docs). No security finding. Fixed:
+
+- Correctness: a failed but billed call's usage is counted; a stage that raises records its tokens and
+  cost (`finally`); a soft limit a helper swallowed before raising something else wins over that
+  error; the enrichment fallback and a hand-built provider are labelled by their endpoint (section 5).
+- Test quality: a mutation run over the call sites found 24 surviving mutants (a stage handed the
+  wrong provider, `best_effort` dropped or added, stage detail keys, the threshold, the unwrap flag,
+  `except BaseException` narrowed). The characterization now uses a distinct model per endpoint and
+  role and a mixed NVIDIA/Ollama scenario, compares whole detail dicts and checks which endpoint each
+  stage reached; `tests/test_metered_call_sites.py` covers the budget skips, the judge under a spent
+  budget and the threshold. Re-run after the fixes:
+
+| Mutant | Result |
+|---|---|
+| judge, conflict, visuals, caption, standard enrich, caption regeneration, hooks, context_enrich handed the other provider (G4, G6, G7, G8, G10, G11, G12, E1) | killed |
+| `best_effort=True` dropped from caption regeneration / hooks (G13, G14), added to the judge (G37) | killed |
+| standard enrich bypasses the meter (G30) | killed |
+| `raw_len`, `variant_count`, `score_before`, `issues` detail keys zeroed (G20, G22, E2, E3) | killed |
+| threshold always the NVIDIA one (G34) | killed |
+| hook variants unwrap a lone object as an item (H1) | killed |
+| `Meter.complete` catches `Exception` instead of `BaseException` (M16) | killed |
+| a swallowed soft limit not raised over a later error (C1); a failed call's usage not counted (C2) | killed |
+| hand-built provider / enrichment fallback always labelled `"ollama"` (C3, C4) | killed |
+| `replaced` computed from the caption alone (G21) | equivalent: `_generate_caption_hashtags` returns both values or neither |
+
+After the fixes the full suite is 4785 passed and 3 skipped (4788 selected, 89 files).
+
+- Docs: stale names and counts in CLAUDE.md, docs/architecture.md, docs/data-model.md and the helper
+  docstrings corrected.

@@ -136,7 +136,8 @@ def llm_enrich(context: str, niche: str, llm) -> str | None:
     """Call the LLM to enrich a thin context for video engagement.
 
     Returns the enriched context string, or None on any failure.
-    The caller is responsible for wrapping this in record_stage().
+    The caller runs it through metered_llm.metered_call(), which records the StageEvent.
+    Celery's SoftTimeLimitExceeded is re-raised, never turned into None.
     """
     messages = [
         {

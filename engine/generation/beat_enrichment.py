@@ -1,6 +1,7 @@
 """Beat-level insight enrichment and conflict-beat synthesis.
 
-Pure content generation — no Celery, no db, no Job. Both prompts carry an
+Pure content generation — no db, no Job, no Celery task (it only re-raises Celery's
+SoftTimeLimitExceeded). Both prompts carry an
 explicit topic fence ("Do not introduce matches, tournaments, scorelines, or
 players not mentioned...") to stop the LLM drifting into unrelated events.
 """

@@ -6,10 +6,13 @@ billing label, token counts and cost come from exactly the code that runs in pro
 reply carries a distinct usage, so a token figure names the calls that produced it.
 
 Written first, against the code before the metered-stage module (docs/specs/2026-12-metered-llm-design.md,
-commit 2), as the characterization the move must keep. Two settings: NVIDIA for everything, and local
-Ollama with no key. The move changed it only by the design's section-5 deltas: every row now carries
-model_name and detail["calls"] / detail["failed_calls"], and a stage with no successful call records
-no token figures (the standard path's enrich row, previously 0/0).
+commit 2), as the characterization the move must keep. The move changed it only by the design's
+section-5 deltas: every row now carries model_name and detail["calls"] / detail["failed_calls"].
+
+Review round 1 strengthened it: each role has its own model name and a third settings scenario
+("mixed": NVIDIA key set, generation left local) gives the two roles different endpoints and labels,
+so a stage handed the other role's provider is caught; the standard path's enrich stage makes a real
+call; and the whole detail dict is compared, not just its keys.
 """
 import json
 from unittest.mock import patch
@@ -49,7 +52,7 @@ _GUIDE = {
         "beats": [
             {"index": 0, "type": "hook", "duration_s": 5, "visual_direction": "stadium wide shot crowd",
              "on_screen_text": ["t"], "vo_script": "Who is the best defender in the world right now?"},
-            {"index": 1, "type": "body", "duration_s": 10, "visual_direction": "stadium wide shot crowd",
+            {"index": 1, "type": "body", "duration_s": 10, "visual_direction": "Cristian Romero tackle",
              "on_screen_text": ["t"], "vo_script": "The back line steps up as one unit."},
             {"index": 2, "type": "cta", "duration_s": 5, "visual_direction": "stadium wide shot crowd",
              "on_screen_text": ["t"], "vo_script": "Follow for more."},
@@ -126,19 +129,26 @@ def _dumps(obj):
     return json.dumps(obj)
 
 
-@pytest.fixture(params=["nvidia", "ollama"])
+@pytest.fixture(params=["nvidia", "ollama", "mixed"])
 def scenario(request, monkeypatch):
+    """nvidia: both roles on NVIDIA. ollama: both local, no key. mixed: key set but generation left
+    local, so enrichment (and the judge) go to NVIDIA and generation stays local."""
     monkeypatch.setattr(settings, "llm_base_url", "http://localhost:11434/v1")
+    monkeypatch.setattr(settings, "llm_model", "gen-local")
+    monkeypatch.setattr(settings, "llm_enrichment_model", "enr-local")
+    monkeypatch.setattr(settings, "nvidia_generation_model", "gen-nim")
+    monkeypatch.setattr(settings, "nvidia_enrichment_model", "enr-nim")
     monkeypatch.setattr(settings, "nvidia_price_per_1m_input_tokens", 1.0)
     monkeypatch.setattr(settings, "nvidia_price_per_1m_output_tokens", 2.0)
     monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 1000)
-    if request.param == "nvidia":
-        monkeypatch.setattr(settings, "nvidia_api_key", "test-key")
-        monkeypatch.setattr(settings, "use_nvidia_for_generation", True)
-    else:
-        monkeypatch.setattr(settings, "nvidia_api_key", "")
-        monkeypatch.setattr(settings, "use_nvidia_for_generation", False)
+    monkeypatch.setattr(settings, "nvidia_api_key", "" if request.param == "ollama" else "test-key")
+    monkeypatch.setattr(settings, "use_nvidia_for_generation", request.param == "nvidia")
     return request.param
+
+
+def _labels(scenario):
+    """(generation label, enrichment label) for a scenario."""
+    return {"nvidia": ("nvidia", "nvidia"), "ollama": ("ollama", "ollama"), "mixed": ("ollama", "nvidia")}[scenario]
 
 
 @pytest.fixture
@@ -176,22 +186,22 @@ def _rows(sf, reel_id):
     db = sf()
     events = db.query(models.StageEvent).filter_by(reel_id=reel_id).order_by(models.StageEvent.id).all()
     rows = [(e.stage, e.provider, e.model_name, e.tokens_in, e.tokens_out, round(e.cost_usd or 0.0, 9),
-             e.ok, e.attempt, e.score, sorted((e.detail or {}).keys()),
-             (e.detail or {}).get("calls"), (e.detail or {}).get("failed_calls")) for e in events]
+             e.ok, e.attempt, e.score, e.detail) for e in events]
     db.close()
     return rows
 
 
 def _model(role):
+    """The model each role's provider is configured with in the scenario (distinct per role)."""
     if role == "generation":
-        return settings.nvidia_generation_model if settings.use_nvidia_for_generation else settings.llm_model
-    return settings.nvidia_enrichment_model if settings.nvidia_api_key else settings.llm_enrichment_model
+        return "gen-nim" if settings.use_nvidia_for_generation else "gen-local"
+    return "enr-nim" if settings.nvidia_api_key else "enr-local"
 
 
-def _row(stage, label, tokens, *, calls, role="enrichment", attempt=None, score=None, detail=()):
+def _row(stage, label, tokens, *, calls, role="enrichment", attempt=None, score=None, detail=None):
     tokens_in, tokens_out = tokens
     return (stage, label, _model(role), tokens_in, tokens_out, _cost(label, tokens_in, tokens_out),
-            True, attempt, score, sorted([*detail, "calls", "failed_calls"]), calls, 0)
+            True, attempt, score, {**(detail or {}), "calls": calls, "failed_calls": 0})
 
 
 def _times(kind, n):
@@ -205,19 +215,18 @@ def test_structured_path_stage_events(scenario, sf):
     with patch("httpx.post", endpoint), patch("worker.tasks.generate.score_guide", return_value=(90, [])):
         generate_guide(job_id)
 
-    label = scenario
-    gen_label = "nvidia" if scenario == "nvidia" else "ollama"
-    kinds = [c[0] for c in endpoint.calls]
-    enrich_calls = kinds.count("enrich")
-    assert enrich_calls == 1 and kinds.count("visuals") == 2   # two shallow player beats, one batch
+    gen_label, label = _labels(scenario)
+    assert [c[0] for c in endpoint.calls] == [
+        "enrich", "conflict", "visuals", "visuals", "caption", "judge", "hooks"]
     assert _rows(sf, reel_id) == [
-        _row("enrich", label, _times("enrich", enrich_calls), calls=enrich_calls,
-             detail=("shallow_beats", "enriched_beats")),
+        # two shallow player beats, one batch; the appended sentence leaves both under 25 words
+        _row("enrich", label, USAGE["enrich"], calls=1, detail={"shallow_beats": 2, "enriched_beats": 0}),
         _row("enrich_conflict", label, USAGE["conflict"], calls=1),
-        _row("visuals", gen_label, _times("visuals", 2), calls=2, role="generation", detail=("attempts",)),
+        # the first visuals reply is not JSON, the second is
+        _row("visuals", gen_label, _times("visuals", 2), calls=2, role="generation", detail={"attempts": 2}),
         _row("caption_hashtags", label, USAGE["caption"], calls=1),
-        _row("judge", label, USAGE["judge"], calls=1, attempt=1, score=100, detail=("reasons",)),
-        _row("hook_variants", label, USAGE["hooks"], calls=1, detail=("variant_count",)),
+        _row("judge", label, USAGE["judge"], calls=1, attempt=1, score=100, detail={"reasons": []}),
+        _row("hook_variants", label, USAGE["hooks"], calls=1, detail={"variant_count": 3}),
     ]
 
 
@@ -229,47 +238,62 @@ def test_standard_path_stage_events(scenario, sf):
     with patch("httpx.post", endpoint), patch("worker.tasks.generate.score_guide", return_value=(90, [])):
         generate_guide(job_id)
 
-    label = scenario
-    gen_label = "nvidia" if scenario == "nvidia" else "ollama"
-    assert [c[0] for c in endpoint.calls] == ["generate", "judge", "caption", "hooks"]
+    gen_label, label = _labels(scenario)
+    assert [c[0] for c in endpoint.calls] == ["generate", "enrich", "judge", "caption", "hooks"]
     assert _rows(sf, reel_id) == [
-        _row("generate", gen_label, USAGE["generate"], calls=1, role="generation", attempt=1, detail=("raw_len",)),
-        # no shallow body beat (no person in any visual direction): no enrichment call at all
-        _row("enrich", label, (None, None), calls=0, attempt=1, detail=("shallow_beats",)),
-        _row("judge", label, USAGE["judge"], calls=1, attempt=1, score=100, detail=("reasons",)),
-        _row("caption_hashtags", label, USAGE["caption"], calls=1, detail=("replaced",)),
-        _row("hook_variants", label, USAGE["hooks"], calls=1, detail=("variant_count",)),
+        _row("generate", gen_label, USAGE["generate"], calls=1, role="generation", attempt=1,
+             detail={"raw_len": len(json.dumps(_GUIDE))}),
+        # the one short body beat names a person in its visual direction: one enrichment call
+        _row("enrich", label, USAGE["enrich"], calls=1, attempt=1, detail={"shallow_beats": 1}),
+        _row("judge", label, USAGE["judge"], calls=1, attempt=1, score=100, detail={"reasons": []}),
+        _row("caption_hashtags", label, USAGE["caption"], calls=1, detail={"replaced": True}),
+        _row("hook_variants", label, USAGE["hooks"], calls=1, detail={"variant_count": 3}),
     ]
 
 
 def test_context_enrich_stage_event(scenario, sf):
+    from engine.generation.context_enricher import evaluate_context
     from worker.tasks.enrich_context import enrich_context
     job_id, reel_id = _reel_and_job(sf, "Messi.", models.ReelStatus.enriching, models.JobType.enrich)
     endpoint = _FakeEndpoint()
     with patch("httpx.post", endpoint), patch("worker.tasks.enrich_context.generate_guide"):
         enrich_context(job_id)
 
+    score, issues = evaluate_context("Messi.")
+    assert score < 60 and issues
     assert [c[0] for c in endpoint.calls] == ["context"]
     assert _rows(sf, reel_id) == [
-        _row("context_enrich", scenario, USAGE["context"], calls=1, detail=("score_before", "issues")),
+        _row("context_enrich", _labels(scenario)[1], USAGE["context"], calls=1,
+             detail={"score_before": score, "issues": issues}),
     ]
 
 
-def test_the_endpoint_and_model_follow_the_settings(scenario, sf):
+_URL = {"nvidia": "https://integrate.api.nvidia.com/v1/chat/completions",
+        "ollama": "http://localhost:11434/v1/chat/completions"}
+
+
+@pytest.mark.parametrize("path", ["structured", "standard"])
+def test_the_endpoint_and_model_follow_the_settings(scenario, sf, path):
     """Pins which endpoint and model each role reaches, so the move cannot reroute a call."""
     from worker.tasks.generate import generate_guide
-    job_id, _ = _reel_and_job(sf, STRUCTURED_CONTEXT, models.ReelStatus.generating, models.JobType.generate)
+    context = STRUCTURED_CONTEXT if path == "structured" else "Plain prose about the Argentina back line."
+    job_id, _ = _reel_and_job(sf, context, models.ReelStatus.generating, models.JobType.generate)
     endpoint = _FakeEndpoint()
     with patch("httpx.post", endpoint), patch("worker.tasks.generate.score_guide", return_value=(90, [])):
         generate_guide(job_id)
-    routes = {(kind, url, model) for kind, url, model in endpoint.calls}
-    if scenario == "nvidia":
-        expected_url = "https://integrate.api.nvidia.com/v1/chat/completions"
-        gen, enr = settings.nvidia_generation_model, settings.nvidia_enrichment_model
-    else:
-        expected_url = "http://localhost:11434/v1/chat/completions"
-        gen, enr = settings.llm_model, settings.llm_enrichment_model
-    assert routes == {
-        ("enrich", expected_url, enr), ("conflict", expected_url, enr), ("visuals", expected_url, gen),
-        ("caption", expected_url, enr), ("judge", expected_url, enr), ("hooks", expected_url, enr),
-    }
+    gen_label, enr_label = _labels(scenario)
+    gen = (_URL[gen_label], _model("generation"))
+    enr = (_URL[enr_label], _model("enrichment"))
+    expected = {"enrich": enr, "conflict": enr, "caption": enr, "judge": enr, "hooks": enr,
+                "visuals": gen, "generate": gen}
+    assert endpoint.calls
+    assert all((url, model) == expected[kind] for kind, url, model in endpoint.calls)
+
+
+def test_context_enrich_reaches_the_enrichment_endpoint(scenario, sf):
+    from worker.tasks.enrich_context import enrich_context
+    job_id, _ = _reel_and_job(sf, "Messi.", models.ReelStatus.enriching, models.JobType.enrich)
+    endpoint = _FakeEndpoint()
+    with patch("httpx.post", endpoint), patch("worker.tasks.enrich_context.generate_guide"):
+        enrich_context(job_id)
+    assert endpoint.calls == [("context", _URL[_labels(scenario)[1]], _model("enrichment"))]

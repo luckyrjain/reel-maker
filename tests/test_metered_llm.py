@@ -305,3 +305,55 @@ def test_the_module_reads_settings_at_call_time(db_session, reel, monkeypatch):
     assert metered_llm.budget_exhausted(db_session, reel.id) is False
     monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 3)
     assert metered_llm.budget_exhausted(db_session, reel.id) is True
+
+
+# ── review round 1 ───────────────────────────────────────────────────────────────────────────
+
+class _BilledThenBroken(FakeLLM):
+    """Reports usage and then raises, as OllamaProvider does for a 200 reply with no choices."""
+
+    def complete(self, messages, json_mode=True):
+        self.last_usage = {"prompt_tokens": 900, "completion_tokens": 300}
+        raise KeyError("choices")
+
+
+def test_a_call_billed_before_it_failed_still_counts_its_tokens_and_cost(db_session, reel, prices):
+    def degrading(m):
+        try:
+            m.complete([])
+        except KeyError:
+            return None
+
+    metered_call(db_session, reel.id, "judge", _BilledThenBroken([]), degrading)
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.detail["failed_calls"]) == (900, 300, 1)
+    assert ev.cost_usd == pytest.approx(900 / 1e6 + 2 * 300 / 1e6)
+
+
+def test_a_soft_limit_a_helper_swallowed_wins_over_a_later_error(db_session, reel):
+    def swallow_then_fail(m):
+        try:
+            m.complete([])
+        except Exception:
+            pass
+        raise ValueError("parse failed")
+
+    with pytest.raises(SoftTimeLimitExceeded) as raised:
+        metered_call(db_session, reel.id, "judge", FakeLLM([SoftTimeLimitExceeded()]), swallow_then_fail)
+    assert isinstance(raised.value.__cause__, ValueError)
+    (ev,) = _events(db_session, reel.id)
+    assert ev.ok is False and ev.detail["error"].startswith("SoftTimeLimitExceeded")
+
+
+def test_a_soft_limit_that_propagates_is_not_chained_to_itself(db_session, reel):
+    with pytest.raises(SoftTimeLimitExceeded) as raised:
+        metered_call(db_session, reel.id, "judge", FakeLLM([SoftTimeLimitExceeded()]), lambda m: m.complete([]))
+    assert raised.value.__cause__ is None
+
+
+def test_an_interrupt_during_a_call_counts_as_a_failed_call(db_session, reel):
+    with pytest.raises(KeyboardInterrupt):
+        metered_call(db_session, reel.id, "judge", FakeLLM([KeyboardInterrupt()]), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    # ok stays True: record_stage marks only Exception subclasses as failed (unchanged by this module)
+    assert (ev.detail["calls"], ev.detail["failed_calls"]) == (1, 1)

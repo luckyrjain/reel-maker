@@ -35,6 +35,7 @@ _SENTENCE = "His positioning lets the back line hold a much higher line"
     (json.dumps({"n": 1, "variants": ["a"], "more": ["z"]}), ["a"]),
     (json.dumps({"n": 1}), []),
     (json.dumps({"index": 0, "x": "y"}), []),
+    (json.dumps({"index": 0, "variants": ["a"]}), ["a"]),   # a lone object is not an item here
     (json.dumps("ab"), ["a", "b"]),
     (json.dumps(["a", 3, "", " b "]), ["a", "b"]),
     (json.dumps(5), []),

@@ -4,10 +4,13 @@ Lightweight stage-event instrumentation for the generation + render pipeline.
 Usage:
     from engine.observability import record_stage
 
-    with record_stage(db, reel_id, "judge", provider="nvidia", model=MODEL) as ev:
-        score, reasons = judge_guide(context, guide, llm)
-        ev.score = score
-        ev.detail["reasons"] = reasons
+    with record_stage(db, reel_id, "composite", cut_id=cut.id) as ev:
+        ...
+        ev.detail["beats"] = len(beats)
+
+An LLM stage does not call record_stage itself: it goes through
+engine.generation.metered_llm.metered_call(), which opens record_stage and fills the label, model,
+tokens, cost and call counts.
 """
 import time
 from contextlib import contextmanager

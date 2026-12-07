@@ -9,7 +9,9 @@ Evaluates five semantic dimensions that rule-based heuristics cannot reliably me
   - Shareability       (bold opinions, surprising comparisons, predictions)
 
 Called from worker/tasks/generate.py after score_guide() passes the minimum rule bar.
-Falls back to a neutral score (50) on any LLM/parse error so generation never blocks.
+Falls back to a neutral score (50) on any LLM/parse error so generation never blocks, except
+Celery's SoftTimeLimitExceeded, which is re-raised. The caller runs it through
+metered_llm.metered_call(), which records the StageEvent.
 """
 
 import json
