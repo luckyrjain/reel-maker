@@ -1,0 +1,140 @@
+# Metered LLM stages
+
+Candidate D1 of the 2026-12-07 full-codebase architecture review ("Metered LLM call", rated
+"Strong", found independently by two explorers). Status: design.
+
+## 1. Problem
+
+Nine LLM stages each repeat the same bookkeeping by hand:
+
+| Stage | Where | Calls per stage |
+|---|---|---|
+| `judge` | `worker/tasks/generate.py::_combined_score` | 1 |
+| `enrich` (structured) | `_generate_from_structured_script` | 0 to ceil(n/3) |
+| `enrich_conflict` | `_generate_from_structured_script` | 1 |
+| `visuals` | `_generate_from_structured_script` | 1 to 3 |
+| `caption_hashtags` (structured) | `_generate_from_structured_script` | 1 |
+| `generate` | `_run_standard_path_attempts` | 1 |
+| `enrich` (standard) | `_run_standard_path_attempts` | 0 to ceil(n/3) per platform |
+| `caption_hashtags` (standard), `hook_variants` | `_best_effort_llm_call` | 1 |
+| `context_enrich` | `worker/tasks/enrich_context.py` | 1 |
+
+Each one does the following:
+- picks a provider;
+- works out its billing label again from settings: `"nvidia" if settings.nvidia_api_key else "ollama"` (7 times) or `is_nvidia_generation()` (2 times);
+- opens `record_stage`;
+- reads token usage, either as `last_usage` (6 sites) or as a `total_usage` before/after difference (3 sites);
+- calls `llm_cost_usd`.
+
+The cost cap (`paid_call_count`) counts the StageEvents whose label is "nvidia", so the cap depends on every site working out the label the same way the factory does. `StageEvent.model_name` is never set for an LLM stage; it is the field the NVIDIA model-drift incident needed. The "JSON object that wraps a list" unwrap is written three times.
+
+Five helpers catch `except Exception` around their LLM call and swallow Celery's
+`SoftTimeLimitExceeded` (an `Exception` subclass): `beat_enrichment._enrich_batch`,
+`beat_enrichment._make_conflict_stub`, `llm_judge.judge_guide`,
+`hook_variants.generate_hook_variants` and `context_enricher.llm_enrich`. Only
+`generate._generate_caption_hashtags` re-raises it. A soft limit that lands in one of those five
+calls is reported as "no result" and the task runs on past its limit. C2 fixed the same defect at 10
+sourcer call sites.
+
+## 2. Decisions (grilling, 2026-12-07)
+
+1. All nine stages move to the new module.
+2. The provider object carries its own `billing_label` ("nvidia"/"ollama") and `model`. The factory
+   sets both from the same branch that picks the endpoint. Every LLM StageEvent gets `model_name`.
+3. The budget still counts StageEvents (one per stage). The number of `complete()` calls is
+   recorded as `detail["calls"]`, and calls that raised as `detail["failed_calls"]`. `ok` keeps its
+   meaning (false only when an exception leaves the stage).
+4. The soft-limit fix in the five helpers is its own first commit, with one test per clause.
+5. Transient-error behaviour stays as it is per stage (see section 4: this ended up needing no
+   parameter).
+6. Tokens are the sum of each successful call's usage over the stage; `None` when no call
+   succeeded.
+7. Characterization first. The existing tests pass after the move; the only edits allowed are
+   mechanical retargets of patch strings whose name moved, and they are proved mechanically.
+8. The judge's neutral-50 outage behaviour (candidate D3) is out of scope.
+9. `is_nvidia_generation()` becomes `get_llm_provider().billing_label == "nvidia"`.
+10. The JSON unwrap is one DB-free function, with a flag for `_enrich_batch`'s single-object case.
+
+## 3. Design
+
+`engine/generation/metered_llm.py`:
+
+```python
+class Meter:                  # handed to the stage's `call`; satisfies LLMProvider
+    model: str | None         # the wrapped provider's
+    billing_label: str | None
+    detail: dict              # the StageEvent's detail; the stage writes its own keys
+    score: int | None
+    def complete(self, messages, json_mode=True) -> str   # counted, delegates
+
+def metered_call(db, reel_id, stage, llm, call: Callable[[Meter], T], *,
+                 best_effort=False, attempt=None) -> T | None
+def budget_exhausted(db, reel_id) -> bool
+def enforce_budget(db, reel_id) -> None   # ValueError, the message of today's _enforce_paid_call_budget
+def json_items(raw: str, *, lone_object_as_item=False) -> list   # ValueError when no list is found
+```
+
+Invariants:
+- One `metered_call` writes exactly one StageEvent, through `observability.record_stage`, however
+  many `complete()` calls `call` makes:
+  - `provider` = `llm.billing_label`, `model_name` = `llm.model` (each recorded only when it is a
+    `str`; a MagicMock or a fake without them records `None`, which the cap counts as not paid);
+  - `tokens_in`/`tokens_out` = the sum of `llm.last_usage` read after each successful call (`None`
+    when none succeeded);
+  - `cost_usd` = `llm_cost_usd(label, tokens_in, tokens_out)`;
+  - `detail["calls"]` and `detail["failed_calls"]` are written last, over anything the stage set;
+  - `ev.score` = `meter.score`.
+- `best_effort=True` and `budget_exhausted`: returns `None`, writes no row and makes no call.
+- An exception that leaves `call` propagates, and `record_stage` records `ok=False` and
+  `detail["error"]` exactly as today.
+- `SoftTimeLimitExceeded` raised by a delegated `complete()` is remembered. If `call` swallows it
+  and returns normally, `metered_call` raises it again after the row is recorded. This makes the
+  rule structural: a future helper that swallows it again cannot hide it.
+- `metered_call` commits (through `record_stage`), so it is called only on a commit boundary, as
+  every current site already is.
+- `record_stage` and `paid_call_count` are read as `observability.<name>` when called, so there is one
+  patch point for each.
+
+Call sites keep their prompts, their helpers and how they use the result. The helpers stay DB-free
+and receive the `Meter` as their `llm`. `_best_effort_llm_call` and `_enforce_paid_call_budget` are
+removed; their callers use `metered_call(..., best_effort=True)` and `enforce_budget`.
+
+## 4. Deviation from the grilling
+
+The design round asked for a required `on_failure` (raise, or a fallback value) at each site. On
+re-reading the call sites, an exception that leaves the helper propagates today at all nine stages,
+including `_best_effort_llm_call` (`record_stage` re-raises). The degrading happens inside the
+helpers (judge returns 50, enrich returns `{}`, and so on), and that stays there. A required
+`on_failure` would therefore always be "raise" to keep behaviour, a seam with one value, so it is
+left out. Decision 5 is met without it.
+
+## 5. Behaviour changes (deliberate)
+
+- `StageEvent.model_name` is set for every LLM stage.
+- `detail["calls"]` and `detail["failed_calls"]` are added to every LLM stage.
+- Tokens on a stage that made no successful call are `None` (the three difference-based sites
+  stored 0). Cost stays 0.0.
+- A stage whose provider has no string `billing_label` (a test fake or a MagicMock) records
+  `provider=None`. Production providers always have one.
+- The five helpers re-raise `SoftTimeLimitExceeded`. A soft limit in those calls now fails the task
+  as intended, instead of being reported as "no result".
+
+## 6. Commits
+
+1. Soft-limit re-raise in the five helpers, with one test per clause (each fails without its clause).
+2. Characterization tests on SQLite of the StageEvent fields every stage writes today (label,
+   tokens, cost, detail keys). These are written against the old code.
+3. `billing_label` and `model` on `OllamaProvider`, set by both factories, plus `is_nvidia_generation`.
+4. `metered_llm.py` with direct tests (SQLite and a fake provider).
+5. The nine stages moved onto it. Patch strings are retargeted mechanically and the change is
+   proved by a normalized-AST diff. The commit-2 tests pass, changed only by the section 5 deltas.
+6. The JSON unwrap (characterization tests first).
+7. Docs: CLAUDE.md, CONTEXT.md and docs/architecture.md.
+
+## 7. Known limits
+
+- The cap still counts stages, not calls (decision 3). A stage with up to 3 visuals calls or n/3
+  enrich batches counts as 1; the real number is now visible in `detail["calls"]`.
+- The structured path's stages are still not gated by the budget (unchanged).
+- `record_stage` and the budget are still not fenced by the job's claim (unchanged, see the
+  reaper-resume note in `generate.py`).
