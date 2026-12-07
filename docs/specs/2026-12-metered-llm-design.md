@@ -88,15 +88,20 @@ Invariants:
   - `ev.score` = `meter.score` when the stage set one;
   - all of these are written in a `finally`, so a stage that raises still records its tokens, cost and
     call counts.
-- `llm.billing_label` and `llm.model` are read before the budget check is skipped or the stage runs,
-  so the provider object is built (no network call) even for a best-effort stage that is then
-  skipped.
+- The provider is an argument, so the call site builds it (no network call) before `metered_call`
+  checks the budget, even for a best-effort stage that is then skipped (the removed
+  `_best_effort_llm_call` built it only after the check). `llm.billing_label` and `llm.model` are read
+  only when the stage runs. A label that is not a string is recorded and billed as `"nvidia"` (fail
+  closed: an unlabelled provider cannot escape the budget); a model id is cut to the column's 255
+  characters.
 - `best_effort=True` and `budget_exhausted`: returns `None`, writes no row and makes no call.
 - An exception that leaves `call` propagates, and `record_stage` records `ok=False` and
   `detail["error"]` exactly as today.
 - `SoftTimeLimitExceeded` raised by a delegated `complete()` is remembered. If `call` swallows it
-  and returns normally, or swallows it and then raises another exception, `metered_call` raises the
-  soft limit (chained to the other exception) inside `record_stage`, so the row records `ok=False`.
+  and returns normally, or swallows it and then raises another `Exception`, `metered_call` raises
+  the soft limit (chained to the other exception) inside `record_stage`, so the row records
+  `ok=False`. A `SystemExit`/`KeyboardInterrupt` is never replaced, so a worker shutdown still takes
+  `job_task`'s shutdown path.
   This makes the rule structural: a future helper that swallows it again cannot hide it.
 - `metered_call` commits (through `record_stage`), so it is called only on a commit boundary, as
   every current site already is.
@@ -146,8 +151,16 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   made (the old single-call sites recorded none when the helper raised).
 - An enrichment provider pointed at an NVIDIA URL without `NVIDIA_API_KEY` is labelled `"nvidia"`
   (was `"ollama"`), so its stages count toward the paid-call budget.
-- A stage whose provider has no string `billing_label` (a test fake or a MagicMock) records
-  `provider=None`. Production providers always have one.
+- A stage whose provider has no string `billing_label` (a test fake or a MagicMock) records and is
+  billed as `"nvidia"` (review round 2: fail closed). Production providers always have one.
+- Tokens are summed per field: a field no call reported stays `None` even when the other was
+  reported (the difference-based sites stored 0), and a figure that is not an int is ignored (they
+  summed it). Cost is unchanged by either.
+- `model_name` longer than 255 characters is cut to 255 (the column's size) rather than failing the
+  row's commit.
+- The `enforce_budget` message says "metered stages" instead of "calls" (the cap counts stages).
+- The visuals stage re-raises a soft limit that lands while a reply is parsed (it used to start
+  another attempt).
 - The five helpers re-raise `SoftTimeLimitExceeded`. A soft limit in those calls now fails the task
   as intended, instead of being reported as "no result".
 
@@ -208,3 +221,25 @@ After the fixes the full suite is 4785 passed and 3 skipped (4788 selected, 89 f
 
 - Docs: stale names and counts in CLAUDE.md, docs/architecture.md, docs/data-model.md and the helper
   docstrings corrected.
+
+## 9. Review round 2
+
+Four personas. No blocker or major finding. Fixed:
+
+- Security: an unlabelled provider was billed as free (now `"nvidia"`); a soft limit landing in the
+  visuals stage's reply parsing was swallowed (now re-raised, test added); a shutdown after a
+  swallowed soft limit was replaced by the soft limit (now only an `Exception` is); `model_name` over
+  255 characters would fail the row's commit on Postgres (now cut).
+- Correctness: a judge score of 0 was not pinned; partial-usage and non-int figures were undocumented
+  deltas (section 5); stale `total_usage` comments.
+- Test quality: the `generate`/`enrich` attempt numbers after attempt 1, `best_effort` added to the
+  standard or structured stages under a spent budget, usage on a billed call that then hit the soft
+  limit, `variant_count` other than 3, and two weak fixtures (`_Judge` totalled the neutral 50,
+  `_MustNotBeCalled` raised into a swallowing helper). All covered now; the mutants are killed.
+- Docs: stage counts (ten call sites, eight stage names), the Phase 8l delta list, this section 3
+  invariant, `hook_variants` missing from the stage lists, and the proof script's exit status now
+  includes its negative control.
+
+After the fixes: 4807 tests selected; 4806 passed and 3 skipped, plus one timing-based sourcer socket
+test (`test_sourcer_api_streaming.py`, untouched by this branch) that failed once under machine load
+and passes on its own.

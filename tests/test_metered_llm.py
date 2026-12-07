@@ -139,12 +139,31 @@ def test_an_ollama_label_costs_nothing(db_session, reel, prices):
     assert (ev.provider, ev.cost_usd, ev.tokens_in) == ("ollama", 0.0, 100)
 
 
-def test_a_provider_without_a_string_label_or_model_records_none(db_session, reel):
+def test_a_provider_without_a_string_label_is_billed_as_nvidia_and_without_a_model_records_none(
+        db_session, reel, monkeypatch):
+    """Fail closed (review round 2): a provider that does not say what it is billed as counts against
+    the budget instead of escaping it."""
     llm = MagicMock()
     llm.complete.return_value = "x"
     metered_call(db_session, reel.id, "judge", llm, lambda m: m.complete([]))
     (ev,) = _events(db_session, reel.id)
-    assert (ev.provider, ev.model_name, ev.tokens_in) == (None, None, None)
+    assert (ev.provider, ev.model_name, ev.tokens_in) == ("nvidia", None, None)
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 1)
+    assert budget_exhausted(db_session, reel.id)
+
+
+class _NoLabel:
+    model = "m-1"
+    last_usage = {}
+
+    def complete(self, messages, json_mode=True):
+        return "x"
+
+
+def test_a_provider_without_any_label_attribute_is_billed_as_nvidia(db_session, reel):
+    metered_call(db_session, reel.id, "judge", _NoLabel(), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.provider, ev.model_name) == ("nvidia", "m-1")
 
 
 def test_the_meter_forwards_messages_and_json_mode_and_exposes_label_and_model(db_session, reel):
@@ -270,7 +289,7 @@ def test_enforce_budget_raises_the_actionable_message_at_the_cap(db_session, ree
     _spend(db_session, reel.id, 1)
     enforce_budget(db_session, reel.id)
     _spend(db_session, reel.id, 1)
-    with pytest.raises(ValueError, match=r"Paid LLM call budget exceeded for this reel \(2/2 calls\)"):
+    with pytest.raises(ValueError, match=r"Paid LLM call budget exceeded for this reel \(2/2 metered stages\)"):
         enforce_budget(db_session, reel.id)
 
 
@@ -357,3 +376,51 @@ def test_an_interrupt_during_a_call_counts_as_a_failed_call(db_session, reel):
     (ev,) = _events(db_session, reel.id)
     # ok stays True: record_stage marks only Exception subclasses as failed (unchanged by this module)
     assert (ev.detail["calls"], ev.detail["failed_calls"]) == (1, 1)
+
+
+# ── review round 2 ───────────────────────────────────────────────────────────────────────────
+
+def test_a_model_id_longer_than_the_column_is_cut_to_255_characters(db_session, reel):
+    metered_call(db_session, reel.id, "judge", FakeLLM(["x"], model="m" * 300), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert ev.model_name == "m" * 255
+
+
+def test_a_score_of_zero_is_recorded(db_session, reel):
+    def zero(m):
+        m.complete([])
+        m.score = 0
+
+    metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), zero)
+    (ev,) = _events(db_session, reel.id)
+    assert ev.score == 0
+
+
+class _BilledThenSoftLimit(FakeLLM):
+    """Reports usage and then hits the soft time limit (it can land after the reply arrived)."""
+
+    def complete(self, messages, json_mode=True):
+        self.last_usage = {"prompt_tokens": 900, "completion_tokens": 300}
+        raise SoftTimeLimitExceeded()
+
+
+def test_a_call_billed_before_the_soft_limit_landed_still_counts_its_tokens(db_session, reel, prices):
+    with pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "judge", _BilledThenSoftLimit([]), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.ok) == (900, 300, False)
+    assert ev.cost_usd == pytest.approx(900 / 1e6 + 2 * 300 / 1e6)
+
+
+@pytest.mark.parametrize("shutdown", [SystemExit(1), KeyboardInterrupt()])
+def test_a_shutdown_after_a_swallowed_soft_limit_is_not_replaced(db_session, reel, shutdown):
+    """A worker shutdown must reach job_task's shutdown path, not turn into an ordinary failure."""
+    def swallow_then_shutdown(m):
+        try:
+            m.complete([])
+        except Exception:
+            pass
+        raise shutdown
+
+    with pytest.raises(type(shutdown)):
+        metered_call(db_session, reel.id, "judge", FakeLLM([SoftTimeLimitExceeded()]), swallow_then_shutdown)

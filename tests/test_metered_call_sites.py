@@ -11,14 +11,22 @@ import pytest
 from api import models
 from api.config import settings
 from engine.generation.guide_schema import MasterGuide
-from tests.test_llm_stage_events import _GUIDE, _FakeEndpoint, _reel_and_job, scenario, sf  # noqa: F401
+from tests.test_llm_stage_events import (  # noqa: F401
+    STRUCTURED_CONTEXT, _GUIDE, _FakeEndpoint, _reel_and_job, scenario, sf,
+)
 
 
 class _MustNotBeCalled:
+    """Records calls instead of raising: the helpers swallow an ordinary exception, so a raise here
+    would never surface."""
     billing_label, model = "nvidia", "enr-nim"
 
+    def __init__(self):
+        self.calls = 0
+
     def complete(self, messages, json_mode=True):
-        raise AssertionError("a best-effort stage called the LLM after the budget was spent")
+        self.calls += 1
+        return "{}"
 
 
 @pytest.fixture
@@ -45,18 +53,22 @@ def _events(db, reel_id):
 def test_caption_regeneration_is_skipped_once_the_budget_is_spent(ctx):
     from worker.tasks.generate import _maybe_regenerate_caption_hashtags
     guide = _guide()
+    llm = _MustNotBeCalled()
     with patch("engine.observability.paid_call_count", return_value=10**6), \
-            patch("worker.tasks.generate.get_enrichment_provider", return_value=_MustNotBeCalled()):
+            patch("worker.tasks.generate.get_enrichment_provider", return_value=llm):
         _maybe_regenerate_caption_hashtags(ctx, guide)
+    assert llm.calls == 0
     assert (guide.cuts[0].caption, guide.cuts[0].hashtags) == ("the caption", ["a", "b", "c", "d", "e"])
     assert _events(ctx.db, ctx.reel.id) == []
 
 
 def test_hook_variants_are_skipped_once_the_budget_is_spent(ctx):
     from worker.tasks.generate import _maybe_generate_hook_variants
+    llm = _MustNotBeCalled()
     with patch("engine.observability.paid_call_count", return_value=10**6), \
-            patch("worker.tasks.generate.get_enrichment_provider", return_value=_MustNotBeCalled()):
+            patch("worker.tasks.generate.get_enrichment_provider", return_value=llm):
         assert _maybe_generate_hook_variants(ctx, _guide()) == []
+    assert llm.calls == 0
     assert _events(ctx.db, ctx.reel.id) == []
 
 
@@ -83,7 +95,8 @@ class _Judge:
     last_usage = {}
 
     def complete(self, messages, json_mode=True):
-        return json.dumps({k: 10 for k in ("factual_accuracy", "expertise_depth", "natural_speech",
+        # 75 in all: distinct from judge_guide's neutral fallback (50), so a failed judge call shows
+        return json.dumps({k: 15 for k in ("factual_accuracy", "expertise_depth", "natural_speech",
                                            "hallucination_risk", "shareability")})
 
 
@@ -94,17 +107,17 @@ def test_the_judge_runs_and_is_recorded_even_when_the_budget_is_spent(ctx):
     with patch("engine.observability.paid_call_count", return_value=10**6), \
             patch("worker.tasks.generate.get_enrichment_provider", return_value=_Judge()):
         combined, _ = _combined_score(90, [], _guide(), "c", db=ctx.db, reel_id=ctx.reel.id, attempt=2)
-    assert combined == int(90 * 0.4 + 50 * 0.6)
+    assert combined == int(90 * 0.4 + 75 * 0.6)
     (ev,) = _events(ctx.db, ctx.reel.id)
-    assert (ev.stage, ev.score, ev.attempt) == ("judge", 50, 2)
+    assert (ev.stage, ev.score, ev.attempt) == ("judge", 75, 2)
 
 
 def test_the_quality_threshold_follows_the_generation_label(scenario, sf):  # noqa: F811
     """A combined score of 70 clears the local threshold (65) but not NVIDIA's (80): one standard
     attempt when generation is local, all three (best-of-3 accepted) when it is NVIDIA."""
     from worker.tasks.generate import generate_guide
-    job_id, _ = _reel_and_job(sf, "Plain prose about the Argentina back line.", models.ReelStatus.generating,
-                              models.JobType.generate)
+    job_id, reel_id = _reel_and_job(sf, "Plain prose about the Argentina back line.",
+                                    models.ReelStatus.generating, models.JobType.generate)
     endpoint = _FakeEndpoint()
     with patch("httpx.post", endpoint), \
             patch("worker.tasks.generate.score_guide", return_value=(90, [])), \
@@ -112,3 +125,89 @@ def test_the_quality_threshold_follows_the_generation_label(scenario, sf):  # no
         generate_guide(job_id)
     attempts = [c[0] for c in endpoint.calls].count("generate")
     assert attempts == (3 if settings.use_nvidia_for_generation else 1)
+    db = sf()
+    rows = [(e.stage, e.attempt) for e in db.query(models.StageEvent).filter_by(reel_id=reel_id)
+            .order_by(models.StageEvent.id) if e.stage in ("generate", "enrich")]
+    db.close()
+    assert rows == [(stage, n) for n in range(1, attempts + 1) for stage in ("generate", "enrich")]
+
+
+@pytest.mark.parametrize("path, kinds, stages", [
+    ("structured", ["enrich", "conflict", "visuals", "visuals", "caption", "judge"],
+     ["enrich", "enrich_conflict", "visuals", "caption_hashtags", "judge"]),
+    ("standard", ["generate", "enrich", "judge"], ["generate", "enrich", "judge"]),
+])
+def test_only_the_best_effort_stages_are_skipped_when_the_budget_is_spent(scenario, sf, path, kinds, stages):  # noqa: F811
+    """Inside a run the budget only skips the best-effort stages (caption regeneration, hook
+    variants); every other stage runs and is recorded. The hard gate is switched off here so the
+    run gets past it with the budget spent."""
+    from worker.tasks.generate import generate_guide
+    context = STRUCTURED_CONTEXT if path == "structured" else "Plain prose about the Argentina back line."
+    job_id, reel_id = _reel_and_job(sf, context, models.ReelStatus.generating, models.JobType.generate)
+    endpoint = _FakeEndpoint()
+    with patch("httpx.post", endpoint), \
+            patch("worker.tasks.generate.score_guide", return_value=(90, [])), \
+            patch("worker.tasks.generate.enforce_budget"), \
+            patch("engine.observability.paid_call_count", return_value=10**6):
+        generate_guide(job_id)
+    assert [c[0] for c in endpoint.calls] == kinds
+    db = sf()
+    recorded = [e.stage for e in db.query(models.StageEvent).filter_by(reel_id=reel_id)
+                .order_by(models.StageEvent.id)]
+    job = db.get(models.Job, job_id)
+    db.close()
+    assert recorded == stages
+    assert job.status == models.JobStatus.done
+
+
+class _OneVariant:
+    billing_label, model = "nvidia", "enr-nim"
+    last_usage = {}
+
+    def complete(self, messages, json_mode=True):
+        return json.dumps({"variants": ["One other line."]})
+
+
+def test_variant_count_records_how_many_variants_came_back(ctx):
+    from worker.tasks.generate import _maybe_generate_hook_variants
+    with patch("worker.tasks.generate.get_enrichment_provider", return_value=_OneVariant()):
+        assert _maybe_generate_hook_variants(ctx, _guide()) == ["One other line."]
+    (ev,) = _events(ctx.db, ctx.reel.id)
+    assert ev.detail["variant_count"] == 1
+
+
+def test_a_soft_limit_while_a_visuals_reply_is_parsed_ends_the_task(scenario, sf):  # noqa: F811
+    """The visuals stage parses each reply inside its own try: a soft limit landing there must not
+    start another (possibly billed) attempt."""
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from worker.tasks.generate import generate_guide
+    job_id, reel_id = _reel_and_job(sf, STRUCTURED_CONTEXT, models.ReelStatus.generating, models.JobType.generate)
+    endpoint = _FakeEndpoint()
+    with patch("httpx.post", endpoint), \
+            patch("worker.tasks.generate.score_guide", return_value=(90, [])), \
+            patch("worker.tasks.generate.unwrap_json_list", side_effect=SoftTimeLimitExceeded()), \
+            pytest.raises(SoftTimeLimitExceeded):
+        generate_guide(job_id)
+    assert [c[0] for c in endpoint.calls].count("visuals") == 1
+    db = sf()
+    visuals = db.query(models.StageEvent).filter_by(reel_id=reel_id, stage="visuals").one()
+    job = db.get(models.Job, job_id)
+    db.close()
+    assert visuals.ok is False
+    assert job.status == models.JobStatus.failed
+
+
+def test_context_enrich_runs_and_is_recorded_when_the_budget_is_spent(scenario, sf):  # noqa: F811
+    """Context enrichment is not a best-effort stage: a spent budget does not skip it."""
+    from worker.tasks.enrich_context import enrich_context
+    job_id, reel_id = _reel_and_job(sf, "Messi.", models.ReelStatus.enriching, models.JobType.enrich)
+    endpoint = _FakeEndpoint()
+    with patch("httpx.post", endpoint), patch("worker.tasks.enrich_context.generate_guide"), \
+            patch("engine.observability.paid_call_count", return_value=10**6):
+        enrich_context(job_id)
+    assert [c[0] for c in endpoint.calls] == ["context"]
+    db = sf()
+    recorded = [e.stage for e in db.query(models.StageEvent).filter_by(reel_id=reel_id)]
+    db.close()
+    assert recorded == ["context_enrich"]

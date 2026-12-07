@@ -8,6 +8,11 @@ from api.config import settings
 
 @runtime_checkable
 class LLMProvider(Protocol):
+    # What a call is billed as (NVIDIA or OLLAMA) and the model id; metered_call() records both.
+    # A provider without a string billing_label is billed as NVIDIA (fail closed for the budget).
+    billing_label: str
+    model: str
+
     def complete(self, messages: list[dict], json_mode: bool = True) -> str: ...
 
 
@@ -46,10 +51,10 @@ class OllamaProvider:
         # Usage from the most recent complete() call (cleared before each call, so a
         # failed call never leaks a prior call's tokens into cost accounting).
         self.last_usage: dict = {}
-        # Cumulative usage across every successful complete() call this instance has
-        # made. Callers that wrap several complete() calls in one StageEvent (e.g. a
-        # multi-batch enrichment pass) read this before/after and diff it, since
-        # last_usage alone would only reflect the final call in the batch.
+        # Cumulative usage across every complete() call this instance has made that got a
+        # reply with usage (added before the reply's content is read, so a call that then
+        # fails is included). No production code reads it since Phase 8l: metered_call()
+        # sums last_usage per call instead.
         self.total_usage: dict = {"prompt_tokens": 0, "completion_tokens": 0}
 
     def complete(self, messages: list[dict], json_mode: bool = True) -> str:

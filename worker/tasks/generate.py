@@ -282,6 +282,10 @@ def _generate_from_structured_script(
                             visuals[idx] = vd
                     if visuals:
                         break
+            except SoftTimeLimitExceeded:
+                # A soft limit landing while the reply is parsed must end the task, not start
+                # another (possibly billed) attempt.
+                raise
             except Exception:
                 continue
         m.detail["attempts"] = attempts_made
@@ -329,8 +333,8 @@ def _enrich_standard_path_guide(guide: MasterGuide, context: str, enrichment_llm
     then writes enriched VO + recalculated duration + re-derived on_screen_text back.
     Each platform is enriched independently because beat sets may differ by platform.
 
-    Takes enrichment_llm from the caller (rather than creating its own) so the caller
-    can read cumulative token usage off the same instance for cost tracking.
+    Takes enrichment_llm from the caller (rather than creating its own): the caller passes
+    the metered stage's Meter, which records the stage's calls, tokens and cost.
     """
     for pg in guide.cuts:
         stubs = [

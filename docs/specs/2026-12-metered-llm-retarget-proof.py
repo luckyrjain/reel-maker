@@ -43,5 +43,7 @@ for f in FILES:
 old = subprocess.run(["git", "show", f"{BASE}:tests/test_r4_gaps.py"], capture_output=True, text=True, check=True).stdout
 t = R().visit(ast.parse(old))
 bad = ast.parse(open("tests/test_r4_gaps.py").read().replace("return_value=0", "return_value=1", 1))
-print("negative control detected:", ast.dump(t) != ast.dump(bad))
+detected = ast.dump(t) != ast.dump(bad)
+print("negative control detected:", detected)
+ok &= detected
 sys.exit(0 if ok else 1)

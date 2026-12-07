@@ -166,7 +166,7 @@ Instrumentation for each slow pipeline stage. One row per stage invocation.
 | `id` | integer PK | |
 | `reel_id` | FK → reels, not nullable | |
 | `cut_id` | FK → cuts, nullable | Null for reel-level (enrich/generate) stages |
-| `stage` | varchar(50) | `context_enrich` \| `enrich` \| `enrich_conflict` \| `visuals` \| `generate` \| `judge` \| `caption_hashtags` \| `composite` \| `asset_hf_video` \| `asset_hf_image` \| `publish` \| `captions_upload` \| `instagram_metrics` |
+| `stage` | varchar(50) | `context_enrich` \| `enrich` \| `enrich_conflict` \| `visuals` \| `generate` \| `judge` \| `caption_hashtags` \| `hook_variants` \| `composite` \| `asset_hf_video` \| `asset_hf_image` \| `publish` \| `captions_upload` \| `instagram_metrics` |
 | `provider` | varchar(100) | `ollama` \| `nvidia` \| `edge` \| `huggingface` |
 | `model_name` | varchar(255) | LLM model identifier |
 | `latency_ms` | integer | Wall-clock time for the stage |

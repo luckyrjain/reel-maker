@@ -6,7 +6,9 @@ the stage's LLM (it satisfies LLMProvider, so DB-free helpers such as `judge_gui
 Everything else that used to be written out at each stage happens here, once:
 
 - the StageEvent's `provider` and `model_name`, read off the provider (the factory sets its
-  `billing_label` from the branch that picks the endpoint);
+  `billing_label` from the branch that picks the endpoint; a provider without a string label is
+  recorded and billed as "nvidia", so an unlabelled provider can never escape the budget, and the
+  model id is cut to the column's 255 characters);
 - tokens: the sum of the usage each call reported, a failed call's included (None when no call
   reported one);
 - `cost_usd` from those tokens and the label;
@@ -33,9 +35,12 @@ from celery.exceptions import SoftTimeLimitExceeded
 
 from api.config import settings
 from engine import observability
+from engine.generation.llm import NVIDIA
 from engine.generation.pricing import llm_cost_usd
 
 T = TypeVar("T")
+
+_MODEL_NAME_MAX = 255
 
 
 def _str_or_none(value):
@@ -46,7 +51,7 @@ class Meter:
     """The LLM a metered stage calls, plus the stage's own StageEvent keys.
 
     `detail` is the StageEvent's detail dict: the stage adds its keys there (`calls` and
-    `failed_calls` are written by `metered_call` after the stage returns). `score` becomes the
+    `failed_calls` are written by `metered_call` when the stage ends, whether it returns or raises). `score` becomes the
     StageEvent's score when set.
     """
 
@@ -117,7 +122,7 @@ def enforce_budget(db, reel_id: int) -> None:
     if count >= settings.max_paid_llm_calls_per_reel:
         raise ValueError(
             f"Paid LLM call budget exceeded for this reel ({count}/"
-            f"{settings.max_paid_llm_calls_per_reel} calls) — see the reel's pipeline "
+            f"{settings.max_paid_llm_calls_per_reel} metered stages) — see the reel's pipeline "
             "panel for cost history, or raise MAX_PAID_LLM_CALLS_PER_REEL in .env."
         )
 
@@ -133,16 +138,21 @@ def metered_call(
     """
     if best_effort and budget_exhausted(db, reel_id):
         return None
-    label = _str_or_none(getattr(llm, "billing_label", None))
+    # Fail closed: a provider that does not say what it is billed as counts against the budget.
+    label = _str_or_none(getattr(llm, "billing_label", None)) or NVIDIA
     model = _str_or_none(getattr(llm, "model", None))
+    if model is not None:
+        model = model[:_MODEL_NAME_MAX]   # StageEvent.model_name is String(255)
     with observability.record_stage(db, reel_id, stage, provider=label, model=model, attempt=attempt) as ev:
         meter = Meter(llm, ev.detail)
         try:
             result = call(meter)
         except BaseException as exc:
-            if meter._soft_limit is not None and exc is not meter._soft_limit:
+            if (meter._soft_limit is not None and exc is not meter._soft_limit
+                    and isinstance(exc, Exception)):
                 # A helper caught the soft time limit and then failed some other way: the runtime
-                # limit, not the later error, is what ends the task.
+                # limit, not the later error, is what ends the task. A SystemExit/KeyboardInterrupt
+                # is left alone, so a worker shutdown still takes job_task's shutdown path.
                 raise meter._soft_limit from exc
             raise
         finally:
