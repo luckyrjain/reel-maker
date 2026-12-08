@@ -37,6 +37,8 @@ def test_generation_label_matches_the_old_is_nvidia_generation(configure, key, u
     provider = llm.get_llm_provider()
     assert provider.billing_label == (NVIDIA if old else OLLAMA)
     assert llm.is_nvidia_generation() is old
+    # the key goes wherever an NVIDIA endpoint is called (the NIM branch or a hand-set NVIDIA URL)
+    assert provider._headers == ({"Authorization": f"Bearer {key}"} if key and old else {})
 
 
 @pytest.mark.parametrize("key,use_nvidia,base_url", _COMBOS)
@@ -90,3 +92,9 @@ def test_a_hand_built_provider_is_labelled_by_its_url(url, label):
 
 def test_an_explicit_label_wins_over_the_url():
     assert OllamaProvider(base_url="http://proxy/nvidia/v1", model="m", billing_label=OLLAMA).billing_label == OLLAMA
+
+
+@pytest.mark.parametrize("label", ["", "custom"])
+def test_an_explicit_label_is_kept_as_given(label):
+    """The provider stores what it is told; metered_call decides what that is billed as."""
+    assert OllamaProvider("http://h/v1", "m", billing_label=label).billing_label == label

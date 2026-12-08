@@ -545,3 +545,86 @@ def test_the_meter_hands_the_soft_limit_straight_back_to_the_stage(db_session, r
     with pytest.raises(SoftTimeLimitExceeded):
         metered_call(db_session, reel.id, "visuals", llm, loop)
     assert len(llm.seen) == 1
+
+
+# ── review round 6 ───────────────────────────────────────────────────────────────────────────
+
+def test_a_huge_figure_after_a_float_total_is_skipped_without_raising():
+    assert metered_llm._add(12.5, 10**400) == 12.5
+    assert metered_llm._add(12.5, 2**31) == 12.5
+
+
+class _FloatThenHugeThenInterrupted(FakeLLM):
+    """A float figure, then a call that reports a huge figure and is interrupted (round 6)."""
+
+    def __init__(self, interrupt):
+        super().__init__([])
+        self.interrupt = interrupt
+        self.n = 0
+
+    def complete(self, messages, json_mode=True):
+        self.n += 1
+        if self.n == 1:
+            self.last_usage = {"prompt_tokens": 12.5, "completion_tokens": 3}
+            return "x"
+        self.last_usage = {"prompt_tokens": 10**400, "completion_tokens": 4}
+        raise self.interrupt
+
+
+@pytest.mark.parametrize("interrupt", [SystemExit(0), KeyboardInterrupt(), SoftTimeLimitExceeded()])
+def test_a_huge_figure_after_a_float_never_replaces_an_interrupt_even_in_a_degrading_helper(
+        db_session, reel, interrupt):
+    """The helpers catch Exception and degrade: an OverflowError raised in place of the interrupt
+    would be swallowed there and the shutdown lost."""
+    def degrading(m):
+        m.complete([])
+        try:
+            m.complete([])
+        except Exception:
+            return None
+
+    with pytest.raises(type(interrupt)):
+        metered_call(db_session, reel.id, "enrich", _FloatThenHugeThenInterrupted(interrupt), degrading)
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.detail["failed_calls"]) == (12.5, 7, 1)
+
+
+@pytest.mark.parametrize("interrupt", [SystemExit(0), SoftTimeLimitExceeded(), ValueError("bad reply")])
+def test_usage_accounting_that_raises_never_replaces_the_failed_calls_exception(db_session, reel, interrupt):
+    with patch.object(Meter, "_add_usage", side_effect=OverflowError("boom")), pytest.raises(type(interrupt)):
+        metered_call(db_session, reel.id, "judge", FakeLLM([interrupt]), lambda m: m.complete([]))
+
+
+def test_a_zero_figure_counts_as_zero():
+    assert metered_llm._add(None, 0) == 0
+    assert metered_llm._add(5, 0) == 5
+
+
+def test_a_skipped_figure_is_logged_shortened(caplog):
+    with caplog.at_level("WARNING", logger="engine.generation.metered_llm"):
+        metered_llm._add(None, 10**400)
+    (record,) = caplog.records
+    assert "skipped: outside 0..2147483647" in record.getMessage()
+    assert "(401 chars)" in record.getMessage() and len(record.getMessage()) < 120
+
+
+@pytest.mark.parametrize("raised", [SystemExit(1), KeyboardInterrupt()])
+def test_a_shutdown_during_pricing_is_not_swallowed(db_session, reel, raised):
+    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=raised), pytest.raises(type(raised)):
+        metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), lambda m: m.complete([]))
+
+
+def test_a_soft_limit_landing_during_pricing_still_ends_the_stage(db_session, reel):
+    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=SoftTimeLimitExceeded()), \
+            pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), lambda m: m.complete([]))
+
+
+def test_the_meter_reports_only_string_label_and_model(db_session, reel):
+    seen = {}
+
+    def look(m):
+        seen["label"], seen["model"] = m.billing_label, m.model
+
+    metered_call(db_session, reel.id, "judge", MagicMock(), look)
+    assert seen == {"label": None, "model": None}

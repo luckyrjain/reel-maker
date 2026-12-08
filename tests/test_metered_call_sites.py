@@ -236,3 +236,24 @@ def test_an_over_budget_reel_fails_at_entry_before_any_call(scenario, sf, path):
     assert job.status == models.JobStatus.failed
     assert "Paid LLM call budget exceeded" in job.error
     assert rows == 0
+
+
+def test_the_budget_is_enforced_before_every_standard_attempt_not_only_the_first(scenario, sf):  # noqa: F811
+    """Attempt 1 runs under budget and fails the threshold; the budget is then spent, so attempt 2 is
+    refused before its generate call."""
+    from worker.tasks.generate import generate_guide
+    job_id, reel_id = _reel_and_job(sf, "Plain prose about the Argentina back line.",
+                                    models.ReelStatus.generating, models.JobType.generate)
+    endpoint = _FakeEndpoint()
+    counts = iter([0, 0] + [10**6] * 20)   # entry gate, attempt 1 gate, then spent
+    with patch("httpx.post", endpoint), \
+            patch("worker.tasks.generate.score_guide", return_value=(90, [])), \
+            patch("worker.tasks.generate._combined_score", return_value=(10, [])), \
+            patch("engine.observability.paid_call_count", side_effect=lambda db, reel_id: next(counts)), \
+            pytest.raises(ValueError, match="Paid LLM call budget exceeded"):
+        generate_guide(job_id)
+    assert [c[0] for c in endpoint.calls].count("generate") == 1
+    db = sf()
+    job = db.get(models.Job, job_id)
+    db.close()
+    assert job.status == models.JobStatus.failed

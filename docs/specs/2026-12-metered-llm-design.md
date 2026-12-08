@@ -83,9 +83,11 @@ Invariants:
   - `provider` = `"ollama"` when `llm.billing_label` is exactly `"ollama"`, otherwise `"nvidia"`
     (fail closed: a missing, non-string, empty or unknown label counts as paid); `model_name` = `llm.model` when it is a `str` (cut to 255 characters), else
     `None`;
-  - `tokens_in`/`tokens_out` = the sum of `llm.last_usage` read after each call, a failed one
-    included (`None` when no call reported usage);
-  - `cost_usd` = `llm_cost_usd(label, tokens_in, tokens_out)`;
+  - `tokens_in`/`tokens_out` = the sum, per field, of the figures in `llm.last_usage` read after
+    each call, a failed one included (`None` when no call reported one); a figure that is not a
+    finite number, is negative, or would take the total past the Integer column's 2^31-1 is skipped
+    (section 5);
+  - `cost_usd` = `llm_cost_usd(label, tokens_in, tokens_out)`, or `None` if pricing raises;
   - `detail["calls"]` and `detail["failed_calls"]` are written last, over anything the stage set;
   - `ev.score` = `meter.score` when the stage set one;
   - all of these are written in a `finally`, so a stage that raises still records its tokens, cost and
@@ -161,14 +163,18 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   Production providers always have `"nvidia"` or `"ollama"`.
 - Tokens are summed per field: a field no call reported stays `None` even when the other was
   reported (the difference-based sites stored 0); cost is unchanged by this. Any finite number counts
-  (a float figure is stored and priced, as before); a bool, string, NaN or infinity is skipped, and so
-  is a negative figure or one that would take the stage's total past the Integer column's 2^31-1 (it
-  used to fail the row's commit, which `record_stage` swallowed, losing a paid row; logged at
-  WARNING).
+  (a float figure is stored and priced, as before); any figure that is not a number (a bool, string,
+  object or list), NaN or infinity is skipped, and so is a negative figure or one that would take the
+  stage's total past the Integer column's 2^31-1 (logged at WARNING). Before, such a figure failed
+  the row's commit, which `record_stage` swallowed, losing a paid row; or, under an NVIDIA label, a
+  figure too large to price (or not a number) made the old call site's `llm_cost_usd` raise, failing
+  the stage and the job (or sending the structured path to the standard path).
 - If pricing the stage raises, `cost_usd` is `None` and the error is logged; it never replaces an
   exception already leaving the stage (review round 5).
-- A `usage` that is not an object (e.g. a list), or a token figure that is a string, records no
-  tokens and no longer fails the stage. Before, the stage's own `usage.get(...)` raised
+- A `usage` that is not an object (e.g. a list) records no tokens, and a figure that is a string is
+  skipped while the other field is still recorded (the difference-based enrich site stored 0 for
+  both, as `OllamaProvider`'s `total_usage +=` raised at the string first); neither fails the stage
+  any more. Before, the stage's own `usage.get(...)` raised
   `AttributeError` (a non-object usage), or `llm_cost_usd` raised `TypeError` under an NVIDIA label (a
   string figure), after the helper had degraded. That failed the StageEvent and then the job (judge,
   caption, hooks, context_enrich), or on the structured path (judge, enrich_conflict, caption) sent the
@@ -197,6 +203,7 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
 10. Review round 3 fixes (section 10).
 11. Review round 4 fixes (section 11).
 12. Review round 5 fixes (section 12).
+13. Review round 6 fixes (section 13).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -325,3 +332,34 @@ pinned the URL heuristic), and an object value ahead of the list in the unwrap; 
 label. Tests added for each and the URL-heuristic test replaced; all five mutants are now killed.
 
 After the fixes: 4853 tests selected; 4850 passed and 3 skipped.
+
+## 13. Review round 6
+
+Security: round 5's range check ran after the addition, so a float running total plus a 310-digit int
+raised `OverflowError` before the check. In `Meter.complete`'s failure branch that replaced a
+`SystemExit`/`KeyboardInterrupt` already propagating, and the degrading helpers then swallowed it, so
+a worker shutdown was lost. Fixed: each figure is range-checked before it is added, and usage
+accounting on a failing call can no longer raise (logged instead). Tests: the float-then-huge sum, an
+interrupt after a float and a huge figure inside a degrading helper, and accounting that raises while
+a call fails; three mutants on the new guards are killed. Pre-existing and unchanged:
+`OllamaProvider.total_usage += ...` (llm.py) overflows on the same figures inside the provider (an
+ordinary `OverflowError` from `complete`); nothing reads `total_usage` in production since this
+branch.
+
+Correctness (4,389-scenario differential, SQL traces, 100,000-value unwrap fuzz): no code finding;
+four wording nits in sections 3 and 5 (the skip rules missing from the section 3 invariant, figures
+that are objects or lists, the per-field effect of a string figure, and the old pricing failure on a
+figure too large to price), corrected. Docs: the round-5 range claim was false at that commit (fixed
+by this round's code change), helper docstrings and four docs still said the hook-variant and judge
+helpers never raise, the summaries lacked the range and pricing rules, the `LLMProvider` protocol
+declared `str` where the Meter has `str | None`, and a dead `total_usage` fixture attribute; all
+corrected.
+
+Test quality: 116 mutants, 104 killed, four equivalent; besides the overflow above (fixed), a soft
+limit landing during pricing was swallowed by the pricing guard (now re-raised), and seven gaps were
+closed: the per-attempt budget gate past attempt 1 (its old test covered only the first), the manual
+NVIDIA branch sending the key, a zero figure, the skipped-figure warning, a shutdown during pricing,
+the Meter's label/model sanitization and an explicit label kept as given. Nine mutants re-run on the
+fixes: all killed.
+
+After the fixes: 4871 tests selected; 4868 passed and 3 skipped.

@@ -10,8 +10,8 @@ from api.config import settings
 class LLMProvider(Protocol):
     # What a call is billed as (NVIDIA or OLLAMA) and the model id; metered_call() records both.
     # Any billing_label other than exactly OLLAMA is billed as NVIDIA (fail closed for the budget).
-    billing_label: str
-    model: str
+    billing_label: str | None
+    model: str | None
 
     def complete(self, messages: list[dict], json_mode: bool = True) -> str: ...
 

@@ -32,8 +32,9 @@ def build_hook_variant_messages(hook_vo: str, context: str, niche: str) -> list[
 
 
 def generate_hook_variants(hook_vo: str, context: str, niche: str, llm) -> list[str]:
-    """Best-effort — [] on any failure. This is a quality add-on generated after the
-    guide already cleared the quality gate, so it must never fail the generate job."""
+    """Best-effort — [] on any failure except Celery's SoftTimeLimitExceeded, which is re-raised (a
+    runtime-limit breach must end the task). This is a quality add-on generated after the guide
+    already cleared the quality gate, so no other failure may fail the generate job."""
     hook_vo = hook_vo.strip()
     if not hook_vo:
         return []

@@ -1,8 +1,9 @@
 """What every LLM stage writes to its StageEvent row, end to end on SQLite.
 
 The real generate_guide / enrich_context tasks run through job_task with the REAL provider factories,
-the real record_stage and paid_call_count; only the HTTP call inside OllamaProvider is faked, so the
-billing label, token counts and cost come from exactly the code that runs in production. Each fake
+the real record_stage and paid_call_count; the HTTP call inside OllamaProvider is faked (plus
+score_guide, and generate_guide in the context_enrich tests), so the billing label, token counts and
+cost come from exactly the code that runs in production. Each fake
 reply carries a distinct usage, so a token figure names the calls that produced it.
 
 Written first, against the code before the metered-stage module (docs/specs/2026-12-metered-llm-design.md,

@@ -132,7 +132,8 @@ def judge_guide(
     Run the LLM quality judge. Returns (score 0–100, list of issue strings).
 
     On any LLM or parse failure, returns (50, [warning message]) so generation
-    continues without blocking — the rule-based score still gates quality.
+    continues without blocking — the rule-based score still gates quality. Celery's
+    SoftTimeLimitExceeded is the exception: it is re-raised.
     """
     messages = build_judge_messages(context, guide)
     try:

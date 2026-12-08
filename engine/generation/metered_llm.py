@@ -8,11 +8,13 @@ Everything else that used to be written out at each stage happens here, once:
 - the StageEvent's `provider` and `model_name`, read off the provider (the factory sets its
   `billing_label` from the branch that picks the endpoint; any label other than exactly "ollama"
   is recorded and billed as "nvidia", so an unlabelled or mislabelled provider can never escape the
-  budget, and the
-  model id is cut to the column's 255 characters);
-- tokens: the sum of the usage figures (any finite number) each call reported, a failed call's
-  included (None when no call reported one; a usage that is not an object is skipped);
-- `cost_usd` from those tokens and the label;
+  budget, and the model id is cut to the column's 255 characters);
+- tokens: the sum, per field, of the usage figures each call reported, a failed call's included
+  (None when no call reported one); a usage that is not an object, a figure that is not a finite
+  number, a negative one, or one that would take the total past the Integer column's 2^31-1 is
+  skipped;
+- `cost_usd` from those tokens and the label (None if pricing raises, which never replaces an
+  exception already in flight);
 - `detail["calls"]` / `detail["failed_calls"]`: how many `complete()` calls the stage made and how many
   raised, including ones a helper caught and degraded;
 - the paid-call budget: `best_effort=True` skips the stage (no call, no row) once it is spent, and
@@ -88,17 +90,25 @@ class Meter:
         except SoftTimeLimitExceeded as exc:
             self.failed_calls += 1
             self._soft_limit = exc
-            self._add_usage()
+            self._add_usage_while_failing()
             raise
         except BaseException:
             self.failed_calls += 1
             # A call can fail after the provider was billed (OllamaProvider records usage before it
             # reads the reply's content), so its usage counts too. OllamaProvider clears last_usage
             # at the start of every call, so a failure before the reply arrived adds nothing.
-            self._add_usage()
+            self._add_usage_while_failing()
             raise
         self._add_usage()
         return raw
+
+    def _add_usage_while_failing(self) -> None:
+        # Runs while the call's own exception (possibly a soft limit or a shutdown) is propagating:
+        # bookkeeping must never replace it.
+        try:
+            self._add_usage()
+        except Exception:
+            _log.exception("could not record the usage of a failed LLM call")
 
     def _add_usage(self) -> None:
         usage = getattr(self._llm, "last_usage", None)
@@ -116,11 +126,11 @@ def _add(total, value):
         return total
     if isinstance(value, float) and not math.isfinite(value):
         return total
-    new_total = (total or 0) + value
-    if value < 0 or new_total > _TOKENS_MAX:
+    # Check the figure before adding it: a float total plus a huge int would raise OverflowError.
+    if value < 0 or value > _TOKENS_MAX or (total or 0) + value > _TOKENS_MAX:
         _log.warning("LLM usage figure %s skipped: outside 0..%d", _short(value), _TOKENS_MAX)
         return total
-    return new_total
+    return (total or 0) + value
 
 
 def _short(value) -> str:
@@ -184,6 +194,9 @@ def metered_call(
             ev.tokens_out = meter._tokens_out
             try:
                 ev.cost_usd = llm_cost_usd(label, meter._tokens_in, meter._tokens_out)
+            except SoftTimeLimitExceeded:
+                # The limit itself landed during pricing: it still ends the task.
+                raise
             except Exception:
                 # This runs while another exception may be propagating (a soft limit, a shutdown):
                 # bookkeeping must never replace it.

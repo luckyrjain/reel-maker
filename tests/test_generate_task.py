@@ -1004,8 +1004,6 @@ def test_structured_path_threads_reel_niche_into_enrichment(
     captured = []
 
     class CaptureLLM:
-        total_usage = {}
-
         def complete(self, messages, **kwargs):
             captured.append(messages)
             return json.dumps([{"index": 0, "tactical_sentence":
