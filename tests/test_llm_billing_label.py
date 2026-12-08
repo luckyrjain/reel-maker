@@ -18,7 +18,9 @@ from engine.generation import llm
 from engine.generation.llm import NVIDIA, OLLAMA, OllamaProvider
 
 _COMBOS = list(itertools.product(["", "test-key"], [False, True],
-                                 ["http://localhost:11434/v1", "https://integrate.api.nvidia.com/v1"]))
+                                 ["http://localhost:11434/v1", "https://integrate.api.nvidia.com/v1",
+                                  # any URL containing "nvidia", not only the canonical NIM one (round 11)
+                                  "http://proxy.internal/nvidia/v1"]))
 
 
 @pytest.fixture
@@ -96,7 +98,7 @@ def test_an_explicit_label_wins_over_the_url():
     assert OllamaProvider(base_url="http://proxy/nvidia/v1", model="m", billing_label=OLLAMA).billing_label == OLLAMA
 
 
-@pytest.mark.parametrize("label", ["", "custom"])
+@pytest.mark.parametrize("label", ["", "custom", "Ollama", "NVIDIA"])
 def test_an_explicit_label_is_kept_as_given(label):
     """The provider stores what it is told; metered_call decides what that is billed as."""
     assert OllamaProvider("http://h/v1", "m", billing_label=label).billing_label == label

@@ -169,11 +169,15 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   reported (the difference-based sites stored 0); cost is unchanged by this. Any finite number counts
   (a float figure is stored and priced, as before); any figure that is not a number (a bool, string,
   object or list), NaN or infinity is skipped, and so is a negative figure or one that would take the
-  stage's total past the Integer column's 2^31-1 (logged at WARNING). Before, a figure past the
-  column's range failed the row's commit (on Postgres), which `record_stage` swallowed, losing a paid
-  row; under an NVIDIA label a figure too large to price (or not a number) made the old call site's
-  `llm_cost_usd` raise, failing the stage and the job (or sending the structured path to the
-  standard path); a negative figure was stored and priced as it was, and a bool was stored as 0 or 1.
+  stage's total past the Integer column's 2^31-1 (logged at WARNING). Before, each single-call site
+  stored whatever the provider reported, so what such a figure did depended on the site, the label
+  and the database: a negative figure was stored and priced as it was; a value the Integer column
+  rejects (on Postgres a bool, an object, a list, a string or a figure past the range) failed the
+  row's commit, which `record_stage` swallowed, losing a paid row; and under an NVIDIA label a truthy
+  non-number or a figure too large to price made `llm_cost_usd` raise, failing the stage and the job
+  (or sending the structured path to the standard path). The difference-based sites summed through
+  `OllamaProvider.total_usage` instead, which turned a bool into 0 or 1 and raised on a truthy
+  non-number (review round 11).
 - If pricing the stage raises, `cost_usd` is `None` and the error is logged; it never replaces an
   exception already leaving the stage (review round 5). The one exception is a soft time limit
   landing during pricing: it is raised once the rest of the row is written, over an ordinary error but
@@ -208,6 +212,8 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
 
 ## 6. Commits
 
+The implementation commits, after this design itself (7302270):
+
 1. Soft-limit re-raise in the five helpers, with one test per clause (each fails without its clause).
 2. Characterization tests on SQLite of the StageEvent fields every stage writes today (label,
    tokens, cost, detail keys). These are written against the old code.
@@ -227,6 +233,7 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
 15. Review round 8 fixes (section 15).
 16. Review round 9 fixes (section 16).
 17. Review round 10 fixes (section 17).
+18. Review round 11 fixes (section 18).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -439,8 +446,8 @@ in a successful call's usage accounting was not remembered, so a helper that swa
 hidden it (no production helper does: all re-raise it); fixed: the Meter keeps it, counts the call
 as failed and hands it to the stage, as on the failure path.
 
-Docs: the build-status paragraph overstated two deltas (a non-object usage still fails the generate
-and visuals stages; a negative or bool figure used to be stored, not to fail the row), the cap was
+Docs: the build-status paragraph overstated two deltas (a non-object usage (a truthy one: see section 17) still fails the generate
+and visuals stages; a negative figure used to be stored, not to fail the row), the cap was
 still described as a count of calls in `api/config.py`, `.env.example` and the PRD, the README's
 pipeline-panel paragraph called its rows one per LLM call (they are one per stage), the roadmap's Phase 3.6 lines lacked the soft-limit exception for
 `llm_enrich`, and a module summary, a section range and a test docstring were incomplete; all
@@ -519,3 +526,23 @@ successful call; the `paid_call_count` and `llm_cost_usd` docstrings still spoke
 and single calls. All corrected.
 
 After the fixes: 4896 tests selected; 4893 passed and 3 skipped.
+
+## 18. Review round 11
+
+Security: clean. Correctness (an 8,992-scenario differential with SQL traces and an independent
+check of every HEAD row against the documented rules): no code finding; section 5 described what a
+bool and an object or list token figure did before as if every site and database behaved alike (a
+single-call site stored the raw value, which Postgres rejects for an Integer column); the bullet now
+says what depended on the site, the label and the database. Docs: the CLAUDE.md build-status
+summary and section 15 said a non-object usage fails the generate and visuals stages (only a truthy
+one does), the roadmap still said the budget is checked "before each retry", the README's
+pipeline-panel sentence left out the render's composite stage, and section 6's commit list did not
+name the design commit; all corrected.
+
+Test quality (144 mutants, 132 killed, 9 equivalent, three not): the "nvidia" substring rule in both
+factories was tested only with the canonical NIM URL (narrowing it to that URL survived, which would
+bill a proxy-style NVIDIA URL as free), and the explicit-label test used only lower-case labels.
+Tests: a proxy-style URL containing "nvidia" added to the factory truth tables (16 more parametrized
+cases) and "Ollama"/"NVIDIA" to the explicit-label test (2 more). Three mutants on the new tests: all killed.
+
+After the fixes: 4914 tests selected; 4911 passed and 3 skipped.

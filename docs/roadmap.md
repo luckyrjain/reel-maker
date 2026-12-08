@@ -348,7 +348,7 @@ single most-felt daily gap and the prerequisite for everything downstream of it.
   would otherwise inflate the estimate.
 - `Settings.max_paid_llm_calls_per_reel` — a hard ceiling on NVIDIA-provider
   `StageEvent` count per reel, checked at `generate_guide` task entry and
-  before each standard-path retry attempt, so a stuck Celery retry loop can't
+  before every standard-path attempt (the first included), so a stuck Celery retry loop can't
   run up an unbounded bill.
 
 Not done: HuggingFace/asset-generation cost tracking (only LLM calls are
