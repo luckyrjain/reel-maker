@@ -265,6 +265,7 @@ The implementation commits, after this design itself (7302270):
 26. Review round 19 fixes (section 26).
 27. Review round 20 fixes (section 27).
 28. Review round 21 fixes (section 28).
+29. Review round 22 fixes (section 29).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -756,7 +757,8 @@ Security and test quality: clean (86 new mutants, 79 killed, 7 equivalent). Corr
 `_log.exception` handler, is not stored by the Meter (CPython checks for a pending signal at a
 function's entry, outside its try, and logging runs outside the guards), so a swallowing helper could
 hide it; the docs and a test docstring still read as if the Meter caught every limit "landing in its
-accounting". Rounds 15, 16, 18 and 20 each found one more such window: the signal can land at any instruction,
+accounting". Several rounds have each found one more signal-timing window in the Meter (sections 14-16,
+22-23, 25 and 27): the signal can land at any instruction,
 so closing them one by one does not converge. Instead the docs now state the real scope everywhere
 (module docstring, section 3, the bookkeeping comment, the test docstring, CLAUDE.md's module entry
 and helper bullet, architecture.md's row): the Meter's re-raise is a best-effort second line of
@@ -769,7 +771,8 @@ After the fixes: 4965 tests selected; 4962 passed and 3 skipped.
 
 Security, correctness and test quality: clean (test quality: 116 new mutants, 99 killed, 9
 equivalent; its 8 survivors were all lines moved verbatim from main). Docs (one minor, two nits):
-section 27 said rounds 15-20 each found a window (it was rounds 15, 16, 18 and 20); the module
+section 27 said rounds 15-20 each found a window (not so; round 22 replaced the list with the sections
+that record them); the module
 docstring, section 3 and a test docstring credited the helpers' soft-limit re-raise to one test
 file only (the caption helper and the visuals parse are pinned in two others); section 6 item 7
 said "the two deviations of section 4" (round 1 added two more). Corrected.
@@ -781,3 +784,24 @@ whether each request asked for JSON, every structured- and standard-path request
 context_enrich request must not. Setting `json_mode=False` at each of the seven sites: all killed.
 
 After the fixes: 4971 tests selected; 4968 passed and 3 skipped.
+
+## 29. Review round 22
+
+Security and correctness: clean. Correctness (optional nit): `unwrap_json_list`'s docstring named only
+the ValueError on invalid JSON; a reply whose content is null raises TypeError (every reader catches
+both, as on main). Added. Docs (one minor, one nit): sections 27 and 28 still named the wrong rounds
+for the signal-timing windows (round 21's correction was itself wrong: windows were found in rounds 7,
+8, 9, 15, 16, 18 and 20); both now point at the sections that record them instead of listing rounds.
+The module docstring of `tests/test_llm_stage_events.py` stopped at round 1; brought up to date.
+
+Test quality (78 mutants, 70 killed, 6 equivalent, two not): the success-path bookkeeping guard
+(`except Exception`) could be narrowed to `except ArithmeticError` because its test raised only
+`OverflowError`; and no `metered_call` test had a call report 0/0, so storing `0 or None` survived.
+It also noted that the round-21 JSON test asserted only that every recorded request asked for JSON,
+not which stages were seen. Tests: the success-path test parametrized over OverflowError, ValueError,
+TypeError and KeyError; a 0/0 reply recording 0/0 tokens (cost 0.0); the JSON test asserts the set of
+stages seen on each path. Mutants (the guard narrowed to `ArithmeticError`, `or None` on each token
+field, the hook-variant stage returning before its call, run against the JSON test alone): all
+killed.
+
+After the fixes: 4975 tests selected; 4972 passed and 3 skipped.

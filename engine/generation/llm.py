@@ -25,7 +25,7 @@ def unwrap_json_list(raw: str, *, lone_object_as_item: bool = False):
     object ({"items": [...]}): an object yields its first list value ([] when it has none). With
     lone_object_as_item, an object with an "index" key is a single item ([obj]). Any other JSON value
     is returned as parsed, for the caller to judge. Raises ValueError (json.JSONDecodeError) on
-    invalid JSON.
+    invalid JSON, and TypeError when `raw` is not a string (a reply whose content is null).
     """
     data = json.loads(raw)
     if isinstance(data, dict):

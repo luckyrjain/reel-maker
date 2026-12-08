@@ -840,8 +840,10 @@ def test_a_shutdown_in_a_successful_calls_accounting_counts_the_call_as_failed(d
     assert (ev.detail["calls"], ev.detail["failed_calls"]) == (1, 1)
 
 
-def test_an_error_in_a_successful_calls_accounting_is_logged_and_the_reply_kept(db_session, reel, caplog):
-    with patch.object(Meter, "_add_usage", side_effect=OverflowError("boom")), \
+@pytest.mark.parametrize("error", [OverflowError("boom"), ValueError("boom"), TypeError("boom"),
+                                   KeyError("boom")])
+def test_an_error_in_a_successful_calls_accounting_is_logged_and_the_reply_kept(db_session, reel, caplog, error):
+    with patch.object(Meter, "_add_usage", side_effect=error), \
             caplog.at_level("ERROR", logger="engine.generation.metered_llm"):
         assert metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), _degrading) == "x"
     (ev,) = _events(db_session, reel.id)
@@ -1047,3 +1049,11 @@ def test_a_field_no_call_reported_stays_none_when_the_other_is_reported(db_sessi
     (ev,) = _events(db_session, reel.id)
     assert (ev.tokens_in, ev.tokens_out) == expected
     assert ev.cost_usd == llm_cost_usd("nvidia", *expected)
+
+
+
+def test_a_call_reporting_zero_tokens_records_zero_not_none(db_session, reel):
+    """Review round 22: "None when no call reported one" is per field, so a reported 0 is a 0."""
+    metered_call(db_session, reel.id, "judge", FakeLLM(["x"], usage=(0, 0)), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.provider, ev.cost_usd) == (0, 0, "nvidia", 0.0)

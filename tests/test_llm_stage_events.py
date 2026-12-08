@@ -14,7 +14,9 @@ the standard path's enrich row, which then made no call, went from 0/0 to no tok
 Review round 1 strengthened it: each role has its own model name and a third settings scenario
 ("mixed": NVIDIA key set, generation left local) gives the two roles different endpoints and labels,
 so a stage handed the other role's provider is caught; the standard path's enrich stage makes a real
-call; and the whole detail dict is compared, not just its keys.
+call; and the whole detail dict is compared, not just its keys. Later rounds (design sections 13 and
+15) adjusted the fixtures; round 21 added a check on the requests rather than the rows: every JSON
+stage's request asks for JSON (context_enrich's does not), and round 22 made it name the stages seen.
 """
 import json
 from unittest.mock import patch
@@ -304,7 +306,9 @@ def test_every_json_stage_asks_for_json(scenario, sf, path):
     endpoint = _FakeEndpoint()
     with patch("httpx.post", endpoint), patch("worker.tasks.generate.score_guide", return_value=(90, [])):
         generate_guide(job_id)
-    assert endpoint.json_requested
+    expected_kinds = ({"enrich", "conflict", "visuals", "caption", "judge", "hooks"} if path == "structured"
+                      else {"generate", "enrich", "judge", "caption", "hooks"})
+    assert {kind for kind, _ in endpoint.json_requested} == expected_kinds
     assert all(asked for _, asked in endpoint.json_requested), endpoint.json_requested
 
 
