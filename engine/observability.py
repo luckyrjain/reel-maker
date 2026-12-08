@@ -6,7 +6,7 @@ Usage:
 
     with record_stage(db, reel_id, "composite", cut_id=cut.id) as ev:
         ...
-        ev.detail["beats"] = len(beats)
+        ev.detail["duration_s"] = duration
 
 An LLM stage does not call record_stage itself: it goes through
 engine.generation.metered_llm.metered_call(), which opens record_stage and fills the label, model,

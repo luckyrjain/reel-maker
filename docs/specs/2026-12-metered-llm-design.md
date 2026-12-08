@@ -205,9 +205,10 @@ Four personas (security, correctness, test quality, docs). No security finding. 
 - Correctness: a failed but billed call's usage is counted; a stage that raises records its tokens and
   cost (`finally`); a soft limit a helper swallowed before raising something else wins over that
   error; the enrichment fallback and a hand-built provider are labelled by their endpoint (section 5).
-- Test quality: a mutation run over the call sites found 24 surviving mutants (a stage handed the
-  wrong provider, `best_effort` dropped or added, stage detail keys, the threshold, the unwrap flag,
-  `except BaseException` narrowed). The characterization now uses a distinct model per endpoint and
+- Test quality: a mutation run found 24 surviving mutants, 19 at the call sites (a stage handed the
+  wrong provider or bypassing the meter, `best_effort` dropped or added, stage detail keys, the
+  threshold, the unwrap flag) and 5 in the module and the providers (`except BaseException` narrowed,
+  the soft limit over a later error, a failed call's usage, the two URL-based labels). The characterization now uses a distinct model per endpoint and
   role and a mixed NVIDIA/Ollama scenario, compares whole detail dicts and checks which endpoint each
   stage reached; `tests/test_metered_call_sites.py` covers the budget skips, the judge under a spent
   budget and the threshold. Re-run after the fixes:
@@ -270,3 +271,14 @@ Integer column fails the row's commit, which is swallowed.
 After the fixes: 4815 tests selected; 4811 passed, 3 skipped and 1 failed: a timing-based watchdog
 socket test (`test_sourcer_watchdog.py`, untouched by this branch) that failed at a load average near
 40 and passes on its own.
+
+## 11. Review round 4
+
+Security: clean. Correctness: the reviewer's run ended on a network error before it reported; round 5
+repeats it. Test quality: 93 mutants, 89 killed, three equivalent; the NaN token case could not fail
+on SQLite (it stores a NaN as NULL), so `_add` is now tested directly. Docs: CONTEXT.md and
+docs/data-model.md stated the billing label without the fail-closed rule, CLAUDE.md credited
+`test_llm_helpers_soft_limit.py` with six helpers (it has five), the README called the cap a count of
+calls, and a few figures and examples lagged; all corrected.
+
+After the fixes: 4818 tests selected; 4815 passed and 3 skipped.

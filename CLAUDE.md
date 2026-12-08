@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 4815 tests across 89 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 4818 tests across 89 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -1467,18 +1467,18 @@ tests/
                               pointed at an NVIDIA URL, now labelled nvidia), the label always matching the endpoint,
                               a hand-built provider labelled by its URL, and is_nvidia_generation() matching its old
                               formula
-  test_metered_llm.py         45 tests (new, Phase 8l) — metered_call on SQLite with a scripted fake: one row per stage,
+  test_metered_llm.py         48 tests (new, Phase 8l) — metered_call on SQLite with a scripted fake: one row per stage,
                               summed tokens, None when no call reported usage, cost by label, calls/failed_calls, stage
                               detail and score, propagation, a swallowed soft limit raised again, best_effort and the
                               budget, the observability patch points, a billed-then-failed call's usage (also when the
                               failure is the soft limit), a soft limit winning over a later error but never over a
                               shutdown, any label but exactly ollama billed as nvidia, a model id cut to 255, a score of 0, float figures
                               counted and priced, a non-object usage skipped;
-                              a 16-mutant battery is all killed
+                              the 16-mutant battery of the module's first commit is all killed (later batteries: design sections 8-10)
   test_metered_call_sites.py  20 tests (new, Phase 8l review rounds 1-2) — the wiring the characterization cannot
                               see: caption regeneration and hook variants skipped (no call, no row) once the budget is
                               spent while every other stage of both paths, the judge and context_enrich still run and
-                              are recorded, a too-short caption reply discarded with replaced=False, variant_count, the
+                              are recorded, a caption reply with fewer than 5 hashtags discarded with replaced=False, variant_count, the
                               quality threshold following the generation label with each attempt's generate/enrich rows
                               numbered, a soft limit during visuals reply parsing ending the task; see the design's
                               sections 8-9 for the call-site mutation runs
@@ -1922,7 +1922,7 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 - **Wikipedia licensing**: always check `asset.safe_to_publish` before publishing. Wikipedia images are often CC-BY-SA (requires attribution) or non-free. Pexels assets hardcode `safe_to_publish=True`.
 - **TTS caching**: `EdgeTTSProvider.synthesize(text, rate="+0%")` is idempotent. Cache key includes voice + rate + normalized text. `synth_to_budget()` may produce a second file at an adjusted rate. Clearing `ASSET_STORE_DIR/tts/` forces re-synthesis.
 - **Observability**: wrap slow/paid call sites with `record_stage(db, reel_id, "stage_name")`. The context manager writes a `StageEvent` row on exit (success or failure). Do not instrument trivial DB operations. An LLM stage goes through `engine/generation/metered_llm.py::metered_call()` instead (Phase 8l): it opens `record_stage` itself and fills the label, model, tokens, cost and call counts, so a new LLM stage never writes that bookkeeping by hand and never works out a billing label from settings.
-- **LLM helpers re-raise Celery's soft time limit** (Phase 8l): `SoftTimeLimitExceeded` is an `Exception` subclass, so an LLM helper that degrades with `except Exception` must put `except SoftTimeLimitExceeded: raise` before it (`_enrich_batch`, `_make_conflict_stub`, `judge_guide`, `generate_hook_variants`, `llm_enrich`, `_generate_caption_hashtags` all do; `tests/test_llm_helpers_soft_limit.py` has one test per clause). `metered_call` also raises it again if a helper swallowed it, as a second line.
+- **LLM helpers re-raise Celery's soft time limit** (Phase 8l): `SoftTimeLimitExceeded` is an `Exception` subclass, so an LLM helper that degrades with `except Exception` must put `except SoftTimeLimitExceeded: raise` before it (`_enrich_batch`, `_make_conflict_stub`, `judge_guide`, `generate_hook_variants`, `llm_enrich`, `_generate_caption_hashtags` all do; `tests/test_llm_helpers_soft_limit.py` has one test per clause for the first five, `tests/test_generate_task.py` covers `_generate_caption_hashtags`). The visuals stage's reply parsing re-raises it too (`tests/test_metered_call_sites.py`). `metered_call` also raises it again if a helper swallowed it, as a second line.
 - **`heartbeat()` and `job_task` live in `worker/tasks/common.py`** — never redefine either per task file. Three `heartbeat()` copies previously drifted apart, and the guard/retry/failure stanza was later copied four times; the reaper depends on all tasks writing `heartbeat_at` the same way.
 - **Never skip the state machine**: use `transition(obj, new_status, MAP)` for all status changes.
 - **Beat types are coerced**: `guide_schema.py` maps unknown strings ("closing", "outro", "tactical_analysis") to "cta" or "body". Safe to add new aliases.

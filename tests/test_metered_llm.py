@@ -133,6 +133,14 @@ def test_a_usage_figure_that_is_not_a_finite_number_is_ignored(db_session, reel,
     assert (ev.tokens_in, ev.tokens_out) == (None, 7)
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_figure_is_skipped_before_it_reaches_the_row(bad):
+    """SQLite reads a NaN back as NULL, so the row test above cannot tell NaN from skipped; on Postgres a
+    NaN in the Integer column would fail the row's commit and lose a paid row."""
+    assert metered_llm._add(None, bad) is None
+    assert metered_llm._add(5, bad) == 5
+
+
 def test_a_float_usage_figure_counts_and_is_priced(db_session, reel, prices):
     """As before the move: the single-call stages stored a float figure and priced it."""
     llm = FakeLLM(["x", "y"])
