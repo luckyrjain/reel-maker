@@ -28,8 +28,10 @@ Everything else that used to be written out at each stage happens here, once:
   and then raised another Exception, so such a breach is never reported as "no result" or as a
   different error (a SystemExit/KeyboardInterrupt is never replaced, so a worker
   shutdown keeps its own path); once a helper has caught one, the Meter makes no further call in
-  that stage and raises it again instead. A limit landing on `Meter.complete`'s first lines, before
-  the call, is not stored: a helper that swallowed it could hide it (every current helper re-raises).
+  that stage and raises it again instead. This is a second line of defence, not a guarantee: the
+  signal can land at any instruction, and one landing elsewhere in the Meter (a function's entry,
+  its first lines, a logging call) is not stored, so a helper that swallowed it could hide it. The
+  guarantee is that every helper re-raises the soft limit (tests/test_llm_helpers_soft_limit.py).
 
 An exception that leaves `call` propagates, and `record_stage` records `ok=False` with the error, as it
 did at each stage before (for an Exception; a SystemExit/KeyboardInterrupt leaves ok=True, as
@@ -134,8 +136,9 @@ class Meter:
 
     def _add_usage_while_failing(self, before) -> None:
         # Runs while the call's own exception (possibly a soft limit or a shutdown) is propagating:
-        # an ordinary error or a soft limit in this bookkeeping never replaces it (a shutdown landing
-        # here does, as a shutdown always takes its own path).
+        # an ordinary error or a soft limit raised by the bookkeeping below never replaces it (a
+        # shutdown does, as a shutdown always takes its own path; a signal landing outside the try,
+        # e.g. on entry or in the logging, is not caught here: see the module docstring).
         try:
             if getattr(self._llm, "last_usage", None) is before:
                 return   # the provider never replaced its record: nothing of this call to add

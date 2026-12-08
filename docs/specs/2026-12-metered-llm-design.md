@@ -114,10 +114,11 @@ Invariants:
   failed call (section 14) or a successful one (section 15). A `SystemExit`/`KeyboardInterrupt` is never replaced, so a worker shutdown still takes
   `job_task`'s shutdown path. Once `call` has swallowed one, the Meter makes no further call: its
   next `complete()` raises that same soft limit (section 22).
-  This makes the rule structural for a limit raised by a call or landing in the Meter's usage
-  accounting: a future helper that swallows such a limit cannot hide it. A limit landing on the
-  Meter's first lines (the usage-record read, the call count), before the call, is not stored, so a
-  swallowing helper could still hide that one; every current helper re-raises it (round 18).
+  This is a second line of defence for a limit raised by a call or by the Meter's usage accounting
+  code, not a guarantee: the signal can land at any instruction, and one landing elsewhere in the
+  Meter (a function's entry, its first lines, a logging call) is not stored, so a helper that
+  swallowed it could still hide it (rounds 18 and 20). The guarantee is that every helper re-raises
+  the soft limit, pinned per clause by `tests/test_llm_helpers_soft_limit.py`.
 - `metered_call` commits (through `record_stage`), so it is called only on a commit boundary, as
   every current site already is.
 - `record_stage` and `paid_call_count` are read as `observability.<name>` when called, so there is one
@@ -259,6 +260,7 @@ The implementation commits, after this design itself (7302270):
 24. Review round 17 fixes (section 24).
 25. Review round 18 fixes (section 25).
 26. Review round 19 fixes (section 26).
+27. Review round 20 fixes (section 27).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -740,5 +742,21 @@ Test quality (91 mutants, 79 killed, 9 equivalent, 2 in lines moved verbatim fro
 nothing pinned the cost of a stage that makes no call (0.0, as on main; storing `None` survived).
 The no-call test now asserts an NVIDIA-labelled stage costs 0.0. That mutant (`... if meter.calls
 else None`) is killed.
+
+After the fixes: 4965 tests selected; 4962 passed and 3 skipped.
+
+## 27. Review round 20
+
+Security and test quality: clean (86 new mutants, 79 killed, 7 equivalent). Correctness and docs
+(nits, same root): a soft limit landing as `_add_usage_while_failing` is entered, or inside a
+`_log.exception` handler, is not stored by the Meter (CPython checks for a pending signal at a
+function's entry, outside its try, and logging runs outside the guards), so a swallowing helper could
+hide it; the docs and a test docstring still read as if the Meter caught every limit "landing in its
+accounting". Rounds 15-20 each found one more such window: the signal can land at any instruction,
+so closing them one by one does not converge. Instead the docs now state the real scope everywhere
+(module docstring, section 3, the bookkeeping comment, the test docstring, CLAUDE.md's module entry
+and helper bullet, architecture.md's row): the Meter's re-raise is a best-effort second line of
+defence; the guarantee is that every helper re-raises the soft limit, pinned per clause. No code
+change.
 
 After the fixes: 4965 tests selected; 4962 passed and 3 skipped.
