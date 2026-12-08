@@ -12,6 +12,7 @@ from api import models
 from api.config import settings
 from engine.generation import metered_llm
 from engine.generation.metered_llm import Meter, budget_exhausted, enforce_budget, metered_call
+from engine.generation.pricing import llm_cost_usd
 
 
 class FakeLLM:
@@ -1024,3 +1025,21 @@ def test_a_soft_limit_landing_before_a_call_counts_no_call(db_session, reel):
     assert llm.seen == []
     (ev,) = _events(db_session, reel.id)
     assert (ev.detail["calls"], ev.detail["failed_calls"]) == (0, 0)
+
+
+@pytest.mark.parametrize("usage,expected", [
+    ({"prompt_tokens": 7}, (7, None)),
+    ({"completion_tokens": 3}, (None, 3)),
+], ids=["input-only", "output-only"])
+def test_a_field_no_call_reported_stays_none_when_the_other_is_reported(db_session, reel, usage, expected):
+    """Review round 17: tokens are None per field, never a made-up 0 for the field not reported."""
+    class _Partial(FakeLLM):
+        def complete(self, messages, json_mode=True):
+            self.seen.append(messages)
+            self.last_usage = dict(usage)
+            return "x"
+
+    metered_call(db_session, reel.id, "judge", _Partial([]), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out) == expected
+    assert ev.cost_usd == llm_cost_usd("nvidia", *expected)

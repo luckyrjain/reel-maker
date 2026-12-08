@@ -252,6 +252,7 @@ The implementation commits, after this design itself (7302270):
 21. Review round 14 fixes (section 21).
 22. Review round 15 fixes (section 22).
 23. Review round 16 fixes (section 23).
+24. Review round 17 fixes (section 24).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -693,3 +694,19 @@ guard and commented. Mutants on the fixes (the read moved back after the count, 
 `""`, the guard raising a fresh limit): all killed.
 
 After the fixes: 4962 tests selected; 4959 passed and 3 skipped.
+
+## 24. Review round 17
+
+Security and correctness: clean. Docs (nit): CLAUDE.md's Phase 8l list of deliberate deltas left out
+the round-16 one (a raising stage with no reported usage stores a cost of 0.0, main `None`); added.
+
+Test quality (100 mutants, 90 killed, 8 equivalent, two not): no test had a call report only one of
+the two token figures, so storing 0 for the other survived (the contract is `None` per field); and
+the standard path's `shallow_beats` count (body beats under 25 words, moved verbatim from main) was
+never tested at exactly 25 words. The too-few-hashtags test's name suggested it pinned the `and
+hashtags` half of `replaced`, which `_generate_caption_hashtags` never reaches (it returns `("", [])`);
+its docstring now says so. Tests: input-only and output-only usage (the other field stays `None`,
+priced as such) and a guide with 24- and 25-word body beats (one shallow). Mutants on the new tests
+(a made-up 0 for the missing field, `<= 25`, `< 24`): all killed.
+
+After the fixes: 4965 tests selected; 4962 passed and 3 skipped.

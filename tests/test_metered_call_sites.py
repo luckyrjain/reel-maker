@@ -1,4 +1,4 @@
-"""The wiring of the metered stages that the end-to-end characterization cannot see (review rounds 1-14 of
+"""The wiring of the metered stages that the end-to-end characterization cannot see (review rounds 1-17 of
 docs/specs/2026-12-metered-llm-design.md): with the paid-call budget spent, only the two best-effort
 stages are skipped (every other stage of both paths, the judge and context_enrich still run and are
 recorded); the quality threshold follows the generation provider's label and each attempt's rows are
@@ -7,7 +7,7 @@ entry before any call; and the budget is checked before every standard attempt, 
 (including attempt 1 after a structured fallback, and attempt 2 after attempt 1's own rows, on real
 rows). Rounds 13-14 added: the judge's reasons (all, in order) reaching the retry feedback with a
 score of 0 recorded, every hook variant returned and a degraded hook-variant call recording a count
-of 0, and all 15 regenerated hashtags kept.
+of 0, and all 15 regenerated hashtags kept. Round 17: a 25-word body beat is not counted as shallow.
 """
 import json
 from types import SimpleNamespace
@@ -88,6 +88,9 @@ class _CaptionOnly:
 
 
 def test_a_reply_with_too_few_hashtags_is_discarded_and_recorded_as_not_replaced(ctx):
+    """_generate_caption_hashtags discards a reply with fewer than 5 hashtags (it returns ("", [])),
+    so `replaced` is False through the empty caption; this does not separately pin the `and
+    hashtags` half of `replaced = bool(caption and hashtags)`, which that helper never reaches."""
     from worker.tasks.generate import _maybe_regenerate_caption_hashtags
     guide = _guide()
     with patch("worker.tasks.generate.get_enrichment_provider", return_value=_CaptionOnly()):
@@ -379,3 +382,46 @@ def test_a_regenerated_caption_keeps_all_fifteen_hashtags(ctx):
         assert (platform_guide.caption, platform_guide.hashtags) == ("A new caption.", [f"tag{i}" for i in range(15)])
     (ev,) = _events(ctx.db, ctx.reel.id)
     assert ev.detail["replaced"] is True
+
+
+# ── review round 17 ──────────────────────────────────────────────────────────────────────────
+
+class _Replies:
+    billing_label, model = "nvidia", "gen-nim"
+    last_usage = {}
+
+    def __init__(self, reply):
+        self.reply = reply
+
+    def complete(self, messages, json_mode=True):
+        return self.reply
+
+
+def _guide_with_body_words(*counts):
+    import copy
+    data = copy.deepcopy(_GUIDE)
+    beats = data["cuts"][0]["beats"]
+    body = next(b for b in beats if b["type"] == "body")
+    bodies = []
+    for i, n in enumerate(counts):
+        beat = dict(body, index=body["index"] + i, vo_script=" ".join(["word"] * n))
+        bodies.append(beat)
+    hook = beats[0]
+    cta = dict(beats[-1], index=body["index"] + len(counts))
+    data["cuts"][0]["beats"] = [hook, *bodies, cta]
+    return json.dumps(data)
+
+
+def test_a_body_beat_of_exactly_25_words_is_not_counted_as_shallow(ctx):
+    """The standard path's enrich row counts body beats under 25 words (moved verbatim from main)."""
+    from worker.tasks.generate import _run_standard_path_attempts
+    ctx.llm = _Replies(_guide_with_body_words(24, 25))
+    with patch("worker.tasks.generate.heartbeat"), \
+            patch("worker.tasks.generate.get_enrichment_provider", return_value=_Replies("{}")), \
+            patch("worker.tasks.generate._enrich_standard_path_guide"), \
+            patch("worker.tasks.generate.score_guide", return_value=(100, [])), \
+            patch("worker.tasks.generate.judge_guide", return_value=(100, [])), \
+            patch("worker.tasks.generate._maybe_regenerate_caption_hashtags"):
+        _run_standard_path_attempts(ctx, None)
+    (ev,) = [e for e in _events(ctx.db, ctx.reel.id) if e.stage == "enrich"]
+    assert ev.detail["shallow_beats"] == 1
