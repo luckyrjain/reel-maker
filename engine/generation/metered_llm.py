@@ -31,7 +31,9 @@ Everything else that used to be written out at each stage happens here, once:
   that stage and raises it again instead. This is a second line of defence, not a guarantee: the
   signal can land at any instruction, and one landing elsewhere in the Meter (a function's entry,
   its first lines, a logging call) is not stored, so a helper that swallowed it could hide it. The
-  guarantee is that every helper re-raises the soft limit (tests/test_llm_helpers_soft_limit.py).
+  guarantee is that every helper re-raises the soft limit (pinned per clause in
+  tests/test_llm_helpers_soft_limit.py, test_generate_task.py for the caption helper and
+  test_metered_call_sites.py for the visuals reply parsing).
 
 An exception that leaves `call` propagates, and `record_stage` records `ok=False` with the error, as it
 did at each stage before (for an Exception; a SystemExit/KeyboardInterrupt leaves ok=True, as

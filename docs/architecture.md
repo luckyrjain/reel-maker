@@ -199,7 +199,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 ### `tests/`
 
-89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4965 tests run by default / 4966 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
+89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4971 tests run by default / 4972 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -245,7 +245,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `test_render_output.py` | 84 | `test_platform_http.py` | 1360 |
 | `test_platform_http_callsites.py` | 77 | `test_reel_performance.py` | 16 |
 | `test_structured_niche.py` | 42 | `test_metered_llm.py` | 117 |
-| `test_llm_stage_events.py` | 18 | `test_llm_billing_label.py` | 79 |
+| `test_llm_stage_events.py` | 24 | `test_llm_billing_label.py` | 79 |
 | `test_llm_helpers_soft_limit.py` | 14 | `test_llm_json_unwrap.py` | 40 |
 | `test_metered_call_sites.py` | 37 | | |
 

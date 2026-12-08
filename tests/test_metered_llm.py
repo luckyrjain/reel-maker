@@ -266,7 +266,7 @@ def test_an_exception_leaving_the_stage_propagates_and_is_recorded(db_session, r
 def test_a_soft_time_limit_a_helper_swallowed_is_raised_again(db_session, reel):
     """The second line of the soft-limit rule: a helper that catches one raised by a call with a broad
     except still cannot hide it (a limit landing elsewhere in the Meter may not be stored; the
-    helpers re-raising it is the guarantee: tests/test_llm_helpers_soft_limit.py)."""
+    helpers re-raising it is the guarantee, pinned per clause: see the metered_llm docstring)."""
     def swallowing_helper(m):
         try:
             m.complete([])

@@ -118,7 +118,9 @@ Invariants:
   code, not a guarantee: the signal can land at any instruction, and one landing elsewhere in the
   Meter (a function's entry, its first lines, a logging call) is not stored, so a helper that
   swallowed it could still hide it (rounds 18 and 20). The guarantee is that every helper re-raises
-  the soft limit, pinned per clause by `tests/test_llm_helpers_soft_limit.py`.
+  the soft limit, pinned per clause by `tests/test_llm_helpers_soft_limit.py` (the five degrading
+  helpers), `tests/test_generate_task.py` (`_generate_caption_hashtags`) and
+  `tests/test_metered_call_sites.py` (the visuals reply parsing).
 - `metered_call` commits (through `record_stage`), so it is called only on a commit boundary, as
   every current site already is.
 - `record_stage` and `paid_call_count` are read as `observability.<name>` when called, so there is one
@@ -240,7 +242,8 @@ The implementation commits, after this design itself (7302270):
    proved by a normalized-AST diff. The commit-2 tests pass, changed only by the section 5 deltas.
 6. The JSON unwrap: characterization tests first (own commit), then the change (own commit).
 7. Docs: CLAUDE.md, CONTEXT.md, README.md and docs/architecture.md (and this document, marked
-   implemented with the two deviations of section 4).
+   implemented with the deviations of section 4 known then; review round 1 added the token rule
+   and the enrichment label there).
 8. Review round 1 fixes (section 8).
 9. Review round 2 fixes (section 9).
 10. Review round 3 fixes (section 10).
@@ -261,6 +264,7 @@ The implementation commits, after this design itself (7302270):
 25. Review round 18 fixes (section 25).
 26. Review round 19 fixes (section 26).
 27. Review round 20 fixes (section 27).
+28. Review round 21 fixes (section 28).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -752,7 +756,7 @@ Security and test quality: clean (86 new mutants, 79 killed, 7 equivalent). Corr
 `_log.exception` handler, is not stored by the Meter (CPython checks for a pending signal at a
 function's entry, outside its try, and logging runs outside the guards), so a swallowing helper could
 hide it; the docs and a test docstring still read as if the Meter caught every limit "landing in its
-accounting". Rounds 15-20 each found one more such window: the signal can land at any instruction,
+accounting". Rounds 15, 16, 18 and 20 each found one more such window: the signal can land at any instruction,
 so closing them one by one does not converge. Instead the docs now state the real scope everywhere
 (module docstring, section 3, the bookkeeping comment, the test docstring, CLAUDE.md's module entry
 and helper bullet, architecture.md's row): the Meter's re-raise is a best-effort second line of
@@ -760,3 +764,20 @@ defence; the guarantee is that every helper re-raises the soft limit, pinned per
 change.
 
 After the fixes: 4965 tests selected; 4962 passed and 3 skipped.
+
+## 28. Review round 21
+
+Security, correctness and test quality: clean (test quality: 116 new mutants, 99 killed, 9
+equivalent; its 8 survivors were all lines moved verbatim from main). Docs (one minor, two nits):
+section 27 said rounds 15-20 each found a window (it was rounds 15, 16, 18 and 20); the module
+docstring, section 3 and a test docstring credited the helpers' soft-limit re-raise to one test
+file only (the caption helper and the visuals parse are pinned in two others); section 6 item 7
+said "the two deviations of section 4" (round 1 added two more). Corrected.
+
+Test quality also noted, as optional, that no test pinned `json_mode=True` at any of the seven JSON
+call sites (verbatim from main; a dropped `response_format` would make a strict model answer in
+prose and the stage fall back silently). Taken: the characterization's fake endpoint now records
+whether each request asked for JSON, every structured- and standard-path request must, and the
+context_enrich request must not. Setting `json_mode=False` at each of the seven sites: all killed.
+
+After the fixes: 4971 tests selected; 4968 passed and 3 skipped.

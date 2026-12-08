@@ -105,10 +105,12 @@ class _FakeEndpoint:
 
     def __init__(self):
         self.calls = []
+        self.json_requested = []   # (kind, whether the request asked for a JSON object)
 
     def __call__(self, url, json=None, headers=None, timeout=None):
         kind = _kind(json["messages"])
         self.calls.append((kind, url, json["model"]))
+        self.json_requested.append((kind, "response_format" in json))
         replies = {
             "generate": _dumps(_GUIDE),
             "judge": _dumps(_JUDGE),
@@ -292,6 +294,20 @@ def test_the_endpoint_and_model_follow_the_settings(scenario, sf, path):
     assert all((url, model) == expected[kind] for kind, url, model in endpoint.calls)
 
 
+@pytest.mark.parametrize("path", ["structured", "standard"])
+def test_every_json_stage_asks_for_json(scenario, sf, path):
+    """Review round 21: each JSON stage's json_mode=True reaches the request (a dropped
+    response_format makes strict models answer in prose, and the stage silently falls back)."""
+    from worker.tasks.generate import generate_guide
+    context = STRUCTURED_CONTEXT if path == "structured" else "Plain prose about the Argentina back line."
+    job_id, _ = _reel_and_job(sf, context, models.ReelStatus.generating, models.JobType.generate)
+    endpoint = _FakeEndpoint()
+    with patch("httpx.post", endpoint), patch("worker.tasks.generate.score_guide", return_value=(90, [])):
+        generate_guide(job_id)
+    assert endpoint.json_requested
+    assert all(asked for _, asked in endpoint.json_requested), endpoint.json_requested
+
+
 def test_context_enrich_reaches_the_enrichment_endpoint(scenario, sf):
     from worker.tasks.enrich_context import enrich_context
     job_id, _ = _reel_and_job(sf, "Messi.", models.ReelStatus.enriching, models.JobType.enrich)
@@ -299,3 +315,4 @@ def test_context_enrich_reaches_the_enrichment_endpoint(scenario, sf):
     with patch("httpx.post", endpoint), patch("worker.tasks.enrich_context.generate_guide"):
         enrich_context(job_id)
     assert endpoint.calls == [("context", _URL[_labels(scenario)[1]], _model("enrichment"))]
+    assert endpoint.json_requested == [("context", False)]   # free text (review round 21)
