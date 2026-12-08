@@ -1,6 +1,8 @@
-"""The wiring of the metered stages that the end-to-end characterization cannot see (review round 1 of
-docs/specs/2026-12-metered-llm-design.md): the two best-effort stages are skipped once the paid-call
-budget is spent, the judge is not, and the quality threshold follows the generation provider's label.
+"""The wiring of the metered stages that the end-to-end characterization cannot see (review rounds 1-2 of
+docs/specs/2026-12-metered-llm-design.md): with the paid-call budget spent, only the two best-effort
+stages are skipped (every other stage of both paths, the judge and context_enrich still run and are
+recorded); the quality threshold follows the generation provider's label and each attempt's rows are
+numbered; a soft limit while a visuals reply is parsed ends the task.
 """
 import json
 from types import SimpleNamespace

@@ -9,7 +9,7 @@ from api.config import settings
 @runtime_checkable
 class LLMProvider(Protocol):
     # What a call is billed as (NVIDIA or OLLAMA) and the model id; metered_call() records both.
-    # A provider without a string billing_label is billed as NVIDIA (fail closed for the budget).
+    # Any billing_label other than exactly OLLAMA is billed as NVIDIA (fail closed for the budget).
     billing_label: str
     model: str
 

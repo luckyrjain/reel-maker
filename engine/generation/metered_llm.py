@@ -6,11 +6,12 @@ the stage's LLM (it satisfies LLMProvider, so DB-free helpers such as `judge_gui
 Everything else that used to be written out at each stage happens here, once:
 
 - the StageEvent's `provider` and `model_name`, read off the provider (the factory sets its
-  `billing_label` from the branch that picks the endpoint; a provider without a string label is
-  recorded and billed as "nvidia", so an unlabelled provider can never escape the budget, and the
+  `billing_label` from the branch that picks the endpoint; any label other than exactly "ollama"
+  is recorded and billed as "nvidia", so an unlabelled or mislabelled provider can never escape the
+  budget, and the
   model id is cut to the column's 255 characters);
-- tokens: the sum of the usage each call reported, a failed call's included (None when no call
-  reported one);
+- tokens: the sum of the usage figures (any finite number) each call reported, a failed call's
+  included (None when no call reported one; a usage that is not an object is skipped);
 - `cost_usd` from those tokens and the label;
 - `detail["calls"]` / `detail["failed_calls"]`: how many `complete()` calls the stage made and how many
   raised, including ones a helper caught and degraded;
@@ -18,8 +19,9 @@ Everything else that used to be written out at each stage happens here, once:
   `enforce_budget()` is the hard gate at task entry and before each standard attempt;
 - Celery's soft time limit: a `SoftTimeLimitExceeded` raised by a call is raised again, inside
   `record_stage` (so the row records ok=False), when the stage's helper caught it and returned, or
-  caught it and then raised something else, so a runtime-limit breach is never reported as "no
-  result" or as a different error.
+  caught it and then raised another Exception, so a runtime-limit breach is never reported as "no
+  result" or as a different error (a SystemExit/KeyboardInterrupt is never replaced, so a worker
+  shutdown keeps its own path).
 
 An exception that leaves `call` propagates, and `record_stage` records `ok=False` with the error, as it
 did at each stage before. `metered_call` commits (through `record_stage`): call it on a commit
@@ -28,6 +30,7 @@ so each has one patch point.
 
 docs/specs/2026-12-metered-llm-design.md.
 """
+import math
 from collections.abc import Callable, Mapping
 from typing import TypeVar
 
@@ -35,7 +38,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 
 from api.config import settings
 from engine import observability
-from engine.generation.llm import NVIDIA
+from engine.generation.llm import NVIDIA, OLLAMA
 from engine.generation.pricing import llm_cost_usd
 
 T = TypeVar("T")
@@ -99,8 +102,12 @@ class Meter:
             self._tokens_out = _add(self._tokens_out, usage.get("completion_tokens"))
 
 
-def _add(total: int | None, value) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int):
+def _add(total, value):
+    # Any finite number counts, as the old per-stage code stored or summed it (a float figure keeps
+    # its cost); a bool, a string, None, NaN or infinity is not a token count and is skipped.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return total
+    if isinstance(value, float) and not math.isfinite(value):
         return total
     return (total or 0) + value
 
@@ -138,8 +145,9 @@ def metered_call(
     """
     if best_effort and budget_exhausted(db, reel_id):
         return None
-    # Fail closed: a provider that does not say what it is billed as counts against the budget.
-    label = _str_or_none(getattr(llm, "billing_label", None)) or NVIDIA
+    # Fail closed: only a provider labelled exactly "ollama" is free; any other label (missing, not a
+    # string, empty, or one this module does not know) is recorded and billed as "nvidia".
+    label = OLLAMA if getattr(llm, "billing_label", None) == OLLAMA else NVIDIA
     model = _str_or_none(getattr(llm, "model", None))
     if model is not None:
         model = model[:_MODEL_NAME_MAX]   # StageEvent.model_name is String(255)

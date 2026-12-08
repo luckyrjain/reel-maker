@@ -80,7 +80,7 @@ def test_several_calls_are_one_row_with_summed_tokens(db_session, reel, prices):
     assert (ev.tokens_in, ev.tokens_out, ev.detail["calls"]) == (300, 60, 3)
 
 
-def test_a_call_a_helper_caught_counts_as_failed_and_adds_no_tokens(db_session, reel):
+def test_a_call_a_helper_caught_counts_as_failed_and_adds_no_tokens_when_it_reported_no_usage(db_session, reel):
     llm = FakeLLM([RuntimeError("boom"), "ok"])
 
     def degrading(m):
@@ -97,7 +97,7 @@ def test_a_call_a_helper_caught_counts_as_failed_and_adds_no_tokens(db_session, 
     assert (ev.tokens_in, ev.tokens_out) == (100, 20)
 
 
-def test_no_successful_call_means_no_token_figures_and_no_cost(db_session, reel, prices):
+def test_no_call_that_reported_usage_means_no_token_figures_and_no_cost(db_session, reel, prices):
     llm = FakeLLM([RuntimeError("down")])
 
     def swallow(m):
@@ -123,14 +123,37 @@ def test_a_reply_without_usage_records_no_token_figures(db_session, reel):
     assert (ev.tokens_in, ev.tokens_out) == (None, None)
 
 
-@pytest.mark.parametrize("bad", [None, True, "12", 1.5])
-def test_a_usage_figure_that_is_not_an_int_is_ignored(db_session, reel, bad):
+@pytest.mark.parametrize("bad", [None, True, "12", float("nan"), float("inf")])
+def test_a_usage_figure_that_is_not_a_finite_number_is_ignored(db_session, reel, bad):
     llm = FakeLLM(["x"])
     llm.complete = lambda messages, json_mode=True: (setattr(llm, "last_usage", {
         "prompt_tokens": bad, "completion_tokens": 7}), "x")[1]
     metered_call(db_session, reel.id, "judge", llm, lambda m: m.complete([]))
     (ev,) = _events(db_session, reel.id)
     assert (ev.tokens_in, ev.tokens_out) == (None, 7)
+
+
+def test_a_float_usage_figure_counts_and_is_priced(db_session, reel, prices):
+    """As before the move: the single-call stages stored a float figure and priced it."""
+    llm = FakeLLM(["x", "y"])
+    llm.complete = lambda messages, json_mode=True: (setattr(llm, "last_usage", {
+        "prompt_tokens": 1.5, "completion_tokens": 2}), "x")[1]
+    metered_call(db_session, reel.id, "judge", llm, lambda m: [m.complete([]), m.complete([])])
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out) == (3.0, 4)
+    assert ev.cost_usd == pytest.approx(3.0 / 1e6 + 2 * 4 / 1e6)
+
+
+class _ListUsage(FakeLLM):
+    def complete(self, messages, json_mode=True):
+        self.last_usage = [1, 2]
+        return "x"
+
+
+def test_a_usage_that_is_not_a_mapping_records_no_tokens_and_does_not_fail_the_stage(db_session, reel):
+    metered_call(db_session, reel.id, "judge", _ListUsage([]), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.ok) == (None, None, True)
 
 
 def test_an_ollama_label_costs_nothing(db_session, reel, prices):
@@ -148,6 +171,15 @@ def test_a_provider_without_a_string_label_is_billed_as_nvidia_and_without_a_mod
     metered_call(db_session, reel.id, "judge", llm, lambda m: m.complete([]))
     (ev,) = _events(db_session, reel.id)
     assert (ev.provider, ev.model_name, ev.tokens_in) == ("nvidia", None, None)
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 1)
+    assert budget_exhausted(db_session, reel.id)
+
+
+@pytest.mark.parametrize("label", ["", "NVIDIA", "Ollama", "openai", 1])
+def test_any_label_other_than_exactly_ollama_is_billed_as_nvidia(db_session, reel, monkeypatch, label):
+    metered_call(db_session, reel.id, "judge", FakeLLM(["x"], billing_label=label), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert ev.provider == "nvidia"
     monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 1)
     assert budget_exhausted(db_session, reel.id)
 

@@ -148,7 +148,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 |---|---|
 | `guide_schema.py` | `Beat`, `PlatformGuide`, `MasterGuide` Pydantic models (`compute_guide_fingerprint()` moved to `engine/render/render_output.py` in Phase 8h) |
 | `llm.py` | `LLMProvider` + `OllamaProvider` (OpenAI-compatible, captures token usage, carries its `billing_label` "nvidia"/"ollama" and `model`); `get_llm_provider()`, `get_enrichment_provider()` (each sets the label from the branch that picks the endpoint), `is_nvidia_generation()` (reads that label); `unwrap_json_list()` — the one reader of "a JSON object wrapping a list"; `validate_configured_models()` — best-effort startup model-availability ping |
-| `metered_llm.py` | `metered_call()` — runs one LLM stage as `call(meter)` and writes its one `StageEvent`: provider and `model_name` from the provider, tokens summed over the calls that reported usage (a failed call's included), cost, `detail["calls"]`/`["failed_calls"]`, the stage's own detail keys and score; re-raises a soft time limit a helper swallowed; `best_effort=True` skips the stage once the paid-call budget is spent. `budget_exhausted()`, `enforce_budget()` (the hard gate at generate entry and before each standard attempt). Every LLM stage goes through it (ten call sites, eight stage names); a provider without a string billing label is billed as NVIDIA |
+| `metered_llm.py` | `metered_call()` — runs one LLM stage as `call(meter)` and writes its one `StageEvent`: provider and `model_name` from the provider, tokens summed over the calls that reported usage (a failed call's included), cost, `detail["calls"]`/`["failed_calls"]`, the stage's own detail keys and score; re-raises a soft time limit a helper swallowed; `best_effort=True` skips the stage once the paid-call budget is spent. `budget_exhausted()`, `enforce_budget()` (the hard gate at generate entry and before each standard attempt). Every LLM stage goes through it (ten call sites, eight stage names); a provider whose billing label is anything but exactly "ollama" is billed as NVIDIA |
 | `pricing.py` | `llm_cost_usd()` — NVIDIA per-token cost from `Settings` rates (0 until configured) |
 | `estimate.py` | `estimate_generation()` — pre-generation call-count/time/cost estimate sourced from real `StageEvent` history |
 | `prompt.py` | `build_messages(prior_feedback=)` — closed-loop retry + seeded `PerformanceNote`s; `build_visuals_messages()` — anchors the LLM to per-beat VO only |
@@ -199,7 +199,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 ### `tests/`
 
-89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4807 tests run by default / 4808 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
+89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4815 tests run by default / 4816 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -244,7 +244,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `test_job_claim.py` | 100 | `test_module_seams.py` | 317 |
 | `test_render_output.py` | 84 | `test_platform_http.py` | 1360 |
 | `test_platform_http_callsites.py` | 77 | `test_reel_performance.py` | 16 |
-| `test_structured_niche.py` | 42 | `test_metered_llm.py` | 37 |
+| `test_structured_niche.py` | 42 | `test_metered_llm.py` | 45 |
 | `test_llm_stage_events.py` | 18 | `test_llm_billing_label.py` | 30 |
 | `test_llm_helpers_soft_limit.py` | 10 | `test_llm_json_unwrap.py` | 36 |
 | `test_metered_call_sites.py` | 20 | | |

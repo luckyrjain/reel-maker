@@ -70,7 +70,8 @@ class Meter:                  # handed to the stage's `call`; satisfies LLMProvi
 def metered_call(db, reel_id, stage, llm, call: Callable[[Meter], T], *,
                  best_effort=False, attempt=None) -> T | None
 def budget_exhausted(db, reel_id) -> bool
-def enforce_budget(db, reel_id) -> None   # ValueError, the message of today's _enforce_paid_call_budget
+def enforce_budget(db, reel_id) -> None   # ValueError; today's _enforce_paid_call_budget message,
+                                          # "calls" now "metered stages" (section 5)
 ```
 
 The JSON unwrap went to `engine/generation/llm.py::unwrap_json_list(raw, *, lone_object_as_item=False)`
@@ -79,8 +80,9 @@ instead (section 4).
 Invariants:
 - One `metered_call` writes exactly one StageEvent, through `observability.record_stage`, however
   many `complete()` calls `call` makes:
-  - `provider` = `llm.billing_label`, `model_name` = `llm.model` (each recorded only when it is a
-    `str`; a MagicMock or a fake without them records `None`, which the cap counts as not paid);
+  - `provider` = `"ollama"` when `llm.billing_label` is exactly `"ollama"`, otherwise `"nvidia"`
+    (fail closed: a missing, non-string, empty or unknown label counts as paid); `model_name` = `llm.model` when it is a `str` (cut to 255 characters), else
+    `None`;
   - `tokens_in`/`tokens_out` = the sum of `llm.last_usage` read after each call, a failed one
     included (`None` when no call reported usage);
   - `cost_usd` = `llm_cost_usd(label, tokens_in, tokens_out)`;
@@ -91,8 +93,8 @@ Invariants:
 - The provider is an argument, so the call site builds it (no network call) before `metered_call`
   checks the budget, even for a best-effort stage that is then skipped (the removed
   `_best_effort_llm_call` built it only after the check). `llm.billing_label` and `llm.model` are read
-  only when the stage runs. A label that is not a string is recorded and billed as `"nvidia"` (fail
-  closed: an unlabelled provider cannot escape the budget); a model id is cut to the column's 255
+  only when the stage runs. Any label other than exactly `"ollama"` is recorded and billed as
+  `"nvidia"` (fail closed: an unlabelled or mislabelled provider cannot escape the budget); a model id is cut to the column's 255
   characters.
 - `best_effort=True` and `budget_exhausted`: returns `None`, writes no row and makes no call.
 - An exception that leaves `call` propagates, and `record_stage` records `ok=False` and
@@ -151,11 +153,15 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   made (the old single-call sites recorded none when the helper raised).
 - An enrichment provider pointed at an NVIDIA URL without `NVIDIA_API_KEY` is labelled `"nvidia"`
   (was `"ollama"`), so its stages count toward the paid-call budget.
-- A stage whose provider has no string `billing_label` (a test fake or a MagicMock) records and is
-  billed as `"nvidia"` (review round 2: fail closed). Production providers always have one.
+- A stage whose provider's `billing_label` is anything but exactly `"ollama"` (missing, a MagicMock,
+  empty, or an unknown string) records and is billed as `"nvidia"` (review rounds 2-3: fail closed).
+  Production providers always have `"nvidia"` or `"ollama"`.
 - Tokens are summed per field: a field no call reported stays `None` even when the other was
-  reported (the difference-based sites stored 0), and a figure that is not an int is ignored (they
-  summed it). Cost is unchanged by either.
+  reported (the difference-based sites stored 0); cost is unchanged by this. Any finite number counts
+  (a float figure is stored and priced, as before); a bool, string, NaN or infinity is skipped.
+- A `usage` that is not an object (e.g. a list) records no tokens and no longer fails the stage. Before,
+  the stage's own `usage.get(...)` raised `AttributeError` after the helper had degraded, failing the
+  StageEvent and (for judge, caption, hooks and context_enrich) the job.
 - `model_name` longer than 255 characters is cut to 255 (the column's size) rather than failing the
   row's commit.
 - The `enforce_budget` message says "metered stages" instead of "calls" (the cap counts stages).
@@ -176,6 +182,8 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
 6. The JSON unwrap: characterization tests first (own commit), then the change (own commit).
 7. Docs: CLAUDE.md, CONTEXT.md, README.md and docs/architecture.md.
 8. Review round 1 fixes (section 8).
+9. Review round 2 fixes (section 9).
+10. Review round 3 fixes (section 10).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -240,6 +248,25 @@ Four personas. No blocker or major finding. Fixed:
   invariant, `hook_variants` missing from the stage lists, and the proof script's exit status now
   includes its negative control.
 
-After the fixes: 4807 tests selected; 4806 passed and 3 skipped, plus one timing-based sourcer socket
-test (`test_sourcer_api_streaming.py`, untouched by this branch) that failed once under machine load
+After the fixes: 4807 tests selected; 4803 passed, 3 skipped and 1 failed: a timing-based sourcer
+socket test (`test_sourcer_api_streaming.py`, untouched by this branch) that failed under machine load
 and passes on its own.
+
+## 10. Review round 3
+
+Security: clean. Correctness: a float token figure was dropped (cost under-reported; now counted as
+before) and a non-object `usage` no longer failing the stage was undocumented (now in section 5).
+Test quality: 105 of 109 mutants killed; three equivalent; an empty-string label was not tested,
+and an unknown string label (e.g. `"NVIDIA"`) was billed as free. Now only exactly `"ollama"` is free,
+with a test over empty, case-variant, unknown and non-string labels.
+Docs: section 3 still said an unlabelled provider records `None` (it is billed as `"nvidia"`), the
+`enforce_budget` message was called unchanged, the commit list stopped at round 1, the round-2 test
+figures did not add up, and a few names and docstrings lagged; all corrected. Pre-existing issues the reviewers found and this branch leaves unchanged, recorded for
+follow-up: the best-effort budget check's SELECT leaves a transaction open across the LLM call (same
+as the removed `_best_effort_llm_call`); `OllamaProvider` does not validate its API key, so a key with
+a trailing newline makes h11 echo it into an error (and so into `job.error`); a usage figure beyond the
+Integer column fails the row's commit, which is swallowed.
+
+After the fixes: 4815 tests selected; 4811 passed, 3 skipped and 1 failed: a timing-based watchdog
+socket test (`test_sourcer_watchdog.py`, untouched by this branch) that failed at a load average near
+40 and passes on its own.
