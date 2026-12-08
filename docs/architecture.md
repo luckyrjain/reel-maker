@@ -199,7 +199,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 ### `tests/`
 
-89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4917 tests run by default / 4918 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
+89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4950 tests run by default / 4951 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -244,10 +244,10 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `test_job_claim.py` | 100 | `test_module_seams.py` | 317 |
 | `test_render_output.py` | 84 | `test_platform_http.py` | 1360 |
 | `test_platform_http_callsites.py` | 77 | `test_reel_performance.py` | 16 |
-| `test_structured_niche.py` | 42 | `test_metered_llm.py` | 101 |
-| `test_llm_stage_events.py` | 18 | `test_llm_billing_label.py` | 62 |
-| `test_llm_helpers_soft_limit.py` | 10 | `test_llm_json_unwrap.py` | 39 |
-| `test_metered_call_sites.py` | 31 | | |
+| `test_structured_niche.py` | 42 | `test_metered_llm.py` | 109 |
+| `test_llm_stage_events.py` | 18 | `test_llm_billing_label.py` | 79 |
+| `test_llm_helpers_soft_limit.py` | 14 | `test_llm_json_unwrap.py` | 40 |
+| `test_metered_call_sites.py` | 34 | | |
 
 Notable areas of coverage beyond what the filenames suggest: `test_job_lifecycle.py` and `test_maintenance.py` together carry the Job-fencing-token mechanism's regression suite (zombie resumed-while-still-alive detection at every `heartbeat()`/`lock_job()`/done-stamp/CAS checkpoint, differentiated per-job-type resume budgets), and `test_job_claim.py` pins the structure of that mechanism (a signature guard against any fence parameter having a default, a 13-scenario behavioral ledger of exactly which `_advance` writes are unfenced, an AST guard against writing `Job` rows around `_advance`, and the two deliberate SQL deltas); `test_compositor.py` covers the `ExitStack` reader-lifetime migration and the 2-up collage layout with real ffmpeg frame sampling; `test_evaluator.py` covers all 17 per-axis scorer functions in isolation; `test_publish_gate.py`/`test_cuts_publish_router.py` cover both staleness gates end-to-end; `test_render_output.py` pins the `render_output` module that owns the eight render-artifact columns and both fingerprints (`record()` on a real `Cut`, the checks and writer-to-reader round trips, plus AST/ledger guards G-A..G-D: every `Cut` column classified, `record()` changes exactly the eight, no other writer in `api/`/`engine/`/`worker/`, import direction); `test_module_seams.py` guards the `safe_fetch` / `media_policy` split (AST guards G1-G6: no stale or moved-name access through `asset_sourcer` in tests, strict patches, no seam captured in production code, one clock, dependency direction, no transport in `asset_sourcer`; plus seam probes that patch a sentinel on the owning module and watch each consumer use it, fixture-effectiveness tests for the conftest switch-offs, and logger-name tests), its checkers live in `tests/_seam_ast.py` and its name oracle in `tests/_seam_oracle.py`; the sourcer test files patch the OWNING module (`safe_fetch._http_stream`, `safe_fetch._monotonic`, `media_policy.image_ok`, ...) and conftest's four autouse switch-offs do too. `test_platform_http.py` and `test_platform_http_callsites.py` (Phase 8i) pin the platform HTTP module: the characterization test of the 14 call sites was written first on the old raw-`httpx` code (301 scripted mutants, all killed) and passes unmodified after the move; the module tests carry the secret-in-URL guard, header/bearer/timeout validation and the `server_supplied_url` allowlist, and AST guards (PH-G1, PH-G2, PH-G4, PH-G5) that confine raw `httpx` to three modules and fail closed on every call site's URL, params and bearer use.
 
@@ -614,7 +614,7 @@ get_llm_provider()
   else:                          →  OllamaProvider(LLM_BASE_URL, LLM_MODEL)
                                     default: qwen3:14b @ localhost:11434/v1
                                     (labelled "nvidia", and sent the key if one is set,
-                                    when LLM_BASE_URL contains "nvidia")
+                                    when LLM_BASE_URL contains "nvidia", in any case)
 
 is_nvidia_generation()      →  True when the above's billing_label is "nvidia"; selects the
                                quality threshold (80 vs 65). The StageEvent label comes
@@ -625,7 +625,7 @@ get_enrichment_provider()
                                default: nvidia/nemotron-3-super-120b-a12b @ integrate.api.nvidia.com/v1
   else:                     →  OllamaProvider(LLM_BASE_URL, LLM_ENRICHMENT_MODEL)
                                default: qwen3:14b @ localhost:11434/v1
-                               (labelled "nvidia", with no key, when LLM_BASE_URL contains "nvidia")
+                               (labelled "nvidia", with no key, when LLM_BASE_URL contains "nvidia", in any case)
 ```
 
 `OllamaProvider` is fully OpenAI-compatible (`/chat/completions`), with a 360 s HTTP timeout. The `api_key` adds `Authorization: Bearer {key}`.

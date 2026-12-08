@@ -133,6 +133,7 @@ def test_visuals_reply_shapes(raws, expected):
     ('{"a": {"k": [1]}, "b": [3]}', False, [3]),
     ('{"a": 1}', False, []),
     ('{}', False, []),
+    ('{"a": [], "b": [1]}', False, []),
     ('{"index": 0, "x": [9]}', False, [9]),
     ('{"index": 0, "x": [9]}', True, [{"index": 0, "x": [9]}]),
     ('{"x": [9]}', True, [9]),

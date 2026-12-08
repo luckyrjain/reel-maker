@@ -61,3 +61,24 @@ def test_soft_time_limit_propagates_from_the_helper(name):
 def test_an_ordinary_error_still_degrades_to_the_helpers_fallback(name):
     call, fallback = _HELPERS[name]
     assert call(_Raising(RuntimeError("boom"))) == fallback
+
+
+
+class _Replying:
+    def complete(self, messages, json_mode=True):
+        return "{}"
+
+
+# Review round 13: the clause must also cover the reply's parsing, not only complete(): each helper's
+# parser is patched to raise the soft limit after a normal reply.
+@pytest.mark.parametrize("name,parser", [
+    ("_enrich_batch", "engine.generation.beat_enrichment.unwrap_json_list"),
+    ("_make_conflict_stub", "engine.generation.beat_enrichment.json.loads"),
+    ("judge_guide", "engine.generation.llm_judge.json.loads"),
+    ("generate_hook_variants", "engine.generation.hook_variants.unwrap_json_list"),
+])
+def test_a_soft_time_limit_while_the_reply_is_parsed_propagates(name, parser):
+    from unittest.mock import patch
+    call, _ = _HELPERS[name]
+    with patch(parser, side_effect=SoftTimeLimitExceeded()), pytest.raises(SoftTimeLimitExceeded):
+        call(_Replying())

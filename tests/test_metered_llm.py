@@ -335,6 +335,8 @@ def test_enforce_budget_raises_the_actionable_message_at_the_cap(db_session, ree
     _spend(db_session, reel.id, 1)   # the message shows the count, not the cap
     with pytest.raises(ValueError, match=r"\(3/2 metered stages\)"):
         enforce_budget(db_session, reel.id)
+    with pytest.raises(ValueError, match=r"raise MAX_PAID_LLM_CALLS_PER_REEL in \.env\.$"):
+        enforce_budget(db_session, reel.id)
 
 
 def test_a_metered_nvidia_stage_counts_against_the_budget(db_session, reel, monkeypatch):
@@ -745,8 +747,9 @@ def test_a_soft_limit_call_whose_usage_accounting_raises_hands_the_soft_limit_to
     assert len(llm.seen) == 1
 
 
-def test_a_pricing_failure_is_logged(db_session, reel, caplog):
-    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=OverflowError("boom")), \
+@pytest.mark.parametrize("error", [OverflowError("boom"), ValueError("boom"), TypeError("boom")])
+def test_a_pricing_failure_is_logged(db_session, reel, caplog, error):
+    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=error), \
             caplog.at_level("ERROR", logger="engine.generation.metered_llm"):
         metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), lambda m: m.complete([]))
     (record,) = caplog.records
@@ -812,8 +815,9 @@ def test_a_shutdown_during_a_failed_calls_usage_accounting_is_not_swallowed(db_s
         metered_call(db_session, reel.id, "judge", FakeLLM([ValueError("http")]), _degrading)
 
 
-def test_a_failed_calls_accounting_error_is_logged(db_session, reel, caplog):
-    with patch.object(Meter, "_add_usage", side_effect=OverflowError("boom")), \
+@pytest.mark.parametrize("error", [OverflowError("boom"), ValueError("boom"), TypeError("boom")])
+def test_a_failed_calls_accounting_error_is_logged(db_session, reel, caplog, error):
+    with patch.object(Meter, "_add_usage", side_effect=error), \
             caplog.at_level("ERROR", logger="engine.generation.metered_llm"):
         assert metered_call(db_session, reel.id, "judge", FakeLLM([ValueError("http")]), _degrading) == "fallback"
     (record,) = caplog.records
@@ -873,3 +877,56 @@ def test_a_real_provider_reply_billed_without_content_still_counts_its_tokens(db
     (ev,) = _events(db_session, reel.id)
     assert (ev.tokens_in, ev.tokens_out, ev.detail["calls"], ev.detail["failed_calls"]) == (900, 300, 1, 1)
     assert ev.cost_usd == pytest.approx(900 / 1e6 + 2 * 300 / 1e6)
+
+
+
+# ── review round 13 ──────────────────────────────────────────────────────────────────────────
+
+def test_a_real_provider_call_that_fails_before_a_reply_adds_no_earlier_tokens(db_session, reel):
+    """OllamaProvider clears last_usage before the request: a connect error must not re-add the
+    previous call's usage (the Meter reads last_usage on a failed call)."""
+    import httpx
+    from engine.generation.llm import OllamaProvider
+
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"usage": {"prompt_tokens": 900, "completion_tokens": 300},
+                    "choices": [{"message": {"content": "ok"}}]}
+
+    llm = OllamaProvider("https://integrate.api.nvidia.com/v1", "m", api_key="k", billing_label="nvidia")
+
+    def two_calls(m):
+        m.complete([])
+        try:
+            m.complete([])
+        except Exception:
+            return "fallback"
+
+    with patch("httpx.post", side_effect=[_Resp(), httpx.ConnectError("down")]):
+        assert metered_call(db_session, reel.id, "judge", llm, two_calls) == "fallback"
+    assert llm.last_usage == {}
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.detail["calls"], ev.detail["failed_calls"]) == (900, 300, 2, 1)
+
+
+def test_the_model_id_keeps_its_first_255_characters(db_session, reel):
+    model = "a" * 255 + "b" * 45
+    metered_call(db_session, reel.id, "judge", FakeLLM(["x"], model=model), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert ev.model_name == "a" * 255
+
+
+def test_an_empty_model_id_is_recorded_as_given(db_session, reel):
+    metered_call(db_session, reel.id, "judge", FakeLLM(["x"], model=""), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert ev.model_name == ""
+
+
+def test_a_cap_of_zero_allows_no_paid_stage(db_session, reel, monkeypatch):
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 0)
+    assert budget_exhausted(db_session, reel.id)
+    with pytest.raises(ValueError, match=r"\(0/0 metered stages\)"):
+        enforce_budget(db_session, reel.id)

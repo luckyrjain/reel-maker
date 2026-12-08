@@ -303,3 +303,51 @@ def test_attempt_1s_own_rows_spending_the_budget_refuse_attempt_2(scenario, sf, 
     rows = db.query(models.StageEvent).filter_by(reel_id=reel_id, stage="generate").all()
     db.close()
     assert [(r.provider, r.attempt) for r in rows] == [("nvidia", 1)]
+
+
+
+# ── review round 13 ──────────────────────────────────────────────────────────────────────────
+
+def test_the_judges_reasons_reach_the_retry_feedback_and_a_score_of_zero_is_recorded(ctx):
+    from worker.tasks.generate import _combined_score
+    with patch("worker.tasks.generate.get_enrichment_provider", return_value=_Judge()), \
+            patch("worker.tasks.generate.judge_guide", return_value=(0, ["judge: thin insight"])):
+        combined, issues = _combined_score(90, ["rule issue"], _guide(), "c", db=ctx.db, reel_id=ctx.reel.id)
+    assert (combined, issues) == (int(90 * 0.4), ["rule issue", "judge: thin insight"])
+    (ev,) = _events(ctx.db, ctx.reel.id)
+    assert (ev.score, ev.detail["reasons"]) == (0, ["judge: thin insight"])
+
+
+class _ThreeVariants:
+    billing_label, model = "nvidia", "enr-nim"
+    last_usage = {}
+
+    def complete(self, messages, json_mode=True):
+        return json.dumps({"variants": ["Line one.", "Line two.", "Line three."]})
+
+
+def test_every_hook_variant_that_came_back_is_returned(ctx):
+    from worker.tasks.generate import _maybe_generate_hook_variants
+    with patch("worker.tasks.generate.get_enrichment_provider", return_value=_ThreeVariants()):
+        assert _maybe_generate_hook_variants(ctx, _guide()) == ["Line one.", "Line two.", "Line three."]
+    (ev,) = _events(ctx.db, ctx.reel.id)
+    assert ev.detail["variant_count"] == 3
+
+
+class _FifteenHashtags:
+    billing_label, model = "nvidia", "enr-nim"
+    last_usage = {}
+
+    def complete(self, messages, json_mode=True):
+        return json.dumps({"caption": "A new caption.", "hashtags": [f"tag{i}" for i in range(15)]})
+
+
+def test_a_regenerated_caption_keeps_all_fifteen_hashtags(ctx):
+    from worker.tasks.generate import _maybe_regenerate_caption_hashtags
+    guide = _guide()
+    with patch("worker.tasks.generate.get_enrichment_provider", return_value=_FifteenHashtags()):
+        _maybe_regenerate_caption_hashtags(ctx, guide)
+    for platform_guide in guide.cuts:
+        assert (platform_guide.caption, platform_guide.hashtags) == ("A new caption.", [f"tag{i}" for i in range(15)])
+    (ev,) = _events(ctx.db, ctx.reel.id)
+    assert ev.detail["replaced"] is True

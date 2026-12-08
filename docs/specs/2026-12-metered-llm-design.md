@@ -162,6 +162,9 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   the stage).
 - An enrichment provider pointed at an NVIDIA URL without `NVIDIA_API_KEY` is labelled `"nvidia"`
   (was `"ollama"`), so its stages count toward the paid-call budget.
+- "nvidia" in `LLM_BASE_URL` (or a hand-built provider's URL) is matched ignoring case: an
+  upper-case URL such as `https://integrate.api.NVIDIA.com/v1` was labelled `"ollama"` (free, no key
+  sent) and is now labelled `"nvidia"` and, for generation, sent the key (review round 13).
 - A stage whose provider's `billing_label` is anything but exactly `"ollama"` (missing, a MagicMock,
   empty, or an unknown string) records and is billed as `"nvidia"` (review rounds 2-3: fail closed).
   Production providers always have `"nvidia"` or `"ollama"`.
@@ -189,7 +192,7 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   skipped while the other field is still recorded. Neither fails a degrading helper's stage any more.
   What happened before depends on the value, because `OllamaProvider.complete` reads
   `data.get("usage") or {}` and `usage.get(...) or 0`, so a falsy value never raises there:
-  - a truthy non-object usage (a non-empty list or string) and a non-empty string figure make
+  - a truthy non-object usage (a non-empty list or string, a non-zero number, `true`) and a non-empty string figure make
     `OllamaProvider.complete` itself raise, so the generate and visuals stages still fail on them,
     as before; at the degrading helpers' stages, the stage's own `usage.get(...)` raised
     `AttributeError` (non-object usage), or `llm_cost_usd` raised `TypeError` under an NVIDIA label
@@ -236,6 +239,7 @@ The implementation commits, after this design itself (7302270):
 17. Review round 10 fixes (section 17).
 18. Review round 11 fixes (section 18).
 19. Review round 12 fixes (section 19).
+20. Review round 13 fixes (section 20).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -560,9 +564,37 @@ stored; corrected. Docs: CLAUDE.md's module entry said an exception leaving the 
 Test quality (121 mutants, 110 killed, 6 equivalent, one left out as not a gap, four not): nothing
 pinned that `OllamaProvider.complete` records `last_usage` before it reads the reply's content (only
 fakes covered "a billed-then-failed call's usage counts"), a negative fractional figure was not
-tested, and the budget message's count was pinned only where it equals the cap. Tests: a real
+tested (two mutants: a bound of -1 and of -0.5), and the budget message's count was pinned only where it equals the cap. Tests: a real
 `OllamaProvider` reply with usage and no choices through `metered_call` (900/300 tokens and their
 cost recorded), -0.5 and -1e-9 added to the range test, and a count of 3 against a cap of 2 in the
 message test. Four mutants on the new tests: all killed.
 
 After the fixes: 4917 tests selected; 4914 passed and 3 skipped.
+
+## 20. Review round 13
+
+Security: clean. Correctness: no code finding; section 5's list of truthy non-object usages that
+make `OllamaProvider.complete` raise named only a non-empty list or string; corrected. Docs:
+section 19 did not say which two mutants the negative-fraction test kills; corrected.
+
+Test quality (no bug, unpinned properties):
+- the "nvidia" URL rule was case-sensitive, so an upper-case NVIDIA URL was billed as free; now
+  matched ignoring case at all three sites (a deliberate delta, section 5) and pinned;
+- nothing pinned that a real `OllamaProvider` call failing before a reply (a connect error) adds no
+  tokens from the call before it (`last_usage` cleared first);
+- the soft-limit clauses were tested only for `complete()` raising, not for the reply's parsing (four
+  helpers);
+- the judge's reasons reaching the retry feedback, a judge score of 0, all three hook variants
+  returned and all 15 regenerated hashtags kept were not pinned;
+- the model-id cut was tested only against 255 characters of one letter; an empty model id; a cap of
+  0; the budget message's "raise MAX_PAID_LLM_CALLS_PER_REEL in .env" hint; one unwrap row (an object
+  whose first list is empty); the pricing and failed-call accounting guards tested only with
+  `OverflowError`.
+
+Tests for each (33 more). Mutants on the fixes and the new tests: the `.lower()` removed at each of
+the three sites, the model cut to 254 characters or taken from the end, the cap-0 gate weakened, two
+hook variants, ten hashtags, the judge's reasons dropped, `last_usage` no longer cleared, an empty
+model id stored as `None`, and the parse in each of the four helpers wrapped in its own
+`except Exception`: all 15 killed.
+
+After the fixes: 4950 tests selected; 4947 passed and 3 skipped.
