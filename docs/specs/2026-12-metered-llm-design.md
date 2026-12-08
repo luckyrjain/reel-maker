@@ -87,11 +87,12 @@ Invariants:
     each call, a failed one included (`None` when no call reported one); a figure that is not a
     finite number, is negative, or would take the total past the Integer column's 2^31-1 is skipped
     (section 5);
-  - `cost_usd` = `llm_cost_usd(label, tokens_in, tokens_out)`, or `None` if pricing raises (a soft
-    time limit landing during pricing is raised once the rest of the row is written, unless a soft
-    limit or a shutdown is already in flight: section 14);
-  - `detail["calls"]` and `detail["failed_calls"]` are written last, over anything the stage set;
-  - `ev.score` = `meter.score` when the stage set one;
+  - `detail["calls"]` and `detail["failed_calls"]` are written after the stage, over anything the
+    stage set, and `ev.score` = `meter.score` when the stage set one;
+  - `cost_usd` = `llm_cost_usd(label, tokens_in, tokens_out)`, priced last, or `None` if pricing
+    raises (a soft time limit landing during pricing is raised unless a soft limit or a shutdown is
+    already in flight, and a shutdown landing there propagates; the rest of the row is already
+    written: sections 14-15);
   - all of these are written in a `finally`, so a stage that raises still records its tokens, cost and
     call counts.
 - The provider is an argument, so the call site builds it (no network call) before `metered_call`
@@ -108,8 +109,8 @@ Invariants:
 - `SoftTimeLimitExceeded` raised by a delegated `complete()` is remembered. If `call` swallows it
   and returns normally, or swallows it and then raises another `Exception`, `metered_call` raises
   the soft limit (chained to the other exception) inside `record_stage`, so the row records
-  `ok=False`. The same holds for a soft limit that lands while a failed call's usage is being read
-  (section 14). A `SystemExit`/`KeyboardInterrupt` is never replaced, so a worker shutdown still takes
+  `ok=False`. The same holds for a soft limit that lands while a call's usage is being read, after a
+  failed call (section 14) or a successful one (section 15). A `SystemExit`/`KeyboardInterrupt` is never replaced, so a worker shutdown still takes
   `job_task`'s shutdown path.
   This makes the rule structural: a future helper that swallows it again cannot hide it.
 - `metered_call` commits (through `record_stage`), so it is called only on a commit boundary, as
@@ -176,7 +177,9 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
 - If pricing the stage raises, `cost_usd` is `None` and the error is logged; it never replaces an
   exception already leaving the stage (review round 5). The one exception is a soft time limit
   landing during pricing: it is raised once the rest of the row is written, over an ordinary error but
-  never over a soft limit or a shutdown already in flight (review rounds 6-7).
+  never over a soft limit or a shutdown already in flight (review rounds 6-7). A shutdown landing
+  during pricing propagates; the score and call counts are written before pricing, so the row is
+  complete apart from its cost (review round 8).
 - A `usage` that is not an object (e.g. a list) records no tokens, and a figure that is a string is
   skipped while the other field is still recorded (the difference-based enrich site stored 0 for
   each field from the string one onwards, as `OllamaProvider`'s `total_usage +=` raised there: a
@@ -213,6 +216,7 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
 12. Review round 5 fixes (section 12).
 13. Review round 6 fixes (section 13).
 14. Review round 7 fixes (section 14).
+15. Review round 8 fixes (section 15).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -411,3 +415,34 @@ successful stage; the stage seeing the soft limit when its accounting raises; th
 headers. Thirteen mutants on the fixes and the new tests: twelve killed, one equivalent.
 
 After the fixes: 4883 tests selected; 4880 passed and 3 skipped.
+
+## 15. Review round 8
+
+Security: clean. Correctness (a 3,144-scenario differential with SQL traces): two narrow windows in
+`metered_call`'s own bookkeeping. A `SystemExit`/`KeyboardInterrupt` landing during pricing left the
+`finally` before the score and the call counts were written (section 3 says a raising stage still
+records them); fixed by writing them before pricing, which is now the last step. A soft limit landing
+in a successful call's usage accounting was not remembered, so a helper that swallowed it would have
+hidden it (no production helper does: all re-raise it); fixed: the Meter keeps it, counts the call
+as failed and hands it to the stage, as on the failure path.
+
+Docs: the build-status paragraph overstated two deltas (a non-object usage still fails the generate
+and visuals stages; a negative or bool figure used to be stored, not to fail the row), the cap was
+still described as a count of calls in `api/config.py`, `.env.example`, the PRD and the README's
+pipeline-panel paragraph, the roadmap's Phase 3.6 lines lacked the soft-limit exception for
+`llm_enrich`, and a module summary, a section range and a test docstring were incomplete; all
+corrected.
+
+Test quality (126 mutants on HEAD before these fixes, 112 killed, 11 equivalent): besides the
+successful-call accounting window above (fixed), a shutdown landing during a failed call's usage
+accounting was untested (a guard widened to catch it would lose the shutdown), the accounting
+guard's log line was unpinned, and `unwrap_json_list` had no row for an empty object. All closed.
+
+Tests: seven added to `tests/test_metered_llm.py` (the soft limit in a successful call's accounting
+reaching the stage and ending it, and not replacing a later shutdown; a shutdown during a failed
+call's accounting, with `SystemExit` and `KeyboardInterrupt`; the accounting log line), the
+shutdown-during-pricing test now checks the row, and one row added to `tests/test_llm_json_unwrap.py`.
+Ten mutants on the fixes and the new tests: all killed.
+
+After the fixes: 4889 tests selected; 4886 passed and 3 skipped.
+

@@ -100,14 +100,14 @@ This file below is the build log (what shipped, phase by phase); that one is the
 
 **Context evaluator** — `engine/generation/context_enricher.py`:
 - `evaluate_context(context)` — 5-axis rule scorer (length, specificity, stakes/tension, narrative arc, hook potential); 0–100; fast, no LLM call
-- `llm_enrich(context, niche, llm)` — single LLM call to add specificity, stakes, and a hook angle; returns enriched string or None on failure
+- `llm_enrich(context, niche, llm)` — single LLM call to add specificity, stakes, and a hook angle; returns enriched string or None on failure (Celery's soft time limit is re-raised and fails the enrich job)
 - Threshold: score < 60 triggers enrichment; original always preserved in `reel.context`
 
 **`enrich_context` Celery task** — runs before `generate_guide`:
 - Evaluates context quality; stores `context_score` + `context_issues` in `job.meta`
 - If score < 60: enriches via LLM; stores result in `reel.enriched_context`
 - Creates and enqueues a new `generate_guide` job; transitions reel `enriching → generating`
-- Non-fatal: LLM enrichment failure is logged and skipped; `generate_guide` always runs
+- Non-fatal: LLM enrichment failure is logged and skipped; `generate_guide` always runs (except on a soft time limit, which fails the enrich job)
 
 **State machine changes**: `draft → enriching → generating`
 

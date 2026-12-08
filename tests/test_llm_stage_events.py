@@ -8,7 +8,8 @@ reply carries a distinct usage, so a token figure names the calls that produced 
 
 Written first, against the code before the metered-stage module (docs/specs/2026-12-metered-llm-design.md,
 commit 2), as the characterization the move must keep. The move changed it only by the design's
-section-5 deltas: every row now carries model_name and detail["calls"] / detail["failed_calls"].
+section-5 deltas: every row now carries model_name and detail["calls"] / detail["failed_calls"], and
+the standard path's enrich row, which then made no call, went from 0/0 to no token figures.
 
 Review round 1 strengthened it: each role has its own model name and a third settings scenario
 ("mixed": NVIDIA key set, generation left local) gives the two roles different endpoints and labels,

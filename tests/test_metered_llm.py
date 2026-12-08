@@ -611,8 +611,14 @@ def test_a_skipped_figure_is_logged_shortened(caplog):
 
 @pytest.mark.parametrize("raised", [SystemExit(1), KeyboardInterrupt()])
 def test_a_shutdown_during_pricing_is_not_swallowed(db_session, reel, raised):
+    def scored(m):
+        m.score = 9
+        return m.complete([])
+
     with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=raised), pytest.raises(type(raised)):
-        metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), lambda m: m.complete([]))
+        metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), scored)
+    (ev,) = _events(db_session, reel.id)   # the rest of the row is written before pricing (round 8)
+    assert (ev.score, ev.cost_usd, ev.tokens_in, ev.detail["calls"], ev.detail["failed_calls"]) == (9, None, 100, 1, 0)
 
 
 def test_a_soft_limit_landing_during_pricing_still_ends_the_stage(db_session, reel):
@@ -747,3 +753,65 @@ def test_a_pricing_failure_is_logged(db_session, reel, caplog):
 def test_a_usage_figure_repr_of_exactly_40_characters_is_logged_whole():
     assert metered_llm._short(10**39) == repr(10**39)          # 40 characters
     assert metered_llm._short(10**40) == repr(10**40)[:20] + "...(41 chars)"
+
+
+
+# ── review round 8 ───────────────────────────────────────────────────────────────────────────
+
+class _CountsAccounting:
+    """Patched over Meter._add_usage: raises the soft limit on the first (successful call's) read."""
+
+    def __init__(self):
+        self.n = 0
+
+    def __call__(self, *args):
+        self.n += 1
+        if self.n == 1:
+            raise SoftTimeLimitExceeded()
+
+
+def test_a_soft_limit_landing_in_a_successful_calls_accounting_reaches_the_stage_and_ends_it(db_session, reel):
+    llm = FakeLLM(["a", "b"], usage=(5, 6))
+    caught = []
+
+    def degrading_loop(m):
+        for _ in range(2):
+            try:
+                m.complete([])
+            except Exception as exc:
+                caught.append(exc)
+                return "fallback"
+
+    with patch.object(Meter, "_add_usage", _CountsAccounting()), pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "judge", llm, degrading_loop)
+    assert [type(e) for e in caught] == [SoftTimeLimitExceeded]
+    assert len(llm.seen) == 1
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.ok, ev.detail["calls"], ev.detail["failed_calls"]) == (False, 1, 1)
+
+
+def test_a_soft_limit_in_a_successful_calls_accounting_does_not_replace_a_later_shutdown(db_session, reel):
+    def swallow_then_shutdown(m):
+        try:
+            m.complete([])
+        except Exception:
+            pass
+        raise SystemExit(1)
+
+    with patch.object(Meter, "_add_usage", _CountsAccounting()), pytest.raises(SystemExit):
+        metered_call(db_session, reel.id, "judge", FakeLLM(["a"]), swallow_then_shutdown)
+
+
+
+@pytest.mark.parametrize("shutdown", [SystemExit(1), KeyboardInterrupt()])
+def test_a_shutdown_during_a_failed_calls_usage_accounting_is_not_swallowed(db_session, reel, shutdown):
+    with patch.object(Meter, "_add_usage", side_effect=shutdown), pytest.raises(type(shutdown)):
+        metered_call(db_session, reel.id, "judge", FakeLLM([ValueError("http")]), _degrading)
+
+
+def test_a_failed_calls_accounting_error_is_logged(db_session, reel, caplog):
+    with patch.object(Meter, "_add_usage", side_effect=OverflowError("boom")), \
+            caplog.at_level("ERROR", logger="engine.generation.metered_llm"):
+        assert metered_call(db_session, reel.id, "judge", FakeLLM([ValueError("http")]), _degrading) == "fallback"
+    (record,) = caplog.records
+    assert record.getMessage() == "could not record the usage of a failed LLM call" and record.exc_info is not None

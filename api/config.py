@@ -57,9 +57,10 @@ class Settings(BaseSettings):
     # Empty/missing directory means no music is mixed in — same as today.
     music_library_dir: str = "./data/music"
 
-    # Hard ceiling on paid (NVIDIA NIM) LLM calls per reel. A single successful run
-    # already makes up to ~16 (structured path falling through to standard, worst
-    # case); this exists to stop a stuck Celery retry loop or a pathological prompt
+    # Hard ceiling on paid (NVIDIA NIM) LLM stages per reel: metered stages billed as
+    # NVIDIA (engine/generation/metered_llm.py), not individual calls. A single
+    # successful run already records several (more when the structured path falls
+    # through to standard); this exists to stop a stuck Celery retry loop or a pathological prompt
     # from compounding that across repeated task attempts with no limit at all.
     max_paid_llm_calls_per_reel: int = 20
 

@@ -13,18 +13,19 @@ Everything else that used to be written out at each stage happens here, once:
   (None when no call reported one); a usage that is not an object, a figure that is not a finite
   number, a negative one, or one that would take the total past the Integer column's 2^31-1 is
   skipped;
-- `cost_usd` from those tokens and the label (None if pricing raises; an ordinary pricing error
-  is logged and never replaces an exception already in flight, and a soft time limit landing during
-  pricing is raised once the rest of the row is written, unless a soft limit or a shutdown is
-  already in flight);
+- `cost_usd` from those tokens and the label, priced last (None if pricing raises; an ordinary
+  pricing error is logged and never replaces an exception already in flight, a soft time limit
+  landing during pricing is raised unless a soft limit or a shutdown is already in flight, and a
+  shutdown landing there propagates; the rest of the row is written first either way);
 - `detail["calls"]` / `detail["failed_calls"]`: how many `complete()` calls the stage made and how many
   raised, including ones a helper caught and degraded;
 - the paid-call budget: `best_effort=True` skips the stage (no call, no row) once it is spent, and
   `enforce_budget()` is the hard gate at task entry and before each standard attempt;
-- Celery's soft time limit: a `SoftTimeLimitExceeded` raised by a call is raised again, inside
-  `record_stage` (so the row records ok=False), when the stage's helper caught it and returned, or
-  caught it and then raised another Exception, so a runtime-limit breach is never reported as "no
-  result" or as a different error (a SystemExit/KeyboardInterrupt is never replaced, so a worker
+- Celery's soft time limit: a `SoftTimeLimitExceeded` raised by a call, or landing in the Meter's
+  own usage accounting of a call, is raised again, inside `record_stage` (so the row records
+  ok=False), when the stage's helper caught it (or the call's own error) and returned, or caught it
+  and then raised another Exception, so a runtime-limit breach is never reported as "no result" or
+  as a different error (a SystemExit/KeyboardInterrupt is never replaced, so a worker
   shutdown keeps its own path).
 
 An exception that leaves `call` propagates, and `record_stage` records `ok=False` with the error, as it
@@ -101,7 +102,15 @@ class Meter:
             # at the start of every call, so a failure before the reply arrived adds nothing.
             self._add_usage_while_failing()
             raise
-        self._add_usage()
+        try:
+            self._add_usage()
+        except SoftTimeLimitExceeded as exc:
+            # The limit landed in this call's own bookkeeping: hand it to the stage, and keep it for
+            # metered_call in case the stage's helper swallows it.
+            self.failed_calls += 1
+            if self._soft_limit is None:
+                self._soft_limit = exc
+            raise
         return raw
 
     def _add_usage_while_failing(self) -> None:
@@ -204,6 +213,12 @@ def metered_call(
         finally:
             ev.tokens_in = meter._tokens_in
             ev.tokens_out = meter._tokens_out
+            # Score and call counts before pricing, so that whatever pricing raises (a shutdown
+            # included) leaves the rest of the row written.
+            if meter.score is not None:
+                ev.score = meter.score
+            ev.detail["calls"] = meter.calls
+            ev.detail["failed_calls"] = meter.failed_calls
             try:
                 ev.cost_usd = llm_cost_usd(label, meter._tokens_in, meter._tokens_out)
             except SoftTimeLimitExceeded as exc:
@@ -216,10 +231,6 @@ def metered_call(
                 # bookkeeping must never replace it.
                 _log.exception("could not price stage %s", stage)
                 ev.cost_usd = None
-            if meter.score is not None:
-                ev.score = meter.score
-            ev.detail["calls"] = meter.calls
-            ev.detail["failed_calls"] = meter.failed_calls
             if pricing_limit is not None and (
                 in_flight is None
                 or (isinstance(in_flight, Exception) and not isinstance(in_flight, SoftTimeLimitExceeded))

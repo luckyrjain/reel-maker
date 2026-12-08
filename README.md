@@ -219,7 +219,7 @@ The **Insights** page (linked in the top nav, `/api/insights`) has three section
 
 ### Reel list and pipeline panel
 
-`GET /api/reels` lists every reel with status, per-cut platform badges, latest quality score, and max views. Clicking into a reel (`GET /api/reels/{id}`) shows a pipeline cost/latency/quality panel sourced from `StageEvent` rows (every LLM call, asset-generation call, and publish-adjacent call this reel has made), followed by each cut's card.
+`GET /api/reels` lists every reel with status, per-cut platform badges, latest quality score, and max views. Clicking into a reel (`GET /api/reels/{id}`) shows a pipeline cost/latency/quality panel sourced from `StageEvent` rows (one per LLM stage, however many calls it made, plus every asset-generation call and publish-adjacent call this reel has made), followed by each cut's card.
 
 ---
 
@@ -344,7 +344,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (4883 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (4889 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)
