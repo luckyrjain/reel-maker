@@ -179,9 +179,11 @@ def validate_configured_models() -> list[str]:
         ok, detail = check_model_available(provider.base_url, provider.model, provider._headers)
         if ok:
             continue
+        # The provider's billing label already says whether it is a hosted NVIDIA endpoint (the
+        # factories set it from the branch that picks the URL, "nvidia" matched ignoring case).
         hint = (
             "harmless if you haven't started `ollama serve` yet"
-            if "nvidia" not in provider.base_url
+            if provider.billing_label != NVIDIA
             else "this is a hosted endpoint — check NVIDIA_API_KEY and whether the model was renamed/deprecated"
         )
         warnings.append(f"{label}: {detail} ({hint})")

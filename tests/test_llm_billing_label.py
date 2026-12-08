@@ -4,10 +4,10 @@ is_nvidia_generation() reads that label (decision 9).
 
 The truth tables below cover every combination of the three settings involved. The "old" columns are
 the expressions the call sites used before the move (`"nvidia" if settings.nvidia_api_key else
-"ollama"` for enrichment/judge, the old is_nvidia_generation() for generation). The generation label
-never changed. The enrichment label changed in one configuration, deliberately (review round 1): no
-key and LLM_BASE_URL pointed at NVIDIA by hand is now billed as NVIDIA, like generation on that URL,
-instead of free.
+"ollama"` for enrichment/judge, the old is_nvidia_generation() for generation). Two deliberate
+changes: no key and LLM_BASE_URL pointed at NVIDIA by hand now bills enrichment as NVIDIA, like
+generation on that URL, instead of free (review round 1); and "nvidia" in the URL is matched ignoring
+case, so an upper-case NVIDIA URL is billed as NVIDIA for both roles (review round 13).
 """
 import itertools
 

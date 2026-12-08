@@ -1,4 +1,4 @@
-"""The wiring of the metered stages that the end-to-end characterization cannot see (review rounds 1-10 of
+"""The wiring of the metered stages that the end-to-end characterization cannot see (review rounds 1-14 of
 docs/specs/2026-12-metered-llm-design.md): with the paid-call budget spent, only the two best-effort
 stages are skipped (every other stage of both paths, the judge and context_enrich still run and are
 recorded); the quality threshold follows the generation provider's label and each attempt's rows are
@@ -311,11 +311,14 @@ def test_attempt_1s_own_rows_spending_the_budget_refuse_attempt_2(scenario, sf, 
 def test_the_judges_reasons_reach_the_retry_feedback_and_a_score_of_zero_is_recorded(ctx):
     from worker.tasks.generate import _combined_score
     with patch("worker.tasks.generate.get_enrichment_provider", return_value=_Judge()), \
-            patch("worker.tasks.generate.judge_guide", return_value=(0, ["judge: thin insight"])):
+            patch("worker.tasks.generate.judge_guide",
+                  return_value=(0, ["judge: thin insight", "judge: flat hook", "judge: thin insight"])):
         combined, issues = _combined_score(90, ["rule issue"], _guide(), "c", db=ctx.db, reel_id=ctx.reel.id)
-    assert (combined, issues) == (int(90 * 0.4), ["rule issue", "judge: thin insight"])
+    # every reason, in order, repeats included (review round 14: one reason could not show truncation)
+    reasons = ["judge: thin insight", "judge: flat hook", "judge: thin insight"]
+    assert (combined, issues) == (int(90 * 0.4), ["rule issue", *reasons])
     (ev,) = _events(ctx.db, ctx.reel.id)
-    assert (ev.score, ev.detail["reasons"]) == (0, ["judge: thin insight"])
+    assert (ev.score, ev.detail["reasons"]) == (0, reasons)
 
 
 class _ThreeVariants:
@@ -332,6 +335,29 @@ def test_every_hook_variant_that_came_back_is_returned(ctx):
         assert _maybe_generate_hook_variants(ctx, _guide()) == ["Line one.", "Line two.", "Line three."]
     (ev,) = _events(ctx.db, ctx.reel.id)
     assert ev.detail["variant_count"] == 3
+
+
+class _NoVariants:
+    billing_label, model = "nvidia", "enr-nim"
+    last_usage = {}
+
+    def __init__(self, reply):
+        self.reply = reply
+
+    def complete(self, messages, json_mode=True):
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+@pytest.mark.parametrize("reply", ["{}", RuntimeError("down")], ids=["empty", "raises"])
+def test_a_degraded_hook_variant_call_records_a_count_of_zero(ctx, reply):
+    """Review round 14: variant_count == 0 is the row's only sign that the call ran and degraded."""
+    from worker.tasks.generate import _maybe_generate_hook_variants
+    with patch("worker.tasks.generate.get_enrichment_provider", return_value=_NoVariants(reply)):
+        assert _maybe_generate_hook_variants(ctx, _guide()) == []
+    (ev,) = _events(ctx.db, ctx.reel.id)
+    assert (ev.detail["variant_count"], ev.detail["calls"]) == (0, 1)
 
 
 class _FifteenHashtags:

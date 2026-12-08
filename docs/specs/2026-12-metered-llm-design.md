@@ -164,7 +164,11 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   (was `"ollama"`), so its stages count toward the paid-call budget.
 - "nvidia" in `LLM_BASE_URL` (or a hand-built provider's URL) is matched ignoring case: an
   upper-case URL such as `https://integrate.api.NVIDIA.com/v1` was labelled `"ollama"` (free, no key
-  sent) and is now labelled `"nvidia"` and, for generation, sent the key (review round 13).
+  sent) and is now labelled `"nvidia"` and, for generation, sent the key and given the NVIDIA quality
+  threshold (80 instead of 65, through `is_nvidia_generation()`) (review round 13). The startup model
+  check's hint ("harmless if you haven't started `ollama serve` yet" or "check NVIDIA_API_KEY")
+  now follows the provider's billing label instead of a case-sensitive URL test, so it also names
+  NVIDIA_API_KEY for the NIM branch behind a gateway URL without "nvidia" in it (review round 14).
 - A stage whose provider's `billing_label` is anything but exactly `"ollama"` (missing, a MagicMock,
   empty, or an unknown string) records and is billed as `"nvidia"` (review rounds 2-3: fail closed).
   Production providers always have `"nvidia"` or `"ollama"`.
@@ -240,6 +244,7 @@ The implementation commits, after this design itself (7302270):
 18. Review round 11 fixes (section 18).
 19. Review round 12 fixes (section 19).
 20. Review round 13 fixes (section 20).
+21. Review round 14 fixes (section 21).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -598,3 +603,23 @@ model id stored as `None`, and the parse in each of the four helpers wrapped in 
 `except Exception`: all 15 killed.
 
 After the fixes: 4950 tests selected; 4947 passed and 3 skipped.
+
+## 21. Review round 14
+
+Security: clean. Correctness: no behaviour bug; section 5's round-13 bullet left out that the case
+rule also moves an upper-case NVIDIA URL to the 80 quality threshold, and the startup model check's
+hint still tested the URL case-sensitively (it now follows the provider's billing label). Docs:
+CLAUDE.md's Phase 8l deltas and its `test_llm_billing_label.py` entry, two test-file docstrings and
+the `_generate_caption_hashtags` bullet (which still named the old `paid_call_count` gate) were
+stale; corrected.
+
+Test quality (51 mutants, 43 killed, 6 equivalent, two not): every judge test had at most one reason,
+so truncating or deduplicating `detail["reasons"]` survived, and `variant_count` was never tested at
+0, the row's only sign that a hook-variant call ran and degraded. Tests: three reasons with a repeat,
+asserted in order on the retry feedback and the row; a hook-variant reply of `{}` and one that
+raises, each recording `variant_count == 0` and one call; the hint for an upper-case NVIDIA URL, a
+gateway URL labelled `nvidia` and a local URL. Five mutants on the fixes (the hint back to the URL
+test, the reasons cut to one or deduplicated, `variant_count` left `None` or dropped when there are
+no variants): all killed.
+
+After the fixes: 4955 tests selected; 4952 passed and 3 skipped.
