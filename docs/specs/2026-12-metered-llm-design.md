@@ -162,13 +162,11 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   the stage).
 - An enrichment provider pointed at an NVIDIA URL without `NVIDIA_API_KEY` is labelled `"nvidia"`
   (was `"ollama"`), so its stages count toward the paid-call budget.
-- "nvidia" in `LLM_BASE_URL` (or a hand-built provider's URL) is matched ignoring case: an
-  upper-case URL such as `https://integrate.api.NVIDIA.com/v1` was labelled `"ollama"` (free, no key
-  sent) and is now labelled `"nvidia"` and, for generation, sent the key and given the NVIDIA quality
-  threshold (80 instead of 65, through `is_nvidia_generation()`) (review round 13). The startup model
-  check's hint ("harmless if you haven't started `ollama serve` yet" or "check NVIDIA_API_KEY")
-  now follows the provider's billing label instead of a case-sensitive URL test, so it also names
+- The startup model check's hint ("harmless if you haven't started `ollama serve` yet" or "check
+  NVIDIA_API_KEY") follows the provider's billing label instead of its own URL test, so it also names
   NVIDIA_API_KEY for the NIM branch behind a gateway URL without "nvidia" in it (review round 14).
+  The "nvidia" URL rule itself is unchanged from main: a case-sensitive substring test (review round
+  13 made it ignore case; round 15 reverted that, see section 7).
 - A stage whose provider's `billing_label` is anything but exactly `"ollama"` (missing, a MagicMock,
   empty, or an unknown string) records and is billed as `"nvidia"` (review rounds 2-3: fail closed).
   Production providers always have `"nvidia"` or `"ollama"`.
@@ -245,6 +243,7 @@ The implementation commits, after this design itself (7302270):
 19. Review round 12 fixes (section 19).
 20. Review round 13 fixes (section 20).
 21. Review round 14 fixes (section 21).
+22. Review round 15 fixes (section 22).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -258,6 +257,12 @@ suite was 4724 passed and 3 skipped after commit 5, and 4762 tests are selected 
 - The structured path's stages are still not gated by the budget (unchanged).
 - `record_stage` and the budget are still not fenced by the job's claim (unchanged, see the
   reaper-resume note in `generate.py`).
+- Whether `LLM_BASE_URL` is an NVIDIA endpoint is still decided by a case-sensitive substring test
+  on the whole URL, as on main: an upper-case `https://integrate.api.NVIDIA.com/v1` is labelled
+  `ollama` and sent no key, and a local host whose URL contains "nvidia" (`http://nvidia-dgx.lan`) is
+  labelled `nvidia` and sent `NVIDIA_API_KEY`, over plain http too. Making the test case-insensitive
+  (round 13) sent the key to more such hosts, so it was reverted (round 15); the fix is to decide
+  from the parsed host (`nvidia.com` or a subdomain) and require https, a separate change.
 
 ## 8. Review round 1
 
@@ -584,7 +589,8 @@ section 19 did not say which two mutants the negative-fraction test kills; corre
 
 Test quality (no bug, unpinned properties):
 - the "nvidia" URL rule was case-sensitive, so an upper-case NVIDIA URL was billed as free; now
-  matched ignoring case at all three sites (a deliberate delta, section 5) and pinned;
+  matched ignoring case at all three sites (a deliberate delta at the time; reverted in round 15,
+  section 22) and pinned;
 - nothing pinned that a real `OllamaProvider` call failing before a reply (a connect error) adds no
   tokens from the call before it (`last_usage` cleared first);
 - the soft-limit clauses were tested only for `complete()` raising, not for the reply's parsing (four
@@ -623,3 +629,36 @@ test, the reasons cut to one or deduplicated, `variant_count` left `None` or dro
 no variants): all killed.
 
 After the fixes: 4955 tests selected; 4952 passed and 3 skipped.
+
+## 22. Review round 15
+
+Security (minor): round 13's case-insensitive "nvidia" match also sent `NVIDIA_API_KEY` to any host
+whose URL names NVIDIA in any case, including a local box over plain http (`http://Nvidia-DGX.lan`)
+or a query string (`?gpu=NVIDIA`), where main sent none; it also billed those calls and raised their
+quality threshold. Reverted to main's case-sensitive rule at all three sites, recorded in section 7
+with the real fix (decide from the parsed host, require https). The startup check's hint keeps
+following the billing label (round 14). Security (nit): once a helper had swallowed a soft limit, the
+Meter still forwarded further calls to the provider; `Meter.complete` now raises the stored soft
+limit before making another call.
+
+Correctness (nit): a soft limit or shutdown landing after the Meter counted a call but before
+`OllamaProvider.complete` cleared `last_usage` made the failed call count the previous call's usage
+again (twice the tokens and cost in a multi-call stage). The Meter now remembers the usage record
+held before each call and, on failure, adds nothing if the provider never replaced it.
+
+Docs (nits): `docs/evaluation.md` stated the quality-threshold rule as only
+`USE_NVIDIA_FOR_GENERATION`; `docs/roadmap.md` still named the `paid_call_count` gate for the
+caption regeneration; the module docstring of `tests/test_metered_call_sites.py` did not list the
+round 13-14 tests. Corrected.
+
+Test quality (68 mutants, 63 killed, 3 equivalent, two not): nothing pinned that `OllamaProvider`
+tolerates a null `usage` (only a missing key was tested) or null token figures, both claimed in
+section 5. Tests: a null usage and null figures through the provider and through `metered_call`
+(no tokens, no failed call), a call failing before the provider replaces its usage (soft limit and
+shutdown: the first call's tokens only), and no further call after a swallowed soft limit. The
+upper-case URL cases in the billing-label tests now pin main's behaviour; round 14's upper-case case
+in the hint test was dropped. Seven mutants
+(each fix removed, `or {}` and `or 0` dropped, `.lower()` put back at each of the three sites): all
+killed.
+
+After the fixes: 4961 tests selected; 4958 passed and 3 skipped.

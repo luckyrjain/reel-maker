@@ -10,7 +10,8 @@ Everything else that used to be written out at each stage happens here, once:
   is recorded and billed as "nvidia", so an unlabelled or mislabelled provider can never escape the
   budget, and the model id is cut to the column's 255 characters);
 - tokens: the sum, per field, of the usage figures each call reported, a failed call's included
-  (None when no call reported one); a usage that is not an object, a figure that is not a finite
+  (None when no call reported one; a call that fails before the provider replaced its usage record
+  adds nothing, so the previous call's usage is never counted twice); a usage that is not an object, a figure that is not a finite
   number, a negative one, or one that would take the total past the Integer column's 2^31-1 is
   skipped;
 - `cost_usd` from those tokens and the label, priced last (None if pricing raises; an ordinary
@@ -26,7 +27,8 @@ Everything else that used to be written out at each stage happens here, once:
   ok=False), when the stage's helper caught it (or the call's own error) and returned, or caught it
   and then raised another Exception, so a runtime-limit breach is never reported as "no result" or
   as a different error (a SystemExit/KeyboardInterrupt is never replaced, so a worker
-  shutdown keeps its own path).
+  shutdown keeps its own path); once a helper has caught one, the Meter makes no further call in
+  that stage and raises it again instead.
 
 An exception that leaves `call` propagates, and `record_stage` records `ok=False` with the error, as it
 did at each stage before (for an Exception; a SystemExit/KeyboardInterrupt leaves ok=True, as
@@ -87,20 +89,27 @@ class Meter:
         return _str_or_none(getattr(self._llm, "billing_label", None))
 
     def complete(self, messages: list[dict], json_mode: bool = True) -> str:
+        if self._soft_limit is not None:
+            # The stage's helper swallowed a soft limit: make no further (billed) call in this stage.
+            raise self._soft_limit
         self.calls += 1
+        # The usage record held before the call: a call that fails before the provider replaces it
+        # (a soft limit or shutdown landing before OllamaProvider clears it) must not count the
+        # previous call's usage again.
+        before = getattr(self._llm, "last_usage", None)
         try:
             raw = self._llm.complete(messages, json_mode=json_mode)
         except SoftTimeLimitExceeded as exc:
             self.failed_calls += 1
             self._soft_limit = exc
-            self._add_usage_while_failing()
+            self._add_usage_while_failing(before)
             raise
         except BaseException:
             self.failed_calls += 1
             # A call can fail after the provider was billed (OllamaProvider records usage before it
             # reads the reply's content), so its usage counts too. OllamaProvider clears last_usage
             # at the start of every call, so a failure before the reply arrived adds nothing.
-            self._add_usage_while_failing()
+            self._add_usage_while_failing(before)
             raise
         try:
             self._add_usage()
@@ -121,10 +130,12 @@ class Meter:
             raise
         return raw
 
-    def _add_usage_while_failing(self) -> None:
+    def _add_usage_while_failing(self, before) -> None:
         # Runs while the call's own exception (possibly a soft limit or a shutdown) is propagating:
         # bookkeeping must never replace it.
         try:
+            if getattr(self._llm, "last_usage", None) is before:
+                return   # the provider never replaced its record: nothing of this call to add
             self._add_usage()
         except SoftTimeLimitExceeded as exc:
             # The limit landed during the bookkeeping itself: keep it for metered_call to raise (a

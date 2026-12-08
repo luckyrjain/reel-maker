@@ -199,7 +199,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 ### `tests/`
 
-89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4955 tests run by default / 4956 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
+89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4961 tests run by default / 4962 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -214,7 +214,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `test_state.py` | 15 | `test_variants_router.py` | 8 |
 | `test_asset_sourcer.py` | 14 | `test_context_enricher.py` | 14 |
 | `test_enrich_context_task.py` | 14 | `test_oauth.py` | 14 |
-| `test_publish_task.py` | 14 | `test_llm_provider.py` | 16 |
+| `test_publish_task.py` | 14 | `test_llm_provider.py` | 17 |
 | `test_publish_gate.py` | 13 | `test_correlation.py` | 36 |
 | `test_metrics_fetcher.py` | 12 | `test_script_parser.py` | 11 |
 | `test_metrics_task.py` | 17 | `test_credentials_router.py` | 16 |
@@ -244,7 +244,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `test_job_claim.py` | 100 | `test_module_seams.py` | 317 |
 | `test_render_output.py` | 84 | `test_platform_http.py` | 1360 |
 | `test_platform_http_callsites.py` | 77 | `test_reel_performance.py` | 16 |
-| `test_structured_niche.py` | 42 | `test_metered_llm.py` | 109 |
+| `test_structured_niche.py` | 42 | `test_metered_llm.py` | 114 |
 | `test_llm_stage_events.py` | 18 | `test_llm_billing_label.py` | 79 |
 | `test_llm_helpers_soft_limit.py` | 14 | `test_llm_json_unwrap.py` | 40 |
 | `test_metered_call_sites.py` | 36 | | |
@@ -614,7 +614,7 @@ get_llm_provider()
   else:                          →  OllamaProvider(LLM_BASE_URL, LLM_MODEL)
                                     default: qwen3:14b @ localhost:11434/v1
                                     (labelled "nvidia", and sent the key if one is set,
-                                    when LLM_BASE_URL contains "nvidia", in any case)
+                                    when LLM_BASE_URL contains "nvidia")
 
 is_nvidia_generation()      →  True when the above's billing_label is "nvidia"; selects the
                                quality threshold (80 vs 65). The StageEvent label comes
@@ -625,7 +625,7 @@ get_enrichment_provider()
                                default: nvidia/nemotron-3-super-120b-a12b @ integrate.api.nvidia.com/v1
   else:                     →  OllamaProvider(LLM_BASE_URL, LLM_ENRICHMENT_MODEL)
                                default: qwen3:14b @ localhost:11434/v1
-                               (labelled "nvidia", with no key, when LLM_BASE_URL contains "nvidia", in any case)
+                               (labelled "nvidia", with no key, when LLM_BASE_URL contains "nvidia")
 ```
 
 `OllamaProvider` is fully OpenAI-compatible (`/chat/completions`), with a 360 s HTTP timeout. The `api_key` adds `Authorization: Bearer {key}`.

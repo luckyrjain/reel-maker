@@ -45,7 +45,7 @@ class OllamaProvider:
         # where the call actually went. Left out, it follows the URL, so a provider built by hand for
         # an NVIDIA endpoint is counted against the cap rather than treated as free.
         if billing_label is None:
-            billing_label = NVIDIA if "nvidia" in self.base_url.lower() else OLLAMA
+            billing_label = NVIDIA if "nvidia" in self.base_url else OLLAMA
         self.billing_label = billing_label
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         # Usage from the most recent complete() call (cleared before each call, so a
@@ -92,7 +92,7 @@ def get_llm_provider() -> LLMProvider:
             billing_label=NVIDIA,
         )
     # When LLM_BASE_URL points at NVIDIA manually, pass the API key automatically (and bill it as NVIDIA).
-    manual_nvidia = "nvidia" in settings.llm_base_url.lower()
+    manual_nvidia = "nvidia" in settings.llm_base_url
     return OllamaProvider(
         base_url=settings.llm_base_url,
         model=settings.llm_model,
@@ -123,7 +123,7 @@ def get_enrichment_provider() -> LLMProvider:
     # LLM_BASE_URL pointed at NVIDIA by hand: billed as NVIDIA, like the generation provider on the same
     # URL (it sends no key here, so a hosted endpoint refuses it; a key-adding proxy would bill it).
     return OllamaProvider(base_url=settings.llm_base_url, model=settings.llm_enrichment_model,
-                          billing_label=NVIDIA if "nvidia" in settings.llm_base_url.lower() else OLLAMA)
+                          billing_label=NVIDIA if "nvidia" in settings.llm_base_url else OLLAMA)
 
 
 def check_model_available(base_url: str, model: str, headers: dict, timeout: float = 5.0) -> tuple[bool, str]:
@@ -180,7 +180,7 @@ def validate_configured_models() -> list[str]:
         if ok:
             continue
         # The provider's billing label already says whether it is a hosted NVIDIA endpoint (the
-        # factories set it from the branch that picks the URL, "nvidia" matched ignoring case).
+        # factories set it from the branch that picks the URL).
         hint = (
             "harmless if you haven't started `ollama serve` yet"
             if provider.billing_label != NVIDIA

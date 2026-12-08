@@ -930,3 +930,70 @@ def test_a_cap_of_zero_allows_no_paid_stage(db_session, reel, monkeypatch):
     assert budget_exhausted(db_session, reel.id)
     with pytest.raises(ValueError, match=r"\(0/0 metered stages\)"):
         enforce_budget(db_session, reel.id)
+
+
+# ── review round 15 ──────────────────────────────────────────────────────────────────────────
+
+class _FailsBeforeClearing(FakeLLM):
+    """A provider whose second call fails before it replaces last_usage (a soft limit or shutdown
+    landing at the very start of OllamaProvider.complete)."""
+
+    def complete(self, messages, json_mode=True):
+        if self.seen:
+            self.seen.append((messages, json_mode))
+            raise self.script.pop(0)
+        return super().complete(messages, json_mode)
+
+
+@pytest.mark.parametrize("error", [SoftTimeLimitExceeded(), SystemExit(1)], ids=["soft-limit", "shutdown"])
+def test_a_call_failing_before_the_provider_replaces_its_usage_does_not_count_the_previous_call_again(
+        db_session, reel, error):
+    llm = _FailsBeforeClearing(["first", error], usage=(1000, 200))
+
+    def two_calls(m):
+        m.complete([])
+        m.complete([])
+
+    with pytest.raises(type(error)):
+        metered_call(db_session, reel.id, "visuals", llm, two_calls)
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.detail["calls"], ev.detail["failed_calls"]) == (1000, 200, 2, 1)
+
+
+def test_no_further_call_is_made_once_a_helper_swallowed_a_soft_limit(db_session, reel):
+    llm = FakeLLM([SoftTimeLimitExceeded(), "never sent"])
+
+    def swallows_then_retries(m):
+        try:
+            m.complete([])
+        except Exception:
+            pass
+        return m.complete([])
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "judge", llm, swallows_then_retries)
+    assert len(llm.seen) == 1
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.detail["calls"], ev.detail["failed_calls"]) == (1, 1)
+
+
+@pytest.mark.parametrize("usage", [None, {"prompt_tokens": None, "completion_tokens": None}],
+                         ids=["null-usage", "null-figures"])
+def test_a_real_provider_reply_with_null_usage_records_no_tokens(db_session, reel, usage):
+    """OllamaProvider reads `data.get("usage") or {}` and `usage.get(...) or 0`, so a null usage or
+    null figures never fail the call (design section 5)."""
+    from engine.generation.llm import OllamaProvider
+
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"usage": usage, "choices": [{"message": {"content": "ok"}}]}
+
+    llm = OllamaProvider("https://integrate.api.nvidia.com/v1", "m", api_key="k", billing_label="nvidia")
+    with patch("httpx.post", return_value=_Resp()):
+        assert metered_call(db_session, reel.id, "judge", llm, lambda m: m.complete([])) == "ok"
+    assert llm.total_usage == {"prompt_tokens": 0, "completion_tokens": 0}
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.detail["calls"], ev.detail["failed_calls"]) == (None, None, 1, 0)

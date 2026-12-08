@@ -5,7 +5,9 @@ recorded); the quality threshold follows the generation provider's label and eac
 numbered; a soft limit while a visuals reply is parsed ends the task; an over-budget reel fails at
 entry before any call; and the budget is checked before every standard attempt, not only the first
 (including attempt 1 after a structured fallback, and attempt 2 after attempt 1's own rows, on real
-rows).
+rows). Rounds 13-14 added: the judge's reasons (all, in order) reaching the retry feedback with a
+score of 0 recorded, every hook variant returned and a degraded hook-variant call recording a count
+of 0, and all 15 regenerated hashtags kept.
 """
 import json
 from types import SimpleNamespace
