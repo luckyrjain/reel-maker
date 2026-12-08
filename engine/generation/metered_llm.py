@@ -134,7 +134,8 @@ class Meter:
 
     def _add_usage_while_failing(self, before) -> None:
         # Runs while the call's own exception (possibly a soft limit or a shutdown) is propagating:
-        # bookkeeping must never replace it.
+        # an ordinary error or a soft limit in this bookkeeping never replaces it (a shutdown landing
+        # here does, as a shutdown always takes its own path).
         try:
             if getattr(self._llm, "last_usage", None) is before:
                 return   # the provider never replaced its record: nothing of this call to add

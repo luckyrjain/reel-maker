@@ -113,9 +113,12 @@ def test_no_call_that_reported_usage_means_no_token_figures_and_no_cost(db_sessi
 
 
 def test_a_stage_that_makes_no_call_records_zero_calls_and_no_tokens(db_session, reel):
+    # An NVIDIA-labelled stage with no call (e.g. enrich with no shallow beat) costs 0.0, not None,
+    # as on main (review round 19).
     metered_call(db_session, reel.id, "enrich", FakeLLM([]), lambda m: None)
     (ev,) = _events(db_session, reel.id)
     assert (ev.tokens_in, ev.tokens_out, ev.detail) == (None, None, {"calls": 0, "failed_calls": 0})
+    assert (ev.provider, ev.cost_usd) == ("nvidia", 0.0)
 
 
 def test_a_reply_without_usage_records_no_token_figures(db_session, reel):

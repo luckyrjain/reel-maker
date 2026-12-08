@@ -1,7 +1,9 @@
 """Celery's SoftTimeLimitExceeded is an Exception subclass. Each LLM helper that degrades on failure
 must still let it through: swallowing it would report a runtime-limit breach as "no result" and the
 task would run on past its limit. One test per `except SoftTimeLimitExceeded: raise` clause (each
-fails without its clause), next to a check that an ordinary error still degrades as before.
+fails without its clause), next to a check that an ordinary error still degrades as before. Review
+round 13 added one test per helper whose reply parsing could raise it (four helpers): a soft limit
+landing while the reply is parsed propagates too.
 
 docs/specs/2026-12-metered-llm-design.md, commit 1. C2 pinned the same rule for the sourcers in
 tests/test_sourcer_soft_limit.py.

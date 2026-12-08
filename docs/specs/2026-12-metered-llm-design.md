@@ -238,7 +238,8 @@ The implementation commits, after this design itself (7302270):
 5. The nine stages moved onto it. Patch strings are retargeted mechanically and the change is
    proved by a normalized-AST diff. The commit-2 tests pass, changed only by the section 5 deltas.
 6. The JSON unwrap: characterization tests first (own commit), then the change (own commit).
-7. Docs: CLAUDE.md, CONTEXT.md, README.md and docs/architecture.md.
+7. Docs: CLAUDE.md, CONTEXT.md, README.md and docs/architecture.md (and this document, marked
+   implemented with the two deviations of section 4).
 8. Review round 1 fixes (section 8).
 9. Review round 2 fixes (section 9).
 10. Review round 3 fixes (section 10).
@@ -257,6 +258,7 @@ The implementation commits, after this design itself (7302270):
 23. Review round 16 fixes (section 23).
 24. Review round 17 fixes (section 24).
 25. Review round 18 fixes (section 25).
+26. Review round 19 fixes (section 26).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -722,5 +724,21 @@ are equivalent, nearly equivalent or in lines moved verbatim from main). Correct
 3 and the module docstring said a helper that swallows a soft limit "cannot hide it"; a limit landing
 on `Meter.complete`'s first lines, before the call, is not stored, so that holds only for a limit
 raised by a call or landing in the usage accounting. Both now say so. No code change.
+
+After the fixes: 4965 tests selected; 4962 passed and 3 skipped.
+
+## 26. Review round 19
+
+Security: clean. Correctness (nit): the comment in `_add_usage_while_failing` said its bookkeeping
+never replaces the call's own exception; a shutdown landing there does (intended: a shutdown always
+takes its own path). Reworded. Docs (nits): two summary sentences (CLAUDE.md's "LLM helpers re-raise
+Celery's soft time limit" bullet and architecture.md's `metered_llm.py` row) still had round 18's
+unscoped claim; section 6 item 7 left out this document; the module docstring of
+`tests/test_llm_helpers_soft_limit.py` did not mention the round-13 parse-time tests. Corrected.
+
+Test quality (91 mutants, 79 killed, 9 equivalent, 2 in lines moved verbatim from main, one not):
+nothing pinned the cost of a stage that makes no call (0.0, as on main; storing `None` survived).
+The no-call test now asserts an NVIDIA-labelled stage costs 0.0. That mutant (`... if meter.calls
+else None`) is killed.
 
 After the fixes: 4965 tests selected; 4962 passed and 3 skipped.
