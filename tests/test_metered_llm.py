@@ -839,9 +839,11 @@ def test_an_error_in_a_successful_calls_accounting_is_logged_and_the_reply_kept(
 
 
 
-def test_a_figure_too_long_to_print_is_still_skipped(caplog):
-    """repr() refuses an int of more than 4300 digits; the figure is skipped and logged all the same."""
+@pytest.mark.parametrize("value, bits", [(10**4300, 14285), (10**5000, 16610)], ids=["4301-digits", "5001-digits"])
+def test_a_figure_too_long_to_print_is_still_skipped(caplog, value, bits):
+    """repr() refuses an int of more than 4300 digits (10**4300 has 4301); the figure is skipped and
+    logged all the same."""
     with caplog.at_level("WARNING", logger="engine.generation.metered_llm"):
-        assert metered_llm._add(7, 10**5000) == 7
+        assert metered_llm._add(7, value) == 7
     (record,) = caplog.records
-    assert "<int of 16610 bits>" in record.getMessage()
+    assert f"<int of {bits} bits>" in record.getMessage()

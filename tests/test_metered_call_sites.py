@@ -1,10 +1,11 @@
-"""The wiring of the metered stages that the end-to-end characterization cannot see (review rounds 1-9 of
+"""The wiring of the metered stages that the end-to-end characterization cannot see (review rounds 1-10 of
 docs/specs/2026-12-metered-llm-design.md): with the paid-call budget spent, only the two best-effort
 stages are skipped (every other stage of both paths, the judge and context_enrich still run and are
 recorded); the quality threshold follows the generation provider's label and each attempt's rows are
 numbered; a soft limit while a visuals reply is parsed ends the task; an over-budget reel fails at
 entry before any call; and the budget is checked before every standard attempt, not only the first
-(including attempt 1 after a structured fallback, on real rows).
+(including attempt 1 after a structured fallback, and attempt 2 after attempt 1's own rows, on real
+rows).
 """
 import json
 from types import SimpleNamespace
@@ -238,6 +239,8 @@ def test_an_over_budget_reel_fails_at_entry_before_any_call(scenario, sf, path):
     assert job.status == models.JobStatus.failed
     assert "Paid LLM call budget exceeded" in job.error
     assert rows == 0
+    # the entry gate runs in prepare: its failure neither bumps attempts nor sets started_at
+    assert (job.attempts, job.started_at) == (0, None)
 
 
 def test_the_budget_is_enforced_before_every_standard_attempt_not_only_the_first(scenario, sf):  # noqa: F811
@@ -279,3 +282,24 @@ def test_a_structured_fallback_that_spent_the_budget_is_refused_before_standard_
     paid = db.query(models.StageEvent).filter_by(reel_id=reel_id, provider="nvidia").count()
     db.close()
     assert paid >= 4
+
+
+
+@pytest.mark.parametrize("scenario", ["nvidia"], indirect=True)
+def test_attempt_1s_own_rows_spending_the_budget_refuse_attempt_2(scenario, sf, monkeypatch):  # noqa: F811
+    """Review round 10: on real rows, no call-order side_effect. Attempt 1 runs under an empty budget,
+    records its paid rows and fails the threshold; the gate before attempt 2 refuses it."""
+    from worker.tasks.generate import generate_guide
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 1)
+    job_id, reel_id = _reel_and_job(sf, "Plain prose about the Argentina back line.",
+                                    models.ReelStatus.generating, models.JobType.generate)
+    endpoint = _FakeEndpoint()
+    with patch("httpx.post", endpoint), patch("worker.tasks.generate.score_guide", return_value=(90, [])), \
+            patch("worker.tasks.generate._combined_score", return_value=(10, [])), \
+            pytest.raises(ValueError, match="Paid LLM call budget exceeded"):
+        generate_guide(job_id)
+    assert [c[0] for c in endpoint.calls].count("generate") == 1
+    db = sf()
+    rows = db.query(models.StageEvent).filter_by(reel_id=reel_id, stage="generate").all()
+    db.close()
+    assert [(r.provider, r.attempt) for r in rows] == [("nvidia", 1)]

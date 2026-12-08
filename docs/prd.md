@@ -132,7 +132,7 @@ causing topic drift — see CLAUDE.md's topic-fence notes).
   insight + conflict-beat injection, visuals-only LLM call) and a full standard LLM path
   (complete `MasterGuide` JSON, up to 3 attempts with closed-loop feedback).
 - A hard per-reel cap on paid LLM stages (`Settings.max_paid_llm_calls_per_reel`, counting metered stages billed as NVIDIA), enforced at
-  task entry and before every retry.
+  task entry and before every standard-path attempt.
 - Output must validate against the `MasterGuide`/`PlatformGuide`/`Beat` Pydantic schema
   (`engine/generation/guide_schema.py`).
 

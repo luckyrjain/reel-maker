@@ -181,15 +181,23 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   during pricing propagates; the score and call counts are written before pricing, so the row is
   complete apart from its cost (review round 8).
 - A `usage` that is not an object (e.g. a list) records no tokens, and a figure that is a string is
-  skipped while the other field is still recorded (the difference-based enrich site stored 0 for
-  each field from the string one onwards, as `OllamaProvider`'s `total_usage +=` raised there: a
-  string `prompt_tokens` gave 0/0, a string `completion_tokens` gave the real input figure and 0);
-  neither fails a degrading helper's stage any more. The generate and visuals stages still fail on
-  such a usage, as before, because `OllamaProvider.complete` itself raises on it. Before, the stage's own `usage.get(...)` raised
-  `AttributeError` (a non-object usage), or `llm_cost_usd` raised `TypeError` under an NVIDIA label (a
-  string figure), after the helper had degraded. That failed the StageEvent and then the job (judge,
-  caption, hooks, context_enrich), or on the structured path (judge, enrich_conflict, caption) sent the
-  reel to the standard path instead.
+  skipped while the other field is still recorded. Neither fails a degrading helper's stage any more.
+  What happened before depends on the value, because `OllamaProvider.complete` reads
+  `data.get("usage") or {}` and `usage.get(...) or 0`, so a falsy value never raises there:
+  - a truthy non-object usage (a non-empty list or string) and a non-empty string figure make
+    `OllamaProvider.complete` itself raise, so the generate and visuals stages still fail on them,
+    as before; at the degrading helpers' stages, the stage's own `usage.get(...)` raised
+    `AttributeError` (non-object usage), or `llm_cost_usd` raised `TypeError` under an NVIDIA label
+    (string figure), after the helper had degraded, which failed the StageEvent and then the job
+    (judge, caption, hooks, context_enrich), or on the structured path (judge, enrich_conflict,
+    caption) sent the reel to the standard path instead; the difference-based enrich site stored 0
+    for each field from the string one onwards (a string `prompt_tokens` gave 0/0, a string
+    `completion_tokens` gave the real input figure and 0);
+  - a falsy non-object usage (`[]`, `""`, `0`, `false`) became `{}` inside the provider, so nothing
+    failed;
+  - an empty-string figure was stored as is by the single-call sites (a value Postgres rejects for an
+    Integer column, so the row's commit failed and `record_stage` swallowed it) and counted as 0 by
+    the difference-based site and by `llm_cost_usd`.
 - `model_name` longer than 255 characters is cut to 255 (the column's size) rather than failing the
   row's commit.
 - The `enforce_budget` message says "metered stages" instead of "calls" (the cap counts stages).
@@ -218,6 +226,7 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
 14. Review round 7 fixes (section 14).
 15. Review round 8 fixes (section 15).
 16. Review round 9 fixes (section 16).
+17. Review round 10 fixes (section 17).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -291,8 +300,9 @@ and passes on its own.
 
 Security: clean. Correctness: a float token figure was dropped (cost under-reported; now counted as
 before) and a non-object `usage` no longer failing the stage was undocumented (now in section 5).
-Test quality: 105 of 109 mutants killed; three equivalent; an empty-string label was not tested,
-and an unknown string label (e.g. `"NVIDIA"`) was billed as free. Now only exactly `"ollama"` is free,
+Test quality: 109 mutants, 105 killed, three equivalent, one not (an empty-string label was not
+tested); the reviewer also found, by reading, that an unknown string label (e.g. `"NVIDIA"`) was
+billed as free. Now only exactly `"ollama"` is free,
 with a test over empty, case-variant, unknown and non-string labels.
 Docs: section 3 still said an unlabelled provider records `None` (it is billed as `"nvidia"`), the
 `enforce_budget` message was called unchanged, the commit list stopped at round 1, the round-2 test
@@ -310,7 +320,7 @@ socket test (`test_sourcer_watchdog.py`, untouched by this branch) that failed a
 ## 11. Review round 4
 
 Security: clean. Correctness: the reviewer's run ended on a network error before it reported; round 5
-repeats it. Test quality: 93 mutants, 89 killed, three equivalent; the NaN token case could not fail
+repeats it. Test quality: 93 mutants, 89 killed, three equivalent, one not: the NaN token case could not fail
 on SQLite (it stores a NaN as NULL), so `_add` is now tested directly. Docs: CONTEXT.md and
 docs/data-model.md stated the billing label without the fail-closed rule, CLAUDE.md credited
 `test_llm_helpers_soft_limit.py` with six helpers (it has five), the README called the cap a count of
@@ -371,9 +381,9 @@ helpers never raise, the summaries lacked the range and pricing rules, the `LLMP
 declared `str` where the Meter has `str | None`, and a dead `total_usage` fixture attribute; all
 corrected.
 
-Test quality: 116 mutants, 104 killed, four equivalent; besides the overflow above (fixed), a soft
-limit landing during pricing was swallowed by the pricing guard (now re-raised), and seven gaps were
-closed: the per-attempt budget gate past attempt 1 (its old test covered only the first), the manual
+Test quality: 116 mutants, 104 killed, four equivalent, eight not: the overflow above (fixed) and
+seven test gaps; the reviewer also found that a soft limit landing during pricing was swallowed by the
+pricing guard (now re-raised). The seven gaps were closed: the per-attempt budget gate past attempt 1 (its old test covered only the first), the manual
 NVIDIA branch sending the key, a zero figure, the skipped-figure warning, a shutdown during pricing,
 the Meter's label/model sanitization and an explicit label kept as given. Nine mutants re-run on the
 fixes: all killed.
@@ -458,7 +468,8 @@ handled; a `SystemExit`/`KeyboardInterrupt` there left `failed_calls` at 0 (sect
 leaves `failed_calls` counting the interrupted call), and an ordinary error there turned the
 successful call into a failure the stage saw, where the failure path only logs it. Fixed: a shutdown
 there counts the call as failed and propagates; an ordinary error is logged and the call's reply is
-kept (not reachable with `OllamaProvider`, whose `last_usage` is always a dict).
+kept (not reachable with `OllamaProvider`, whose `last_usage` after a successful call is always a
+dict).
 
 Docs: section 15 counted seven tests where five were added (the collected parametrized cases), its
 pipeline-panel item described the wrong README sentence, section 13 still said failing-call
@@ -481,3 +492,30 @@ the reply kept; a figure too long to print is still skipped) and one to
 Eight mutants on the fixes and the new tests: all killed.
 
 After the fixes: 4894 tests selected; 4891 passed and 3 skipped.
+
+## 17. Review round 10
+
+Security: clean. Correctness (a 4,448-scenario differential with SQL traces, a 192-cell matrix on
+`metered_call` and a 30,000-reply unwrap fuzz): no code finding; section 5's description of what a
+malformed usage did before was wrong for falsy values (an empty string, an empty list), which
+`OllamaProvider` turned into 0 or `{}`; the bullet now separates the cases.
+
+Test quality (132 mutants, 116 killed, 13 equivalent, three not): `_short`'s big-int threshold was
+not pinned where `repr()` starts refusing (10**4300), so `_short` now catches `repr()`'s `ValueError`
+instead of guessing a threshold; moving the entry budget gate out of `_prepare_generate` (so its
+failure would bump `attempts`) went unnoticed; and the gate before standard attempts 2 and 3 was
+pinned only by a call-order `side_effect`. Tests: the 10**4300 case, `attempts`/`started_at`
+asserted on the over-budget test, and a real-row test where attempt 1's own rows refuse attempt 2.
+Four mutants on the fixes: all killed.
+
+Docs: CLAUDE.md and the PRD said the
+budget is enforced "before each retry", where it runs before every standard attempt, the first
+included; sections 10, 11 and 13 did not state how many surviving mutants were not equivalent, and
+section 10's two items included one found by reading, not a mutant; the provider-routing block in
+architecture.md did not show that an `LLM_BASE_URL` containing "nvidia" is labelled `nvidia` (and, for
+generation, sends the key); two CLAUDE.md test entries cited the wrong section range or mixed a test
+into a battery note; section 16 said `last_usage` is always a dict where that holds only after a
+successful call; the `paid_call_count` and `llm_cost_usd` docstrings still spoke of NVIDIA endpoints
+and single calls. All corrected.
+
+After the fixes: 4896 tests selected; 4893 passed and 3 skipped.

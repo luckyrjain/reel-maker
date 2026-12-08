@@ -159,10 +159,11 @@ def _add(total, value):
 
 
 def _short(value) -> str:
-    if isinstance(value, int) and value.bit_length() > 10_000:
-        # repr() refuses an int of more than 4300 digits (sys.set_int_max_str_digits); describe it.
+    try:
+        text = repr(value)
+    except ValueError:
+        # repr() refuses an int longer than sys.get_int_max_str_digits() (4300 by default): describe it.
         return f"<int of {value.bit_length()} bits>"
-    text = repr(value)
     return text if len(text) <= 40 else text[:20] + f"...({len(text)} chars)"
 
 

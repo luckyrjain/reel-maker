@@ -71,7 +71,8 @@ def record_stage(
 
 
 def paid_call_count(db, reel_id: int) -> int:
-    """Count StageEvent rows for a reel that hit a metered (NVIDIA NIM) provider.
+    """Count StageEvent rows for a reel billed as NVIDIA (provider == "nvidia"): one per metered
+    stage whose provider is not labelled exactly "ollama" (engine/generation/metered_llm.py).
 
     Local Ollama calls are free and don't count — see Settings.max_paid_llm_calls_per_reel,
     which uses this to stop a stuck retry loop from running up an unbounded bill.
