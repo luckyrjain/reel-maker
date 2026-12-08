@@ -114,7 +114,10 @@ Invariants:
   failed call (section 14) or a successful one (section 15). A `SystemExit`/`KeyboardInterrupt` is never replaced, so a worker shutdown still takes
   `job_task`'s shutdown path. Once `call` has swallowed one, the Meter makes no further call: its
   next `complete()` raises that same soft limit (section 22).
-  This makes the rule structural: a future helper that swallows it again cannot hide it.
+  This makes the rule structural for a limit raised by a call or landing in the Meter's usage
+  accounting: a future helper that swallows such a limit cannot hide it. A limit landing on the
+  Meter's first lines (the usage-record read, the call count), before the call, is not stored, so a
+  swallowing helper could still hide that one; every current helper re-raises it (round 18).
 - `metered_call` commits (through `record_stage`), so it is called only on a commit boundary, as
   every current site already is.
 - `record_stage` and `paid_call_count` are read as `observability.<name>` when called, so there is one
@@ -253,6 +256,7 @@ The implementation commits, after this design itself (7302270):
 22. Review round 15 fixes (section 22).
 23. Review round 16 fixes (section 23).
 24. Review round 17 fixes (section 24).
+25. Review round 18 fixes (section 25).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -708,5 +712,15 @@ hashtags` half of `replaced`, which `_generate_caption_hashtags` never reaches (
 its docstring now says so. Tests: input-only and output-only usage (the other field stays `None`,
 priced as such) and a guide with 24- and 25-word body beats (one shallow). Mutants on the new tests
 (a made-up 0 for the missing field, `<= 25`, `< 24`): all killed.
+
+After the fixes: 4965 tests selected; 4962 passed and 3 skipped.
+
+## 25. Review round 18
+
+Security, docs and test quality: clean (test quality ran 114 new mutants, 106 killed; the 8 survivors
+are equivalent, nearly equivalent or in lines moved verbatim from main). Correctness (nit): section
+3 and the module docstring said a helper that swallows a soft limit "cannot hide it"; a limit landing
+on `Meter.complete`'s first lines, before the call, is not stored, so that holds only for a limit
+raised by a call or landing in the usage accounting. Both now say so. No code change.
 
 After the fixes: 4965 tests selected; 4962 passed and 3 skipped.

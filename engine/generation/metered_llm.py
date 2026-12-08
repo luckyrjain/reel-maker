@@ -25,10 +25,11 @@ Everything else that used to be written out at each stage happens here, once:
 - Celery's soft time limit: a `SoftTimeLimitExceeded` raised by a call, or landing in the Meter's
   own usage accounting of a call, is raised again, inside `record_stage` (so the row records
   ok=False), when the stage's helper caught it (or the call's own error) and returned, or caught it
-  and then raised another Exception, so a runtime-limit breach is never reported as "no result" or
-  as a different error (a SystemExit/KeyboardInterrupt is never replaced, so a worker
+  and then raised another Exception, so such a breach is never reported as "no result" or as a
+  different error (a SystemExit/KeyboardInterrupt is never replaced, so a worker
   shutdown keeps its own path); once a helper has caught one, the Meter makes no further call in
-  that stage and raises it again instead.
+  that stage and raises it again instead. A limit landing on `Meter.complete`'s first lines, before
+  the call, is not stored: a helper that swallowed it could hide it (every current helper re-raises).
 
 An exception that leaves `call` propagates, and `record_stage` records `ok=False` with the error, as it
 did at each stage before (for an Exception; a SystemExit/KeyboardInterrupt leaves ok=True, as
