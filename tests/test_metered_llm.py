@@ -183,7 +183,7 @@ def test_a_provider_without_a_string_label_is_billed_as_nvidia_and_without_a_mod
     assert budget_exhausted(db_session, reel.id)
 
 
-@pytest.mark.parametrize("label", ["", "NVIDIA", "Ollama", "openai", 1])
+@pytest.mark.parametrize("label", ["", "NVIDIA", "Ollama", " ollama", "ollama\n", "openai", 1])
 def test_any_label_other_than_exactly_ollama_is_billed_as_nvidia(db_session, reel, monkeypatch, label):
     metered_call(db_session, reel.id, "judge", FakeLLM(["x"], billing_label=label), lambda m: m.complete([]))
     (ev,) = _events(db_session, reel.id)
@@ -464,3 +464,84 @@ def test_a_shutdown_after_a_swallowed_soft_limit_is_not_replaced(db_session, ree
 
     with pytest.raises(type(shutdown)):
         metered_call(db_session, reel.id, "judge", FakeLLM([SoftTimeLimitExceeded()]), swallow_then_shutdown)
+
+
+# ── review round 5 ───────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("value", [-1, 2**31, 10**400, 1e300])
+def test_a_figure_outside_the_column_range_is_skipped(value):
+    assert metered_llm._add(None, value) is None
+    assert metered_llm._add(7, value) == 7
+
+
+def test_the_running_total_never_passes_the_column_range():
+    assert metered_llm._add(None, 2**31 - 1) == 2**31 - 1
+    assert metered_llm._add(2**31 - 2, 5) == 2**31 - 2
+
+
+class _HugeThenInterrupted(FakeLLM):
+    """First call reports a token count no column (or float) can hold; the second is interrupted."""
+
+    def __init__(self, interrupt):
+        super().__init__([])
+        self.interrupt = interrupt
+        self.n = 0
+
+    def complete(self, messages, json_mode=True):
+        self.n += 1
+        if self.n == 1:
+            self.last_usage = {"prompt_tokens": 10**400, "completion_tokens": 3}
+            return "x"
+        self.last_usage = {}
+        raise self.interrupt
+
+
+@pytest.mark.parametrize("interrupt", [SoftTimeLimitExceeded(), SystemExit(1), KeyboardInterrupt()])
+def test_a_huge_usage_figure_never_replaces_an_interrupt_and_the_row_is_kept(db_session, reel, prices, interrupt):
+    with pytest.raises(type(interrupt)):
+        metered_call(db_session, reel.id, "visuals", _HugeThenInterrupted(interrupt),
+                     lambda m: [m.complete([]), m.complete([])])
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.provider, ev.tokens_in, ev.tokens_out, ev.detail["calls"]) == ("nvidia", None, 3, 2)
+
+
+def test_a_swallowed_soft_limit_is_still_raised_after_a_huge_usage_figure(db_session, reel, prices):
+    def swallow(m):
+        m.complete([])
+        try:
+            m.complete([])
+        except Exception:
+            return None
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "visuals", _HugeThenInterrupted(SoftTimeLimitExceeded()), swallow)
+
+
+@pytest.mark.parametrize("interrupt", [SoftTimeLimitExceeded(), SystemExit(1)])
+def test_a_pricing_failure_never_replaces_an_exception_in_flight(db_session, reel, interrupt):
+    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=OverflowError("boom")), \
+            pytest.raises(type(interrupt)):
+        metered_call(db_session, reel.id, "judge", FakeLLM([interrupt]), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert ev.cost_usd is None
+
+
+def test_a_pricing_failure_on_a_successful_stage_records_no_cost_and_keeps_the_result(db_session, reel):
+    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=OverflowError("boom")):
+        assert metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), lambda m: m.complete([])) == "x"
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.cost_usd, ev.ok, ev.tokens_in) == (None, True, 100)
+
+
+def test_the_meter_hands_the_soft_limit_straight_back_to_the_stage(db_session, reel):
+    """The Meter must not swallow the soft limit itself: a stage looping over calls stops at once
+    instead of making further (possibly billed) calls until metered_call raises at the end."""
+    llm = FakeLLM([SoftTimeLimitExceeded(), "b", "c"])
+
+    def loop(m):
+        for _ in range(3):
+            m.complete([])
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "visuals", llm, loop)
+    assert len(llm.seen) == 1

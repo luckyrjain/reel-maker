@@ -24,12 +24,14 @@ Everything else that used to be written out at each stage happens here, once:
   shutdown keeps its own path).
 
 An exception that leaves `call` propagates, and `record_stage` records `ok=False` with the error, as it
-did at each stage before. `metered_call` commits (through `record_stage`): call it on a commit
+did at each stage before (for an Exception; a SystemExit/KeyboardInterrupt leaves ok=True, as
+record_stage only catches Exception). `metered_call` commits (through `record_stage`): call it on a commit
 boundary only. `record_stage` and `paid_call_count` are read from `engine.observability` when called,
 so each has one patch point.
 
 docs/specs/2026-12-metered-llm-design.md.
 """
+import logging
 import math
 from collections.abc import Callable, Mapping
 from typing import TypeVar
@@ -42,6 +44,9 @@ from engine.generation.llm import NVIDIA, OLLAMA
 from engine.generation.pricing import llm_cost_usd
 
 T = TypeVar("T")
+
+_log = logging.getLogger(__name__)
+_TOKENS_MAX = 2**31 - 1   # StageEvent.tokens_in / tokens_out are Integer columns
 
 _MODEL_NAME_MAX = 255
 
@@ -104,12 +109,23 @@ class Meter:
 
 def _add(total, value):
     # Any finite number counts, as the old per-stage code stored or summed it (a float figure keeps
-    # its cost); a bool, a string, None, NaN or infinity is not a token count and is skipped.
+    # its cost); a bool, a string, None, NaN or infinity is not a token count and is skipped. So is a
+    # figure (or a running total) outside the StageEvent column's range: it would fail the row's
+    # commit, which record_stage swallows, losing a paid row; and a huge int cannot be priced.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return total
     if isinstance(value, float) and not math.isfinite(value):
         return total
-    return (total or 0) + value
+    new_total = (total or 0) + value
+    if value < 0 or new_total > _TOKENS_MAX:
+        _log.warning("LLM usage figure %s skipped: outside 0..%d", _short(value), _TOKENS_MAX)
+        return total
+    return new_total
+
+
+def _short(value) -> str:
+    text = repr(value)
+    return text if len(text) <= 40 else text[:20] + f"...({len(text)} chars)"
 
 
 def budget_exhausted(db, reel_id: int) -> bool:
@@ -166,7 +182,13 @@ def metered_call(
         finally:
             ev.tokens_in = meter._tokens_in
             ev.tokens_out = meter._tokens_out
-            ev.cost_usd = llm_cost_usd(label, meter._tokens_in, meter._tokens_out)
+            try:
+                ev.cost_usd = llm_cost_usd(label, meter._tokens_in, meter._tokens_out)
+            except Exception:
+                # This runs while another exception may be propagating (a soft limit, a shutdown):
+                # bookkeeping must never replace it.
+                _log.exception("could not price stage %s", stage)
+                ev.cost_usd = None
             if meter.score is not None:
                 ev.score = meter.score
             ev.detail["calls"] = meter.calls

@@ -48,13 +48,30 @@ def test_enrichment_label_matches_the_old_call_site_expression(configure, key, u
     assert provider.billing_label == (NVIDIA if manual_nvidia_without_key else old)
 
 
+_NIM_URLS = ["https://integrate.api.nvidia.com/v1", "https://llm-gateway.example.com/v1"]
+
+
+@pytest.mark.parametrize("nim_url", _NIM_URLS)
 @pytest.mark.parametrize("key,use_nvidia,base_url", _COMBOS)
-def test_a_provider_labelled_nvidia_calls_an_nvidia_endpoint(configure, key, use_nvidia, base_url):
-    """The label is set where the endpoint is picked: a provider is labelled NVIDIA exactly when it
-    calls an NVIDIA url."""
+def test_a_provider_is_labelled_nvidia_exactly_when_it_calls_the_nim_endpoint_or_an_nvidia_url(
+        configure, monkeypatch, key, use_nvidia, base_url, nim_url):
+    """The label is set where the endpoint is picked, not guessed from the URL: the NIM branch is
+    NVIDIA even behind a gateway whose URL does not say "nvidia" (review round 5)."""
     configure(key, use_nvidia, base_url)
+    monkeypatch.setattr(settings, "nvidia_base_url", nim_url)
     for provider in (llm.get_llm_provider(), llm.get_enrichment_provider()):
-        assert (provider.billing_label == NVIDIA) == ("nvidia" in provider.base_url)
+        calls_nim = provider.base_url == nim_url.rstrip("/")
+        assert (provider.billing_label == NVIDIA) == (calls_nim or "nvidia" in provider.base_url)
+
+
+@pytest.mark.parametrize("nim_url", _NIM_URLS)
+@pytest.mark.parametrize("use_nvidia", [False, True])
+def test_the_key_branches_are_labelled_nvidia_whatever_the_nim_url(configure, monkeypatch, use_nvidia, nim_url):
+    configure("test-key", use_nvidia, "http://localhost:11434/v1")
+    monkeypatch.setattr(settings, "nvidia_base_url", nim_url)
+    assert llm.get_enrichment_provider().billing_label == NVIDIA
+    assert llm.get_llm_provider().billing_label == (NVIDIA if use_nvidia else OLLAMA)
+    assert llm.is_nvidia_generation() is use_nvidia
 
 
 def test_the_constants_are_the_strings_the_cap_counts():

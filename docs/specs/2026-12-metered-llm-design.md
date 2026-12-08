@@ -98,7 +98,9 @@ Invariants:
   characters.
 - `best_effort=True` and `budget_exhausted`: returns `None`, writes no row and makes no call.
 - An exception that leaves `call` propagates, and `record_stage` records `ok=False` and
-  `detail["error"]` exactly as today.
+  `detail["error"]` exactly as today for an `Exception`; a `SystemExit`/`KeyboardInterrupt` leaves
+  `ok=True` with no `error` key (unchanged: `record_stage` only catches `Exception`), now with
+  `failed_calls` counting the interrupted call.
 - `SoftTimeLimitExceeded` raised by a delegated `complete()` is remembered. If `call` swallows it
   and returns normally, or swallows it and then raises another `Exception`, `metered_call` raises
   the soft limit (chained to the other exception) inside `record_stage`, so the row records
@@ -150,7 +152,8 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
 - `detail["calls"]` and `detail["failed_calls"]` are added to every LLM stage.
 - Tokens on a stage where no call reported usage are `None` (the three difference-based sites
   stored 0). Cost stays 0.0. A stage that raises still records the tokens and cost of the calls it
-  made (the old single-call sites recorded none when the helper raised).
+  made (the old sites, the multi-call visuals stage included, recorded none when a call raised out of
+  the stage).
 - An enrichment provider pointed at an NVIDIA URL without `NVIDIA_API_KEY` is labelled `"nvidia"`
   (was `"ollama"`), so its stages count toward the paid-call budget.
 - A stage whose provider's `billing_label` is anything but exactly `"ollama"` (missing, a MagicMock,
@@ -158,10 +161,18 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   Production providers always have `"nvidia"` or `"ollama"`.
 - Tokens are summed per field: a field no call reported stays `None` even when the other was
   reported (the difference-based sites stored 0); cost is unchanged by this. Any finite number counts
-  (a float figure is stored and priced, as before); a bool, string, NaN or infinity is skipped.
-- A `usage` that is not an object (e.g. a list) records no tokens and no longer fails the stage. Before,
-  the stage's own `usage.get(...)` raised `AttributeError` after the helper had degraded, failing the
-  StageEvent and (for judge, caption, hooks and context_enrich) the job.
+  (a float figure is stored and priced, as before); a bool, string, NaN or infinity is skipped, and so
+  is a negative figure or one that would take the stage's total past the Integer column's 2^31-1 (it
+  used to fail the row's commit, which `record_stage` swallowed, losing a paid row; logged at
+  WARNING).
+- If pricing the stage raises, `cost_usd` is `None` and the error is logged; it never replaces an
+  exception already leaving the stage (review round 5).
+- A `usage` that is not an object (e.g. a list), or a token figure that is a string, records no
+  tokens and no longer fails the stage. Before, the stage's own `usage.get(...)` raised
+  `AttributeError` (a non-object usage), or `llm_cost_usd` raised `TypeError` under an NVIDIA label (a
+  string figure), after the helper had degraded. That failed the StageEvent and then the job (judge,
+  caption, hooks, context_enrich), or on the structured path (judge, enrich_conflict, caption) sent the
+  reel to the standard path instead.
 - `model_name` longer than 255 characters is cut to 255 (the column's size) rather than failing the
   row's commit.
 - The `enforce_budget` message says "metered stages" instead of "calls" (the cap counts stages).
@@ -184,6 +195,8 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
 8. Review round 1 fixes (section 8).
 9. Review round 2 fixes (section 9).
 10. Review round 3 fixes (section 10).
+11. Review round 4 fixes (section 11).
+12. Review round 5 fixes (section 12).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -266,7 +279,8 @@ figures did not add up, and a few names and docstrings lagged; all corrected. Pr
 follow-up: the best-effort budget check's SELECT leaves a transaction open across the LLM call (same
 as the removed `_best_effort_llm_call`); `OllamaProvider` does not validate its API key, so a key with
 a trailing newline makes h11 echo it into an error (and so into `job.error`); a usage figure beyond the
-Integer column fails the row's commit, which is swallowed.
+Integer column fails the row's commit, which is swallowed (fixed in review round 5: such figures
+are now skipped).
 
 After the fixes: 4815 tests selected; 4811 passed, 3 skipped and 1 failed: a timing-based watchdog
 socket test (`test_sourcer_watchdog.py`, untouched by this branch) that failed at a load average near
@@ -282,3 +296,32 @@ docs/data-model.md stated the billing label without the fail-closed rule, CLAUDE
 calls, and a few figures and examples lagged; all corrected.
 
 After the fixes: 4818 tests selected; 4815 passed and 3 skipped.
+
+## 12. Review round 5
+
+Security: a token figure too large for a float (a 315-digit int from a broken endpoint) made the
+pricing in `metered_call`'s `finally` raise `OverflowError`, which replaced a soft time limit or a
+worker shutdown already in flight, and the row was lost (the value could not be stored). On the
+structured path the `OverflowError` was caught and the task ran on past its soft limit. Fixed twice
+over: figures outside 0..2^31-1 (per figure and as a running total) are skipped, and the pricing call
+in the `finally` can no longer raise. Tests: the range, a huge figure followed by a soft limit, a
+`SystemExit` or a `KeyboardInterrupt` (the original propagates and the row is kept), a swallowed soft
+limit after a huge figure, and a pricing failure with and without an exception in flight; five
+mutants on the new guards are killed.
+
+Correctness (797-scenario differential against main, plus SQL/commit traces and a 200,000-value
+unwrap fuzz): no code finding; four section-3/5 wording nits (string token figures and the
+structured-path fallback missing from the "no longer fails" delta, the visuals stage left out of the
+"recorded none" note, and `ok=False` claimed for a shutdown), all corrected.
+
+Docs: the commit list stopped at round 3, CLAUDE.md counted three review-round commits and still said
+`is_nvidia_generation()` selects the provider, and the data model said tokens are recorded only for
+NVIDIA calls; all corrected.
+
+Test quality: 101 mutants, 93 killed, four equivalent, four not: the Meter swallowing the soft limit
+itself (a looping stage would keep calling), the entry budget gate (killed only by accident; it is the
+structured path's only gate), the NIM branches' explicit label (the URL fallback hid it, and a test
+pinned the URL heuristic), and an object value ahead of the list in the unwrap; plus `" ollama"` as a
+label. Tests added for each and the URL-heuristic test replaced; all five mutants are now killed.
+
+After the fixes: 4853 tests selected; 4850 passed and 3 skipped.

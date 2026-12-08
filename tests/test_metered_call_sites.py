@@ -213,3 +213,26 @@ def test_context_enrich_runs_and_is_recorded_when_the_budget_is_spent(scenario, 
     recorded = [e.stage for e in db.query(models.StageEvent).filter_by(reel_id=reel_id)]
     db.close()
     assert recorded == ["context_enrich"]
+
+
+@pytest.mark.parametrize("path", ["structured", "standard"])
+def test_an_over_budget_reel_fails_at_entry_before_any_call(scenario, sf, path):  # noqa: F811
+    """The entry gate is the only budget check the structured path has: a reel already over its cap
+    runs no stage at all."""
+    from worker.tasks.generate import generate_guide
+    context = STRUCTURED_CONTEXT if path == "structured" else "Plain prose about the Argentina back line."
+    job_id, reel_id = _reel_and_job(sf, context, models.ReelStatus.generating, models.JobType.generate)
+    endpoint = _FakeEndpoint()
+    with patch("httpx.post", endpoint), \
+            patch("worker.tasks.generate.score_guide", return_value=(90, [])), \
+            patch("engine.observability.paid_call_count", return_value=10**6), \
+            pytest.raises(ValueError, match="Paid LLM call budget exceeded"):
+        generate_guide(job_id)
+    assert endpoint.calls == []
+    db = sf()
+    job = db.get(models.Job, job_id)
+    rows = db.query(models.StageEvent).filter_by(reel_id=reel_id).count()
+    db.close()
+    assert job.status == models.JobStatus.failed
+    assert "Paid LLM call budget exceeded" in job.error
+    assert rows == 0

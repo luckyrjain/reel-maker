@@ -33,6 +33,7 @@ _SENTENCE = "His positioning lets the back line hold a much higher line"
     (json.dumps(["a", "b"]), ["a", "b"]),
     (json.dumps({"variants": ["a", "b"]}), ["a", "b"]),
     (json.dumps({"n": 1, "variants": ["a"], "more": ["z"]}), ["a"]),
+    (json.dumps({"meta": {"k": "v"}, "variants": ["a"]}), ["a"]),   # an object value is not the list
     (json.dumps({"n": 1}), []),
     (json.dumps({"index": 0, "x": "y"}), []),
     (json.dumps({"index": 0, "variants": ["a"]}), ["a"]),   # a lone object is not an item here
@@ -129,6 +130,7 @@ def test_visuals_reply_shapes(raws, expected):
 @pytest.mark.parametrize("raw,flag,expected", [
     ("[1, 2]", False, [1, 2]),
     ('{"a": 1, "b": [3], "c": [4]}', False, [3]),
+    ('{"a": {"k": [1]}, "b": [3]}', False, [3]),
     ('{"a": 1}', False, []),
     ('{"index": 0, "x": [9]}', False, [9]),
     ('{"index": 0, "x": [9]}', True, [{"index": 0, "x": [9]}]),
