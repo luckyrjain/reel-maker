@@ -631,7 +631,8 @@ def _maybe_generate_hook_variants(ctx: _GenerationContext, guide: MasterGuide) -
     """Best-effort: one cheap extra call for alternate hook lines. All platform guides
     normally share identical beats, so this runs once per reel, not once per cut, and the same
     variant list is applied to every cut by _persist_guide(). A failure or an exhausted
-    paid-call budget just means no variants, never a failed generate job.
+    paid-call budget just means no variants, never a failed generate job (except Celery's soft
+    time limit, which ends the task).
     """
     hook_beat = guide.cuts[0].beats[0] if guide.cuts and guide.cuts[0].beats else None
     if hook_beat is None or hook_beat.type != "hook" or not hook_beat.vo_script.strip():

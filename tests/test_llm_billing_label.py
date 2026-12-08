@@ -48,6 +48,8 @@ def test_enrichment_label_matches_the_old_call_site_expression(configure, key, u
     old = NVIDIA if key else OLLAMA
     manual_nvidia_without_key = not key and "nvidia" in base_url
     assert provider.billing_label == (NVIDIA if manual_nvidia_without_key else old)
+    # the key goes to the NIM branch only; the hand-set LLM_BASE_URL fallback never sends it
+    assert provider._headers == ({"Authorization": f"Bearer {key}"} if key else {})
 
 
 _NIM_URLS = ["https://integrate.api.nvidia.com/v1", "https://llm-gateway.example.com/v1"]

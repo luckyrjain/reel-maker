@@ -172,7 +172,7 @@ Instrumentation for each slow pipeline stage. One row per stage invocation.
 | `latency_ms` | integer | Wall-clock time for the stage |
 | `tokens_in` | integer | Input tokens — populated for every LLM stage whose calls report usage, whatever the label (`metered_call` sums them) |
 | `tokens_out` | integer | Output tokens — same as above |
-| `cost_usd` | float | Computed cost — populated for NVIDIA LLM calls (`engine/generation/pricing.py`) and HF asset generation (`engine/render/pricing.py`); both `0.0` until the operator sets a real per-unit rate in `Settings`. `asset_hf_*` stages only charge `cost_usd` on an actual generation call, never a cache hit. |
+| `cost_usd` | float | Computed cost — populated for every LLM stage from its summed tokens and label (`engine/generation/pricing.py`; `None` if pricing raises) and HF asset generation (`engine/render/pricing.py`); both `0.0` until the operator sets a real per-unit rate in `Settings`. `asset_hf_*` stages only charge `cost_usd` on an actual generation call, never a cache hit. |
 | `attempt` | integer | Retry number (1, 2, 3) for multi-attempt stages |
 | `score` | integer | Quality score (for eval stages) |
 | `ok` | boolean | `true` = completed without exception (also explicitly set `false` for a "never raises, but still tell the truth" best-effort step — e.g. `captions_upload`, `instagram_metrics` metric-name drift) |

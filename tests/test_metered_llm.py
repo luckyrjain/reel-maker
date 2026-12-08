@@ -184,10 +184,11 @@ def test_a_provider_without_a_string_label_is_billed_as_nvidia_and_without_a_mod
 
 
 @pytest.mark.parametrize("label", ["", "NVIDIA", "Ollama", " ollama", "ollama\n", "openai", 1])
-def test_any_label_other_than_exactly_ollama_is_billed_as_nvidia(db_session, reel, monkeypatch, label):
+def test_any_label_other_than_exactly_ollama_is_billed_as_nvidia(db_session, reel, monkeypatch, prices, label):
     metered_call(db_session, reel.id, "judge", FakeLLM(["x"], billing_label=label), lambda m: m.complete([]))
     (ev,) = _events(db_session, reel.id)
     assert ev.provider == "nvidia"
+    assert ev.cost_usd == pytest.approx(100 / 1e6 + 2 * 20 / 1e6)   # priced as NVIDIA too
     monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 1)
     assert budget_exhausted(db_session, reel.id)
 
@@ -628,3 +629,121 @@ def test_the_meter_reports_only_string_label_and_model(db_session, reel):
 
     metered_call(db_session, reel.id, "judge", MagicMock(), look)
     assert seen == {"label": None, "model": None}
+
+
+# ── review round 7 ───────────────────────────────────────────────────────────────────────────
+
+def _degrading(m):
+    try:
+        return m.complete([])
+    except Exception:
+        return "fallback"
+
+
+def test_a_soft_limit_landing_during_a_failed_calls_usage_accounting_still_ends_the_stage(db_session, reel):
+    """The call fails with an ordinary error and the soft limit lands while its usage is read: the
+    helper degrades on the ordinary error, so metered_call must raise the limit itself."""
+    with patch.object(Meter, "_add_usage", side_effect=SoftTimeLimitExceeded()), \
+            pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "judge", FakeLLM([ValueError("http")]), _degrading)
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.ok, ev.detail["calls"], ev.detail["failed_calls"]) == (False, 1, 1)
+
+
+@pytest.mark.parametrize("shutdown", [SystemExit(1), KeyboardInterrupt()])
+def test_a_soft_limit_during_a_shutdowns_usage_accounting_does_not_replace_it(db_session, reel, shutdown):
+    with patch.object(Meter, "_add_usage", side_effect=SoftTimeLimitExceeded()), \
+            pytest.raises(type(shutdown)):
+        metered_call(db_session, reel.id, "judge", FakeLLM([shutdown]), _degrading)
+
+
+@pytest.mark.parametrize("shutdown", [SystemExit(1), KeyboardInterrupt()])
+def test_a_soft_limit_during_pricing_never_replaces_a_shutdown(db_session, reel, shutdown):
+    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=SoftTimeLimitExceeded()), \
+            pytest.raises(type(shutdown)):
+        metered_call(db_session, reel.id, "judge", FakeLLM([shutdown]), lambda m: m.complete([]))
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.cost_usd, ev.detail["calls"], ev.detail["failed_calls"]) == (None, 1, 1)
+
+
+def test_a_soft_limit_during_pricing_leaves_the_soft_limit_in_flight_alone(db_session, reel):
+    first = SoftTimeLimitExceeded("first")
+    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=SoftTimeLimitExceeded("pricing")), \
+            pytest.raises(SoftTimeLimitExceeded) as info:
+        metered_call(db_session, reel.id, "judge", FakeLLM([first]), lambda m: m.complete([]))
+    assert info.value is first
+
+
+def test_a_soft_limit_during_pricing_wins_over_an_ordinary_error(db_session, reel):
+    def fail(m):
+        m.complete([])
+        raise ValueError("bad reply")
+
+    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=SoftTimeLimitExceeded()), \
+            pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), fail)
+
+
+def test_a_soft_limit_during_pricing_is_raised_after_the_rest_of_the_row_is_written(db_session, reel):
+    def scored(m):
+        m.detail["k"] = 1
+        m.score = 7
+        return m.complete([])
+
+    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=SoftTimeLimitExceeded()), \
+            pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "judge", FakeLLM(["x"], usage=(5, 6)), scored)
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.ok, ev.score, ev.cost_usd, ev.tokens_in, ev.tokens_out) == (False, 7, None, 5, 6)
+    assert {k: ev.detail[k] for k in ("k", "calls", "failed_calls")} == {"k": 1, "calls": 1, "failed_calls": 0}
+
+
+def test_a_soft_limit_during_pricing_leaves_a_swallowed_soft_limit_raised_over_a_later_error_alone(
+        db_session, reel):
+    first = SoftTimeLimitExceeded("first")
+
+    def swallow_then_fail(m):
+        try:
+            m.complete([])
+        except Exception:
+            pass
+        raise ValueError("later")
+
+    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=SoftTimeLimitExceeded("pricing")), \
+            pytest.raises(SoftTimeLimitExceeded) as info:
+        metered_call(db_session, reel.id, "judge", FakeLLM([first]), swallow_then_fail)
+    assert info.value is first
+
+
+def test_a_soft_limit_call_whose_usage_accounting_raises_hands_the_soft_limit_to_the_stage(db_session, reel):
+    """The stage itself must see the soft limit, not the bookkeeping's error: a degrading helper
+    would otherwise carry on and make further (possibly billed) calls."""
+    llm = FakeLLM([SoftTimeLimitExceeded(), "b"])
+    caught = []
+
+    def degrading_loop(m):
+        for _ in range(2):
+            try:
+                m.complete([])
+            except Exception as exc:
+                caught.append(exc)
+                return None
+
+    with patch.object(Meter, "_add_usage", side_effect=OverflowError("boom")), \
+            pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "judge", llm, degrading_loop)
+    assert [type(e) for e in caught] == [SoftTimeLimitExceeded]
+    assert len(llm.seen) == 1
+
+
+def test_a_pricing_failure_is_logged(db_session, reel, caplog):
+    with patch("engine.generation.metered_llm.llm_cost_usd", side_effect=OverflowError("boom")), \
+            caplog.at_level("ERROR", logger="engine.generation.metered_llm"):
+        metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), lambda m: m.complete([]))
+    (record,) = caplog.records
+    assert record.getMessage() == "could not price stage judge" and record.exc_info is not None
+
+
+def test_a_usage_figure_repr_of_exactly_40_characters_is_logged_whole():
+    assert metered_llm._short(10**39) == repr(10**39)          # 40 characters
+    assert metered_llm._short(10**40) == repr(10**40)[:20] + "...(41 chars)"

@@ -87,7 +87,9 @@ Invariants:
     each call, a failed one included (`None` when no call reported one); a figure that is not a
     finite number, is negative, or would take the total past the Integer column's 2^31-1 is skipped
     (section 5);
-  - `cost_usd` = `llm_cost_usd(label, tokens_in, tokens_out)`, or `None` if pricing raises;
+  - `cost_usd` = `llm_cost_usd(label, tokens_in, tokens_out)`, or `None` if pricing raises (a soft
+    time limit landing during pricing is raised once the rest of the row is written, unless a soft
+    limit or a shutdown is already in flight: section 14);
   - `detail["calls"]` and `detail["failed_calls"]` are written last, over anything the stage set;
   - `ev.score` = `meter.score` when the stage set one;
   - all of these are written in a `finally`, so a stage that raises still records its tokens, cost and
@@ -106,7 +108,8 @@ Invariants:
 - `SoftTimeLimitExceeded` raised by a delegated `complete()` is remembered. If `call` swallows it
   and returns normally, or swallows it and then raises another `Exception`, `metered_call` raises
   the soft limit (chained to the other exception) inside `record_stage`, so the row records
-  `ok=False`. A `SystemExit`/`KeyboardInterrupt` is never replaced, so a worker shutdown still takes
+  `ok=False`. The same holds for a soft limit that lands while a failed call's usage is being read
+  (section 14). A `SystemExit`/`KeyboardInterrupt` is never replaced, so a worker shutdown still takes
   `job_task`'s shutdown path.
   This makes the rule structural: a future helper that swallows it again cannot hide it.
 - `metered_call` commits (through `record_stage`), so it is called only on a commit boundary, as
@@ -165,16 +168,21 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   reported (the difference-based sites stored 0); cost is unchanged by this. Any finite number counts
   (a float figure is stored and priced, as before); any figure that is not a number (a bool, string,
   object or list), NaN or infinity is skipped, and so is a negative figure or one that would take the
-  stage's total past the Integer column's 2^31-1 (logged at WARNING). Before, such a figure failed
-  the row's commit, which `record_stage` swallowed, losing a paid row; or, under an NVIDIA label, a
-  figure too large to price (or not a number) made the old call site's `llm_cost_usd` raise, failing
-  the stage and the job (or sending the structured path to the standard path).
+  stage's total past the Integer column's 2^31-1 (logged at WARNING). Before, a figure past the
+  column's range failed the row's commit (on Postgres), which `record_stage` swallowed, losing a paid
+  row; under an NVIDIA label a figure too large to price (or not a number) made the old call site's
+  `llm_cost_usd` raise, failing the stage and the job (or sending the structured path to the
+  standard path); a negative figure was stored and priced as it was, and a bool was stored as 0 or 1.
 - If pricing the stage raises, `cost_usd` is `None` and the error is logged; it never replaces an
-  exception already leaving the stage (review round 5).
+  exception already leaving the stage (review round 5). The one exception is a soft time limit
+  landing during pricing: it is raised once the rest of the row is written, over an ordinary error but
+  never over a soft limit or a shutdown already in flight (review rounds 6-7).
 - A `usage` that is not an object (e.g. a list) records no tokens, and a figure that is a string is
   skipped while the other field is still recorded (the difference-based enrich site stored 0 for
-  both, as `OllamaProvider`'s `total_usage +=` raised at the string first); neither fails the stage
-  any more. Before, the stage's own `usage.get(...)` raised
+  each field from the string one onwards, as `OllamaProvider`'s `total_usage +=` raised there: a
+  string `prompt_tokens` gave 0/0, a string `completion_tokens` gave the real input figure and 0);
+  neither fails a degrading helper's stage any more. The generate and visuals stages still fail on
+  such a usage, as before, because `OllamaProvider.complete` itself raises on it. Before, the stage's own `usage.get(...)` raised
   `AttributeError` (a non-object usage), or `llm_cost_usd` raised `TypeError` under an NVIDIA label (a
   string figure), after the helper had degraded. That failed the StageEvent and then the job (judge,
   caption, hooks, context_enrich), or on the structured path (judge, enrich_conflict, caption) sent the
@@ -204,6 +212,7 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
 11. Review round 4 fixes (section 11).
 12. Review round 5 fixes (section 12).
 13. Review round 6 fixes (section 13).
+14. Review round 7 fixes (section 14).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -363,3 +372,42 @@ the Meter's label/model sanitization and an explicit label kept as given. Nine m
 fixes: all killed.
 
 After the fixes: 4871 tests selected; 4868 passed and 3 skipped.
+
+## 14. Review round 7
+
+Security and correctness (a 4,755-scenario differential with SQL traces and a 100,010-reply unwrap
+fuzz, no other difference from main than section 5 lists): a soft time limit landing while a failed
+call's usage was read was caught by the accounting guard's `except Exception`, logged and dropped,
+so a degrading helper turned the call's ordinary error into "no result" and the task ran on past its
+limit. Fixed: the guard keeps the soft limit for `metered_call` to raise without raising it over the
+exception already propagating. Correctness also found that round 6's re-raise of a soft limit during
+pricing replaced a `SystemExit` in flight and skipped the score and call counts. Fixed: the pricing
+soft limit is held, the rest of the row is written, and it is raised only when nothing or an ordinary
+error is in flight (never over a soft limit or a shutdown). Section 12's "the pricing call in the
+`finally` can no longer raise" was not true of a `BaseException` (a soft limit or a shutdown during
+pricing). Three wording nits in section 5 (the string-figure effect per field, the stages that still
+fail on a malformed usage, and what a negative or bool figure did before) are corrected.
+
+Docs: the retarget proof compared its base with the working tree, and round 6's edit to
+`tests/test_generate_task.py` made it fail at HEAD; it now compares commit 5's parent with commit 5
+itself (both through `git show`) and passes. Three statements that hook variants never fail the job
+lacked the soft-limit exception, the pricing rule and the running-total rule were incomplete in
+CLAUDE.md, `cost_usd` in data-model.md still said NVIDIA calls only, and a test docstring and a
+section range were out of date; all corrected.
+
+Test quality (137 mutants on HEAD before these fixes, 124 killed, five equivalent): besides the three
+soft-limit windows above (already fixed), the enrichment NIM branch's API key was never asserted (a
+mutant dropping it, which would 401 every enrichment, judge, caption and hook call while each helper
+degraded quietly, survived), a non-"ollama" label was not checked to be priced as NVIDIA, the
+soft-limit branch's guarded accounting was only observed at `metered_call` level, the pricing
+failure's log line and the 40-character `_short` boundary were unpinned. All closed. The mutant that
+sends the key from the enrichment fallback is equivalent: that branch runs only when there is no key.
+
+Tests: twelve added to `tests/test_metered_llm.py` (the soft limit during a failed call's accounting,
+with an ordinary error and with a shutdown in flight; the soft limit during pricing with a shutdown,
+a soft limit, an ordinary error and a helper's swallowed soft limit in flight, and on a scored
+successful stage; the stage seeing the soft limit when its accounting raises; the pricing log; the
+`_short` boundary), the label test now checks the cost, and the enrichment truth table checks the
+headers. Thirteen mutants on the fixes and the new tests: twelve killed, one equivalent.
+
+After the fixes: 4883 tests selected; 4880 passed and 3 skipped.

@@ -13,8 +13,10 @@ Everything else that used to be written out at each stage happens here, once:
   (None when no call reported one); a usage that is not an object, a figure that is not a finite
   number, a negative one, or one that would take the total past the Integer column's 2^31-1 is
   skipped;
-- `cost_usd` from those tokens and the label (None if pricing raises, which never replaces an
-  exception already in flight);
+- `cost_usd` from those tokens and the label (None if pricing raises; an ordinary pricing error
+  is logged and never replaces an exception already in flight, and a soft time limit landing during
+  pricing is raised once the rest of the row is written, unless a soft limit or a shutdown is
+  already in flight);
 - `detail["calls"]` / `detail["failed_calls"]`: how many `complete()` calls the stage made and how many
   raised, including ones a helper caught and degraded;
 - the paid-call budget: `best_effort=True` skips the stage (no call, no row) once it is spent, and
@@ -107,6 +109,12 @@ class Meter:
         # bookkeeping must never replace it.
         try:
             self._add_usage()
+        except SoftTimeLimitExceeded as exc:
+            # The limit landed during the bookkeeping itself: keep it for metered_call to raise (a
+            # degrading helper would otherwise turn the call's own error into "no result"), but do
+            # not raise it here over the exception already propagating.
+            if self._soft_limit is None:
+                self._soft_limit = exc
         except Exception:
             _log.exception("could not record the usage of a failed LLM call")
 
@@ -179,14 +187,18 @@ def metered_call(
         model = model[:_MODEL_NAME_MAX]   # StageEvent.model_name is String(255)
     with observability.record_stage(db, reel_id, stage, provider=label, model=model, attempt=attempt) as ev:
         meter = Meter(llm, ev.detail)
+        in_flight: BaseException | None = None
+        pricing_limit: SoftTimeLimitExceeded | None = None
         try:
             result = call(meter)
         except BaseException as exc:
+            in_flight = exc
             if (meter._soft_limit is not None and exc is not meter._soft_limit
                     and isinstance(exc, Exception)):
                 # A helper caught the soft time limit and then failed some other way: the runtime
                 # limit, not the later error, is what ends the task. A SystemExit/KeyboardInterrupt
                 # is left alone, so a worker shutdown still takes job_task's shutdown path.
+                in_flight = meter._soft_limit
                 raise meter._soft_limit from exc
             raise
         finally:
@@ -194,9 +206,11 @@ def metered_call(
             ev.tokens_out = meter._tokens_out
             try:
                 ev.cost_usd = llm_cost_usd(label, meter._tokens_in, meter._tokens_out)
-            except SoftTimeLimitExceeded:
-                # The limit itself landed during pricing: it still ends the task.
-                raise
+            except SoftTimeLimitExceeded as exc:
+                # The limit itself landed during pricing: it still ends the task, but only once the
+                # rest of the row is written, and never over a soft limit or shutdown in flight.
+                ev.cost_usd = None
+                pricing_limit = exc
             except Exception:
                 # This runs while another exception may be propagating (a soft limit, a shutdown):
                 # bookkeeping must never replace it.
@@ -206,6 +220,12 @@ def metered_call(
                 ev.score = meter.score
             ev.detail["calls"] = meter.calls
             ev.detail["failed_calls"] = meter.failed_calls
+            if pricing_limit is not None and (
+                in_flight is None
+                or (isinstance(in_flight, Exception) and not isinstance(in_flight, SoftTimeLimitExceeded))
+            ):
+                # Nothing in flight, or an ordinary error: the runtime limit wins, as above.
+                raise pricing_limit
         if meter._soft_limit is not None:
             # A helper caught the soft time limit and degraded: the runtime limit still ends the task.
             raise meter._soft_limit

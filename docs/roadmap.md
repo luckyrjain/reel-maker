@@ -654,9 +654,9 @@ Two independent, cheap additions — neither regenerates the guide:
   `generate_guide` already accepts a guide, asking for 3 alternate lines for
   the hook beat's `vo_script`. Runs once per reel (not once per cut — platform
   guides normally share identical beats), gated behind the same paid-call
-  budget check as the rest of generation, and never raises: any failure
-  (bad JSON, provider error, budget exhausted) just means `Cut.hook_variants`
-  stays `None`. Cost is tracked via the same `StageEvent`/`llm_cost_usd()`
+  budget check as the rest of generation, and never raises (except Celery's
+  soft time limit, which ends the task): any other failure (bad JSON, provider
+  error, budget exhausted) just means `Cut.hook_variants` stays `None`. Cost is tracked via the same `StageEvent`/`llm_cost_usd()`
   path as every other LLM call site (`stage="hook_variants"`).
 - Both are operator-picked from the `in_review` cut card
   (`POST /cuts/{id}/thumbnail`, `POST /cuts/{id}/hook-variant` in
