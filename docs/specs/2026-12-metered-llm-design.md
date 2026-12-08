@@ -84,7 +84,8 @@ Invariants:
     (fail closed: a missing, non-string, empty or unknown label counts as paid); `model_name` = `llm.model` when it is a `str` (cut to 255 characters), else
     `None`;
   - `tokens_in`/`tokens_out` = the sum, per field, of the figures in `llm.last_usage` read after
-    each call, a failed one included (`None` when no call reported one); a figure that is not a
+    each call, a failed one included (`None` when no call reported one), except that a failed call
+    whose provider never replaced its `last_usage` object adds nothing (section 22); a figure that is not a
     finite number, is negative, or would take the total past the Integer column's 2^31-1 is skipped
     (section 5);
   - `detail["calls"]` and `detail["failed_calls"]` are written after the stage, over anything the
@@ -111,7 +112,8 @@ Invariants:
   the soft limit (chained to the other exception) inside `record_stage`, so the row records
   `ok=False`. The same holds for a soft limit that lands while a call's usage is being read, after a
   failed call (section 14) or a successful one (section 15). A `SystemExit`/`KeyboardInterrupt` is never replaced, so a worker shutdown still takes
-  `job_task`'s shutdown path.
+  `job_task`'s shutdown path. Once `call` has swallowed one, the Meter makes no further call: its
+  next `complete()` raises that same soft limit (section 22).
   This makes the rule structural: a future helper that swallows it again cannot hide it.
 - `metered_call` commits (through `record_stage`), so it is called only on a commit boundary, as
   every current site already is.
@@ -143,8 +145,10 @@ can be billed and still fail (`OllamaProvider` records `last_usage` before it re
 content, so an empty or malformed reply raises after the tokens were spent), and that the old
 difference-based sites counted those tokens. So the rule is the sum of the usage figures every call
 reported, a failed one included, `None` when none reported one (a provider reply without `usage` used
-to give `None` at the single-call stages, and still does). `OllamaProvider` clears `last_usage` at the
-start of each call, so a call that fails before a reply adds nothing.
+to give `None` at the single-call stages, and still does). A call that fails before a reply adds
+nothing: `OllamaProvider` clears `last_usage` at the start of each call, and the Meter also adds
+nothing when the provider never replaced its `last_usage` object, which covers a failure landing
+before that clear (section 22).
 
 Enrichment label: `get_enrichment_provider()`'s fallback (no NVIDIA key) used to be labelled
 `"ollama"` at every call site even when `LLM_BASE_URL` pointed at NVIDIA (a manual NVIDIA setup). The
@@ -162,6 +166,9 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   the stage).
 - An enrichment provider pointed at an NVIDIA URL without `NVIDIA_API_KEY` is labelled `"nvidia"`
   (was `"ollama"`), so its stages count toward the paid-call budget.
+- A stage that raises after no call reported usage now stores `cost_usd = 0.0` (main stored `None`
+  there, as the cost was never assigned). Every reader (`_pipeline_summary`, `estimate.py`) uses
+  `or 0.0`, so nothing shown changes (review round 16).
 - The startup model check's hint ("harmless if you haven't started `ollama serve` yet" or "check
   NVIDIA_API_KEY") follows the provider's billing label instead of its own URL test, so it also names
   NVIDIA_API_KEY for the NIM branch behind a gateway URL without "nvidia" in it (review round 14).
@@ -244,6 +251,7 @@ The implementation commits, after this design itself (7302270):
 20. Review round 13 fixes (section 20).
 21. Review round 14 fixes (section 21).
 22. Review round 15 fixes (section 22).
+23. Review round 16 fixes (section 23).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -260,7 +268,8 @@ suite was 4724 passed and 3 skipped after commit 5, and 4762 tests are selected 
 - Whether `LLM_BASE_URL` is an NVIDIA endpoint is still decided by a case-sensitive substring test
   on the whole URL, as on main: an upper-case `https://integrate.api.NVIDIA.com/v1` is labelled
   `ollama` and sent no key, and a local host whose URL contains "nvidia" (`http://nvidia-dgx.lan`) is
-  labelled `nvidia` and sent `NVIDIA_API_KEY`, over plain http too. Making the test case-insensitive
+  labelled `nvidia` and, for generation, sent `NVIDIA_API_KEY` (the enrichment fallback sends no key),
+  over plain http too. Making the test case-insensitive
   (round 13) sent the key to more such hosts, so it was reverted (round 15); the fix is to decide
   from the parsed host (`nvidia.com` or a subdomain) and require https, a separate change.
 
@@ -662,3 +671,25 @@ in the hint test was dropped. Seven mutants
 killed.
 
 After the fixes: 4961 tests selected; 4958 passed and 3 skipped.
+
+## 23. Review round 16
+
+Security: clean. Correctness (nits): the round-15 read of the provider's usage record ran after the
+call was counted, so a soft limit landing on that line counted a call that never happened; it now
+runs first. Section 5 did not say a stage that raises with no reported usage stores a cost of 0.0
+(main: `None`); added. Docs: section 3's invariants and section 4 did not state the two round-15
+rules (no further call after a swallowed soft limit; no usage added for a failed call whose provider
+never replaced its record); section 7 said a local "nvidia" URL is sent the key by both factories
+(only generation is); CLAUDE.md's "Not done" list left out the section 7 URL gap. Corrected.
+
+Test quality (41 mutants, 33 killed, 6 equivalent, two not): the "no further call" test returned the
+second call's result, so a guard returning `""` instead of raising survived, and so did one raising
+a fresh `SoftTimeLimitExceeded` (a soft limit chained to a soft limit). The test now fails if the
+helper gets past the second call and asserts the raised limit is the first one, unchained; a new
+test makes the provider's usage record raise the soft limit when read and checks no call is
+counted. Its
+reviewer also noted the success path's `if self._soft_limit is None` is now always true; kept as a
+guard and commented. Mutants on the fixes (the read moved back after the count, the guard returning
+`""`, the guard raising a fresh limit): all killed.
+
+After the fixes: 4962 tests selected; 4959 passed and 3 skipped.

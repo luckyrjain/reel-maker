@@ -92,11 +92,12 @@ class Meter:
         if self._soft_limit is not None:
             # The stage's helper swallowed a soft limit: make no further (billed) call in this stage.
             raise self._soft_limit
-        self.calls += 1
-        # The usage record held before the call: a call that fails before the provider replaces it
-        # (a soft limit or shutdown landing before OllamaProvider clears it) must not count the
-        # previous call's usage again.
+        # The usage record held before the call (read before the call is counted, so nothing is
+        # counted if a soft limit lands here): a call that fails before the provider replaces it (a
+        # soft limit or shutdown landing before OllamaProvider clears it) must not count the previous
+        # call's usage again.
         before = getattr(self._llm, "last_usage", None)
+        self.calls += 1
         try:
             raw = self._llm.complete(messages, json_mode=json_mode)
         except SoftTimeLimitExceeded as exc:
@@ -117,7 +118,7 @@ class Meter:
             # The limit landed in this call's own bookkeeping: hand it to the stage, and keep it for
             # metered_call in case the stage's helper swallows it.
             self.failed_calls += 1
-            if self._soft_limit is None:
+            if self._soft_limit is None:   # always, given the check at the top; kept as a guard
                 self._soft_limit = exc
             raise
         except Exception:

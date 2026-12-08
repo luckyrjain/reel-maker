@@ -883,8 +883,9 @@ def test_a_real_provider_reply_billed_without_content_still_counts_its_tokens(db
 # ── review round 13 ──────────────────────────────────────────────────────────────────────────
 
 def test_a_real_provider_call_that_fails_before_a_reply_adds_no_earlier_tokens(db_session, reel):
-    """OllamaProvider clears last_usage before the request: a connect error must not re-add the
-    previous call's usage (the Meter reads last_usage on a failed call)."""
+    """A connect error must not re-add the previous call's usage. Two things guarantee it: the Meter
+    adds nothing for a failed call whose provider never replaced its usage record (round 15), and
+    OllamaProvider clears last_usage before the request (pinned by the `last_usage == {}` assert)."""
     import httpx
     from engine.generation.llm import OllamaProvider
 
@@ -961,17 +962,22 @@ def test_a_call_failing_before_the_provider_replaces_its_usage_does_not_count_th
 
 
 def test_no_further_call_is_made_once_a_helper_swallowed_a_soft_limit(db_session, reel):
-    llm = FakeLLM([SoftTimeLimitExceeded(), "never sent"])
+    first = SoftTimeLimitExceeded()
+    llm = FakeLLM([first, "never sent"])
+    went_on = []
 
     def swallows_then_retries(m):
         try:
             m.complete([])
         except Exception:
             pass
-        return m.complete([])
+        m.complete([])
+        went_on.append(True)   # the second call must raise, not return a reply
 
-    with pytest.raises(SoftTimeLimitExceeded):
+    with pytest.raises(SoftTimeLimitExceeded) as raised:
         metered_call(db_session, reel.id, "judge", llm, swallows_then_retries)
+    # the very limit the first call raised, not a fresh one chained to it (review round 16)
+    assert (raised.value is first, raised.value.__cause__, went_on) == (True, None, [])
     assert len(llm.seen) == 1
     (ev,) = _events(db_session, reel.id)
     assert (ev.detail["calls"], ev.detail["failed_calls"]) == (1, 1)
@@ -997,3 +1003,24 @@ def test_a_real_provider_reply_with_null_usage_records_no_tokens(db_session, ree
     assert llm.total_usage == {"prompt_tokens": 0, "completion_tokens": 0}
     (ev,) = _events(db_session, reel.id)
     assert (ev.tokens_in, ev.tokens_out, ev.detail["calls"], ev.detail["failed_calls"]) == (None, None, 1, 0)
+
+
+def test_a_soft_limit_landing_before_a_call_counts_no_call(db_session, reel):
+    """Review round 16: the Meter reads the provider's usage record before it counts the call, so a
+    soft limit landing on that read counts nothing (it used to count a call that never happened)."""
+
+    class _LimitOnFirstRead(FakeLLM):
+        @property
+        def last_usage(self):
+            raise SoftTimeLimitExceeded()
+
+        @last_usage.setter
+        def last_usage(self, value):
+            pass
+
+    llm = _LimitOnFirstRead(["never sent"])
+    with pytest.raises(SoftTimeLimitExceeded):
+        metered_call(db_session, reel.id, "judge", llm, lambda m: m.complete([]))
+    assert llm.seen == []
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.detail["calls"], ev.detail["failed_calls"]) == (0, 0)
