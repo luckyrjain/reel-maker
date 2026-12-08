@@ -172,7 +172,8 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   stage's total past the Integer column's 2^31-1 (logged at WARNING). Before, each single-call site
   stored whatever the provider reported, so what such a figure did depended on the site, the label
   and the database: a negative figure was stored and priced as it was; a value the Integer column
-  rejects (on Postgres a bool, an object, a list, a string or a figure past the range) failed the
+  rejects (on Postgres a bool, an object, a list, an empty or non-numeric string, or a figure past the range;
+  a numeric string such as "5" was converted and stored) failed the
   row's commit, which `record_stage` swallowed, losing a paid row; and under an NVIDIA label a truthy
   non-number or a figure too large to price made `llm_cost_usd` raise, failing the stage and the job
   (or sending the structured path to the standard path). The difference-based sites summed through
@@ -234,6 +235,7 @@ The implementation commits, after this design itself (7302270):
 16. Review round 9 fixes (section 16).
 17. Review round 10 fixes (section 17).
 18. Review round 11 fixes (section 18).
+19. Review round 12 fixes (section 19).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -546,3 +548,21 @@ Tests: a proxy-style URL containing "nvidia" added to the factory truth tables (
 cases) and "Ollama"/"NVIDIA" to the explicit-label test (2 more). Three mutants on the new tests: all killed.
 
 After the fixes: 4914 tests selected; 4911 passed and 3 skipped.
+
+## 19. Review round 12
+
+Security: clean. Correctness (a 4,872-scenario differential, a 980-cell precedence matrix on
+`metered_call` and a 20,007-reply unwrap fuzz): no code finding; section 5 counted every string
+figure among the values Postgres rejects, where a numeric string such as "5" is converted and
+stored; corrected. Docs: CLAUDE.md's module entry said an exception leaving the stage records
+`ok=False`, which holds only for an `Exception` (a shutdown keeps `ok=True`); corrected.
+
+Test quality (121 mutants, 110 killed, 6 equivalent, one left out as not a gap, four not): nothing
+pinned that `OllamaProvider.complete` records `last_usage` before it reads the reply's content (only
+fakes covered "a billed-then-failed call's usage counts"), a negative fractional figure was not
+tested, and the budget message's count was pinned only where it equals the cap. Tests: a real
+`OllamaProvider` reply with usage and no choices through `metered_call` (900/300 tokens and their
+cost recorded), -0.5 and -1e-9 added to the range test, and a count of 3 against a cap of 2 in the
+message test. Four mutants on the new tests: all killed.
+
+After the fixes: 4917 tests selected; 4914 passed and 3 skipped.

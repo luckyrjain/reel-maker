@@ -332,6 +332,9 @@ def test_enforce_budget_raises_the_actionable_message_at_the_cap(db_session, ree
     _spend(db_session, reel.id, 1)
     with pytest.raises(ValueError, match=r"Paid LLM call budget exceeded for this reel \(2/2 metered stages\)"):
         enforce_budget(db_session, reel.id)
+    _spend(db_session, reel.id, 1)   # the message shows the count, not the cap
+    with pytest.raises(ValueError, match=r"\(3/2 metered stages\)"):
+        enforce_budget(db_session, reel.id)
 
 
 def test_a_metered_nvidia_stage_counts_against_the_budget(db_session, reel, monkeypatch):
@@ -469,7 +472,7 @@ def test_a_shutdown_after_a_swallowed_soft_limit_is_not_replaced(db_session, ree
 
 # ── review round 5 ───────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("value", [-1, 2**31, 10**400, 1e300])
+@pytest.mark.parametrize("value", [-1, -0.5, -1e-9, 2**31, 10**400, 1e300])
 def test_a_figure_outside_the_column_range_is_skipped(value):
     assert metered_llm._add(None, value) is None
     assert metered_llm._add(7, value) == 7
@@ -847,3 +850,26 @@ def test_a_figure_too_long_to_print_is_still_skipped(caplog, value, bits):
         assert metered_llm._add(7, value) == 7
     (record,) = caplog.records
     assert f"<int of {bits} bits>" in record.getMessage()
+
+
+
+# ── review round 12 ──────────────────────────────────────────────────────────────────────────
+
+def test_a_real_provider_reply_billed_without_content_still_counts_its_tokens(db_session, reel, prices):
+    """OllamaProvider records the reply's usage before it reads the content, so a billed reply with
+    no choices is still counted (design sections 5 and 8)."""
+    from engine.generation.llm import OllamaProvider
+
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"usage": {"prompt_tokens": 900, "completion_tokens": 300}, "choices": []}
+
+    llm = OllamaProvider("https://integrate.api.nvidia.com/v1", "m", api_key="k", billing_label="nvidia")
+    with patch("httpx.post", return_value=_Resp()):
+        assert metered_call(db_session, reel.id, "judge", llm, _degrading) == "fallback"
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.tokens_in, ev.tokens_out, ev.detail["calls"], ev.detail["failed_calls"]) == (900, 300, 1, 1)
+    assert ev.cost_usd == pytest.approx(900 / 1e6 + 2 * 300 / 1e6)
