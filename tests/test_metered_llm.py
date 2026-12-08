@@ -815,3 +815,33 @@ def test_a_failed_calls_accounting_error_is_logged(db_session, reel, caplog):
         assert metered_call(db_session, reel.id, "judge", FakeLLM([ValueError("http")]), _degrading) == "fallback"
     (record,) = caplog.records
     assert record.getMessage() == "could not record the usage of a failed LLM call" and record.exc_info is not None
+
+
+
+# ── review round 9 ───────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("shutdown", [SystemExit(1), KeyboardInterrupt()])
+def test_a_shutdown_in_a_successful_calls_accounting_counts_the_call_as_failed(db_session, reel, shutdown):
+    with patch.object(Meter, "_add_usage", side_effect=shutdown), pytest.raises(type(shutdown)):
+        metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), _degrading)
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.detail["calls"], ev.detail["failed_calls"]) == (1, 1)
+
+
+def test_an_error_in_a_successful_calls_accounting_is_logged_and_the_reply_kept(db_session, reel, caplog):
+    with patch.object(Meter, "_add_usage", side_effect=OverflowError("boom")), \
+            caplog.at_level("ERROR", logger="engine.generation.metered_llm"):
+        assert metered_call(db_session, reel.id, "judge", FakeLLM(["x"]), _degrading) == "x"
+    (ev,) = _events(db_session, reel.id)
+    assert (ev.ok, ev.detail["calls"], ev.detail["failed_calls"]) == (True, 1, 0)
+    (record,) = caplog.records
+    assert record.getMessage() == "could not record the usage of an LLM call" and record.exc_info is not None
+
+
+
+def test_a_figure_too_long_to_print_is_still_skipped(caplog):
+    """repr() refuses an int of more than 4300 digits; the figure is skipped and logged all the same."""
+    with caplog.at_level("WARNING", logger="engine.generation.metered_llm"):
+        assert metered_llm._add(7, 10**5000) == 7
+    (record,) = caplog.records
+    assert "<int of 16610 bits>" in record.getMessage()

@@ -111,6 +111,14 @@ class Meter:
             if self._soft_limit is None:
                 self._soft_limit = exc
             raise
+        except Exception:
+            # The call itself succeeded: bookkeeping must not turn it into a failure (as on the
+            # failure path, the error is logged).
+            _log.exception("could not record the usage of an LLM call")
+        except BaseException:
+            # A shutdown landed here: the stage is cut short, so the call counts as failed.
+            self.failed_calls += 1
+            raise
         return raw
 
     def _add_usage_while_failing(self) -> None:
@@ -151,6 +159,9 @@ def _add(total, value):
 
 
 def _short(value) -> str:
+    if isinstance(value, int) and value.bit_length() > 10_000:
+        # repr() refuses an int of more than 4300 digits (sys.set_int_max_str_digits); describe it.
+        return f"<int of {value.bit_length()} bits>"
     text = repr(value)
     return text if len(text) <= 40 else text[:20] + f"...({len(text)} chars)"
 

@@ -1,9 +1,10 @@
-"""The wiring of the metered stages that the end-to-end characterization cannot see (review rounds 1-6 of
+"""The wiring of the metered stages that the end-to-end characterization cannot see (review rounds 1-9 of
 docs/specs/2026-12-metered-llm-design.md): with the paid-call budget spent, only the two best-effort
 stages are skipped (every other stage of both paths, the judge and context_enrich still run and are
 recorded); the quality threshold follows the generation provider's label and each attempt's rows are
 numbered; a soft limit while a visuals reply is parsed ends the task; an over-budget reel fails at
-entry before any call; and the budget is checked before every standard attempt, not only the first.
+entry before any call; and the budget is checked before every standard attempt, not only the first
+(including attempt 1 after a structured fallback, on real rows).
 """
 import json
 from types import SimpleNamespace
@@ -258,3 +259,23 @@ def test_the_budget_is_enforced_before_every_standard_attempt_not_only_the_first
     job = db.get(models.Job, job_id)
     db.close()
     assert job.status == models.JobStatus.failed
+
+
+@pytest.mark.parametrize("scenario", ["nvidia"], indirect=True)
+def test_a_structured_fallback_that_spent_the_budget_is_refused_before_standard_attempt_1(
+        scenario, sf, monkeypatch):  # noqa: F811
+    """Review round 9: on real rows, no call-order side_effect. The structured path spends the budget
+    and fails the quality gate; the gate before standard attempt 1 then refuses the fallback before
+    any generate call."""
+    from worker.tasks.generate import generate_guide
+    monkeypatch.setattr(settings, "max_paid_llm_calls_per_reel", 4)
+    job_id, reel_id = _reel_and_job(sf, STRUCTURED_CONTEXT, models.ReelStatus.generating, models.JobType.generate)
+    endpoint = _FakeEndpoint()
+    with patch("httpx.post", endpoint), patch("worker.tasks.generate.score_guide", return_value=(10, [])), \
+            pytest.raises(ValueError, match="Paid LLM call budget exceeded"):
+        generate_guide(job_id)
+    assert "generate" not in [c[0] for c in endpoint.calls]
+    db = sf()
+    paid = db.query(models.StageEvent).filter_by(reel_id=reel_id, provider="nvidia").count()
+    db.close()
+    assert paid >= 4

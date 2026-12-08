@@ -199,7 +199,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 ### `tests/`
 
-89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4889 tests run by default / 4890 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
+89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4894 tests run by default / 4895 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -244,10 +244,10 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `test_job_claim.py` | 100 | `test_module_seams.py` | 317 |
 | `test_render_output.py` | 84 | `test_platform_http.py` | 1360 |
 | `test_platform_http_callsites.py` | 77 | `test_reel_performance.py` | 16 |
-| `test_structured_niche.py` | 42 | `test_metered_llm.py` | 93 |
+| `test_structured_niche.py` | 42 | `test_metered_llm.py` | 97 |
 | `test_llm_stage_events.py` | 18 | `test_llm_billing_label.py` | 44 |
 | `test_llm_helpers_soft_limit.py` | 10 | `test_llm_json_unwrap.py` | 39 |
-| `test_metered_call_sites.py` | 29 | | |
+| `test_metered_call_sites.py` | 30 | | |
 
 Notable areas of coverage beyond what the filenames suggest: `test_job_lifecycle.py` and `test_maintenance.py` together carry the Job-fencing-token mechanism's regression suite (zombie resumed-while-still-alive detection at every `heartbeat()`/`lock_job()`/done-stamp/CAS checkpoint, differentiated per-job-type resume budgets), and `test_job_claim.py` pins the structure of that mechanism (a signature guard against any fence parameter having a default, a 13-scenario behavioral ledger of exactly which `_advance` writes are unfenced, an AST guard against writing `Job` rows around `_advance`, and the two deliberate SQL deltas); `test_compositor.py` covers the `ExitStack` reader-lifetime migration and the 2-up collage layout with real ffmpeg frame sampling; `test_evaluator.py` covers all 17 per-axis scorer functions in isolation; `test_publish_gate.py`/`test_cuts_publish_router.py` cover both staleness gates end-to-end; `test_render_output.py` pins the `render_output` module that owns the eight render-artifact columns and both fingerprints (`record()` on a real `Cut`, the checks and writer-to-reader round trips, plus AST/ledger guards G-A..G-D: every `Cut` column classified, `record()` changes exactly the eight, no other writer in `api/`/`engine/`/`worker/`, import direction); `test_module_seams.py` guards the `safe_fetch` / `media_policy` split (AST guards G1-G6: no stale or moved-name access through `asset_sourcer` in tests, strict patches, no seam captured in production code, one clock, dependency direction, no transport in `asset_sourcer`; plus seam probes that patch a sentinel on the owning module and watch each consumer use it, fixture-effectiveness tests for the conftest switch-offs, and logger-name tests), its checkers live in `tests/_seam_ast.py` and its name oracle in `tests/_seam_oracle.py`; the sourcer test files patch the OWNING module (`safe_fetch._http_stream`, `safe_fetch._monotonic`, `media_policy.image_ok`, ...) and conftest's four autouse switch-offs do too. `test_platform_http.py` and `test_platform_http_callsites.py` (Phase 8i) pin the platform HTTP module: the characterization test of the 14 call sites was written first on the old raw-`httpx` code (301 scripted mutants, all killed) and passes unmodified after the move; the module tests carry the secret-in-URL guard, header/bearer/timeout validation and the `server_supplied_url` allowlist, and AST guards (PH-G1, PH-G2, PH-G4, PH-G5) that confine raw `httpx` to three modules and fail closed on every call site's URL, params and bearer use.
 
@@ -265,7 +265,7 @@ reel.context
         └── script_parser.is_structured()  →  bool (≥3 labelled sections)
               ├── if score < 60 AND NOT structured:
               │     llm_enrich()   →  enriched text stored in reel.enriched_context
-              │     record_stage("context_enrich")
+              │     metered_call(..., "context_enrich")
               └── if structured: skip enrichment (context topic is already locked in)
         └── create Job(generate) + enqueue generate_guide
 
@@ -314,7 +314,7 @@ context
   └── script_parser.parse()
         └── list[BeatStub]
               ├── _enrich_with_insight()   # enrichment LLM — tactical sentences (NVIDIA NIM or Ollama)
-              │     └── record_stage("enrich")
+              │     └── metered_call(..., "enrich")
               └── _make_conflict_stub()    # if no conflict/tension beat exists
                     └── build_visuals_messages()
                           └── main LLM (visuals only)
@@ -339,8 +339,8 @@ context + prior_feedback (active PerformanceNotes, then + prior issues on retry)
               └── MasterGuide.model_validate_json()
                     ├── clean_guide()
                     └── score_guide() + judge_guide()   # two-tier eval
-                          ├── record_stage("generate")
-                          ├── record_stage("judge")
+                          ├── metered_call(..., "generate")
+                          ├── metered_call(..., "judge")
                           ├── combined ≥ threshold → accept   (80 NVIDIA / 65 local Ollama)
                           ├── combined < threshold → feedback = active_notes + issues; retry (up to 3×)
                           └── if all 3 fail → accept best-of-3
@@ -445,7 +445,7 @@ score, reasons = metered_call(db, reel_id, "judge", get_enrichment_provider(), j
 
 Stages wired today: `context_enrich`, `enrich`, `enrich_conflict`, `visuals`, `generate` (each retry), `judge` (each retry), `caption_hashtags`, `hook_variants`, `composite`, `asset_hf_video`, `asset_hf_image`, `publish`, `captions_upload`, `instagram_metrics`.
 
-`StageEvent` fields: `stage`, `provider`, `model_name`, `latency_ms`, `tokens_in`, `tokens_out`, `cost_usd`, `attempt`, `score`, `ok`, `detail` (JSON), `created_at`. `cost_usd` **is** populated — for NVIDIA LLM calls (`engine/generation/pricing.py`) and HF asset generation (`engine/render/pricing.py`) — both `0.0` until the operator sets a real per-unit rate; `asset_hf_*` stages only charge `cost_usd` on an actual generation call, never a cache hit.
+`StageEvent` fields: `stage`, `provider`, `model_name`, `latency_ms`, `tokens_in`, `tokens_out`, `cost_usd`, `attempt`, `score`, `ok`, `detail` (JSON), `created_at`. `cost_usd` **is** populated — for every LLM stage, from its summed tokens and billing label (`engine/generation/pricing.py`; `None` if pricing raises) and for HF asset generation (`engine/render/pricing.py`) — both `0.0` until the operator sets a real per-unit rate; `asset_hf_*` stages only charge `cost_usd` on an actual generation call, never a cache hit.
 
 The `/api/reels/{id}` pipeline panel sums `cost_usd`/`latency_ms` across stages, **excluding** `instagram_metrics` from the headline totals (it fires every 6 h for as long as a cut stays published — unbounded, unlike every generation/render stage) while still giving it its own row in the per-stage breakdown table.
 

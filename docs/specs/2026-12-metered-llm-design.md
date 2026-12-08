@@ -217,6 +217,7 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
 13. Review round 6 fixes (section 13).
 14. Review round 7 fixes (section 14).
 15. Review round 8 fixes (section 15).
+16. Review round 9 fixes (section 16).
 
 `OllamaProvider.model` already existed before commit 3; commit 3 added only `billing_label`.
 
@@ -342,7 +343,8 @@ Test quality: 101 mutants, 93 killed, four equivalent, four not: the Meter swall
 itself (a looping stage would keep calling), the entry budget gate (killed only by accident; it is the
 structured path's only gate), the NIM branches' explicit label (the URL fallback hid it, and a test
 pinned the URL heuristic), and an object value ahead of the list in the unwrap; plus `" ollama"` as a
-label. Tests added for each and the URL-heuristic test replaced; all five mutants are now killed.
+label, a fifth mutant from outside the 101. Tests added for each and the URL-heuristic test replaced;
+all five mutants are now killed.
 
 After the fixes: 4853 tests selected; 4850 passed and 3 skipped.
 
@@ -351,8 +353,9 @@ After the fixes: 4853 tests selected; 4850 passed and 3 skipped.
 Security: round 5's range check ran after the addition, so a float running total plus a 310-digit int
 raised `OverflowError` before the check. In `Meter.complete`'s failure branch that replaced a
 `SystemExit`/`KeyboardInterrupt` already propagating, and the degrading helpers then swallowed it, so
-a worker shutdown was lost. Fixed: each figure is range-checked before it is added, and usage
-accounting on a failing call can no longer raise (logged instead). Tests: the float-then-huge sum, an
+a worker shutdown was lost. Fixed: each figure is range-checked before it is added, and an ordinary
+error in usage accounting on a failing call is logged instead of raised (a soft limit or a shutdown
+landing there is handled separately: sections 14-15). Tests: the float-then-huge sum, an
 interrupt after a float and a huge figure inside a degrading helper, and accounting that raises while
 a call fails; three mutants on the new guards are killed. Pre-existing and unchanged:
 `OllamaProvider.total_usage += ...` (llm.py) overflows on the same figures inside the provider (an
@@ -399,8 +402,8 @@ lacked the soft-limit exception, the pricing rule and the running-total rule wer
 CLAUDE.md, `cost_usd` in data-model.md still said NVIDIA calls only, and a test docstring and a
 section range were out of date; all corrected.
 
-Test quality (137 mutants on HEAD before these fixes, 124 killed, five equivalent): besides the three
-soft-limit windows above (already fixed), the enrichment NIM branch's API key was never asserted (a
+Test quality (137 mutants on HEAD before these fixes, 124 killed, five equivalent, eight not: the three
+soft-limit windows above, already fixed, and the five gaps that follow): the enrichment NIM branch's API key was never asserted (a
 mutant dropping it, which would 401 every enrichment, judge, caption and hook call while each helper
 degraded quietly, survived), a non-"ollama" label was not checked to be priced as NVIDIA, the
 soft-limit branch's guarded accounting was only observed at `metered_call` level, the pricing
@@ -428,17 +431,18 @@ as failed and hands it to the stage, as on the failure path.
 
 Docs: the build-status paragraph overstated two deltas (a non-object usage still fails the generate
 and visuals stages; a negative or bool figure used to be stored, not to fail the row), the cap was
-still described as a count of calls in `api/config.py`, `.env.example`, the PRD and the README's
-pipeline-panel paragraph, the roadmap's Phase 3.6 lines lacked the soft-limit exception for
+still described as a count of calls in `api/config.py`, `.env.example` and the PRD, the README's
+pipeline-panel paragraph called its rows one per LLM call (they are one per stage), the roadmap's Phase 3.6 lines lacked the soft-limit exception for
 `llm_enrich`, and a module summary, a section range and a test docstring were incomplete; all
 corrected.
 
-Test quality (126 mutants on HEAD before these fixes, 112 killed, 11 equivalent): besides the
-successful-call accounting window above (fixed), a shutdown landing during a failed call's usage
+Test quality (126 mutants on HEAD before these fixes, 112 killed, 11 equivalent, three not: the
+successful-call accounting window above, already fixed, and two variants of the untested shutdown
+below; the reviewer also flagged an unpinned log line and a missing unwrap row): a shutdown landing during a failed call's usage
 accounting was untested (a guard widened to catch it would lose the shutdown), the accounting
 guard's log line was unpinned, and `unwrap_json_list` had no row for an empty object. All closed.
 
-Tests: seven added to `tests/test_metered_llm.py` (the soft limit in a successful call's accounting
+Tests: five added to `tests/test_metered_llm.py` (the soft limit in a successful call's accounting
 reaching the stage and ending it, and not replacing a later shutdown; a shutdown during a failed
 call's accounting, with `SystemExit` and `KeyboardInterrupt`; the accounting log line), the
 shutdown-during-pricing test now checks the row, and one row added to `tests/test_llm_json_unwrap.py`.
@@ -446,3 +450,34 @@ Ten mutants on the fixes and the new tests: all killed.
 
 After the fixes: 4889 tests selected; 4886 passed and 3 skipped.
 
+## 16. Review round 9
+
+Security: clean. Correctness (a 2,285-scenario differential with SQL traces; every other difference
+is a section 5 item): after a successful call, only a soft limit landing in the usage accounting was
+handled; a `SystemExit`/`KeyboardInterrupt` there left `failed_calls` at 0 (section 3 says a shutdown
+leaves `failed_calls` counting the interrupted call), and an ordinary error there turned the
+successful call into a failure the stage saw, where the failure path only logs it. Fixed: a shutdown
+there counts the call as failed and propagates; an ordinary error is logged and the call's reply is
+kept (not reachable with `OllamaProvider`, whose `last_usage` is always a dict).
+
+Docs: section 15 counted seven tests where five were added (the collected parametrized cases), its
+pipeline-panel item described the wrong README sentence, section 13 still said failing-call
+accounting could no longer raise, sections 12, 14 and 15 counted survivors inconsistently,
+architecture.md still said `cost_usd` is populated for NVIDIA calls only and drew the generation flow
+with `record_stage(...)` where the stages now call `metered_call(...)`, and `tests/test_llm_judge.py`'s
+docstring lacked the soft-limit exception; all corrected.
+
+Test quality (148 mutants on HEAD before these fixes, 134 killed, 12 equivalent, two not: both on the
+same successful-call shutdown window, fixed above). Two nits: the budget gate before standard attempt
+1 was pinned only by call-order `side_effect` sequences, so a real-row test now has the structured
+path spend the budget and fall back; and `_short` called `repr()` on an int of more than 4300 digits,
+which raises (unreachable through `OllamaProvider`, whose JSON parser refuses such an int), so such a
+figure is now described by its bit length.
+
+Tests: four added to `tests/test_metered_llm.py` (a shutdown in a successful call's accounting, with
+`SystemExit` and `KeyboardInterrupt`, counts the call as failed; an ordinary error there is logged and
+the reply kept; a figure too long to print is still skipped) and one to
+`tests/test_metered_call_sites.py` (the attempt-1 gate after a structured fallback, on real rows).
+Eight mutants on the fixes and the new tests: all killed.
+
+After the fixes: 4894 tests selected; 4891 passed and 3 skipped.
