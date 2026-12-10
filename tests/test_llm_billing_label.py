@@ -66,7 +66,8 @@ def test_enrichment_label_and_key(configure, key, use_nvidia, base_url):
     "https://integrate.api.nvidia.com/v1/",
     "https://integrate.api.nvidia.com:8443/v1",
     "HTTPS://Integrate.API.Nvidia.COM/v1",
-    "https://abc.invocation.api.nvcf.nvidia.com/v2",
+    # NVCF hosts start with a uuid: digits and hyphens
+    "https://1a2b3c4d-1111-2222-3333-444455556666.invocation.api.nvcf.nvidia.com/v2",
 ])
 def test_the_hand_set_url_is_sent_the_key_over_https_to_an_nvidia_host(configure, base_url):
     configure("test-key", False, base_url)
@@ -88,6 +89,7 @@ def test_the_hand_set_url_is_sent_the_key_over_https_to_an_nvidia_host(configure
     "https://llm-gateway.example.com/v1?upstream=nvidia.com",
     "https://llm-gateway.example.com/v1#.nvidia.com",
     "https://evilnvidia.com/v1",
+    "https://nvidia-com/v1",
     "https://nvidia.com.example.com/v1",
     "https://nvidia.example.com/v1",
     "https://integrate.api.nvidia.com@example.com/v1",
@@ -102,6 +104,8 @@ def test_the_hand_set_url_is_sent_the_key_over_https_to_an_nvidia_host(configure
     # URLs httpx cannot parse
     "https://nvidia.com\t/v1",
     "https://\uff4evidia.com/nvidia/v1",
+    # a non-UTF-8 byte in the environment variable arrives as a lone surrogate
+    "https://integrate.api.nvidia.com/v1\udcff",
 ])
 def test_the_hand_set_url_is_otherwise_sent_no_key_but_stays_billed_as_nvidia(configure, base_url):
     configure("test-key", False, base_url)
@@ -119,7 +123,8 @@ def test_nvidia_behind_a_gateway_is_never_labelled_free_whatever_its_case(config
     assert llm.get_enrichment_provider().billing_label == NVIDIA
 
 
-_NIM_URLS = ["https://integrate.api.nvidia.com/v1", "https://llm-gateway.example.com/v1"]
+_NIM_URLS = ["https://integrate.api.nvidia.com/v1", "https://llm-gateway.example.com/v1",
+             "http://nim-proxy.internal:8000/v1"]
 
 
 @pytest.mark.parametrize("nim_url", _NIM_URLS)
@@ -145,7 +150,7 @@ def test_the_key_branches_are_labelled_nvidia_whatever_the_nim_url(configure, mo
     assert llm.is_nvidia_generation() is use_nvidia
 
 
-@pytest.mark.parametrize("nim_url", _NIM_URLS + ["http://nim-proxy.internal:8000/v1"])
+@pytest.mark.parametrize("nim_url", _NIM_URLS)
 def test_the_nim_branches_send_the_key_to_whatever_nvidia_base_url_says(configure, monkeypatch, nim_url):
     """NVIDIA_BASE_URL is an explicit statement of where the key goes (a gateway included); the
     https/host rule is for the hand-set LLM_BASE_URL only."""
@@ -164,9 +169,18 @@ def test_startup_warns_when_the_key_is_withheld_from_an_nvidia_labelled_url(conf
     configure("test-key", False, "https://user:secret@llm-gateway.example.com/nvidia/v1")
     (warning,) = _startup_warnings(monkeypatch)
     assert "NVIDIA_API_KEY is not sent" in warning
-    assert "NVIDIA_BASE_URL" in warning and "USE_NVIDIA_FOR_GENERATION" in warning
+    for name in ("NVIDIA_BASE_URL", "USE_NVIDIA_FOR_GENERATION", "NVIDIA_GENERATION_MODEL"):
+        assert name in warning
     # neither the key nor anything from the URL is echoed
     assert "test-key" not in warning and "secret" not in warning and "gateway.example" not in warning
+
+
+def test_both_models_are_still_checked_after_the_withheld_key_warning(configure, monkeypatch):
+    configure("test-key", False, "https://llm-gateway.example.com/nvidia/v1")
+    monkeypatch.setattr(llm, "check_model_available", lambda *a, **k: (False, "down"))
+    withheld, generation, enrichment = llm.validate_configured_models()
+    assert "NVIDIA_API_KEY is not sent" in withheld
+    assert generation.startswith("main generation") and enrichment.startswith("enrichment/judge")
 
 
 @pytest.mark.parametrize("key,use_nvidia,base_url", [

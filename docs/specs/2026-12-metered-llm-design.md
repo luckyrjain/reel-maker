@@ -290,9 +290,9 @@ suite was 4724 passed and 3 skipped after commit 5, and 4762 tests are selected 
   The enrichment fallback still sends no key. The NIM branches are unchanged: `NVIDIA_BASE_URL` is an
   explicit statement of where the key goes, so it is sent there whatever its host or scheme.
   Consequences: a gateway or plain-http URL that was set in `LLM_BASE_URL` and relied on the client's
-  key now gets none (the startup model check warns, without echoing the URL); use `NVIDIA_BASE_URL`
-  with `USE_NVIDIA_FOR_GENERATION=true`, which also moves enrichment's model to that endpoint, as any
-  configured key already does. A local box whose URL names NVIDIA is still billed as `nvidia` (counts
+  key now gets none (the startup model check warns; that warning does not echo the URL); use
+  `NVIDIA_BASE_URL` with `USE_NVIDIA_FOR_GENERATION=true`: generation then takes its model from
+  `NVIDIA_GENERATION_MODEL`, and enrichment/judge calls go to that URL too. A local box whose URL names NVIDIA is still billed as `nvidia` (counts
   toward the cap, 80 quality threshold), now in any case.
 - A paid endpoint whose hand-set URL does not contain "nvidia" at all (a gateway that adds its own
   key) cannot be told from a free one by its URL and is labelled `ollama`, as on main.
@@ -825,3 +825,17 @@ refused, `search` for `fullmatch`, the parse error uncaught, a case-sensitive or
 key decided by the label, each condition of the warning dropped): all killed.
 
 After the change: 5011 tests selected; 5008 passed and 3 skipped.
+
+Review round 1 (four personas). Security: clean for the change. Correctness: a non-UTF-8 byte in
+`LLM_BASE_URL` raised `UnicodeEncodeError` out of both factories (now caught, no key); the warning
+did not name `NVIDIA_GENERATION_MODEL` and overstated what is withheld. Test quality: a hyphen or
+digit in a subdomain, the literal dot in "nvidia.com" and the model checks after the new warning were
+unpinned. Docs: a stale test count, an incomplete gateway workaround, a stale docstring.
+
+Not changed, both older than this branch: the model-availability warning prints `LLM_BASE_URL` with
+any password in it, and an `NVIDIA_API_KEY` with a trailing newline is echoed in that warning's
+"Illegal header value" text.
+
+The fourteen mutants plus six for these fixes: all 20 killed.
+
+After the fixes: 5032 tests selected; 5029 passed and 3 skipped.

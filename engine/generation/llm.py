@@ -38,7 +38,7 @@ def _may_send_nvidia_key(url: str) -> bool:
     the library that sends the request, so this is the host the connection is opened to."""
     try:
         parsed = httpx.URL(url)
-    except httpx.InvalidURL:
+    except (httpx.InvalidURL, UnicodeError):  # UnicodeError: a non-UTF-8 byte in the env var
         return False
     return parsed.scheme == "https" and _NVIDIA_HOST.fullmatch(parsed.raw_host) is not None
 
@@ -179,7 +179,8 @@ def validate_configured_models() -> list[str]:
     """Best-effort startup check for the main generation and enrichment/judge models —
     called from api/main.py's lifespan hook. Never raises; returns one human-readable
     warning per (base_url, model) pair that isn't available, deduped so pointing both
-    roles at the same local Ollama model doesn't check it twice.
+    roles at the same local Ollama model doesn't check it twice, preceded by one warning
+    when NVIDIA_API_KEY is withheld from an LLM_BASE_URL that names NVIDIA.
 
     A local Ollama model failing this check is routinely a false positive, not a real
     problem: this repo's own documented dev setup starts the API (terminal 1) before
@@ -192,12 +193,13 @@ def validate_configured_models() -> list[str]:
     checked: set[tuple[str, str]] = set()
     warnings: list[str] = []
     generation = get_llm_provider()
-    # The NIM branch always sends the key, so this is only the hand-set LLM_BASE_URL. The URL is not
-    # echoed (it may carry credentials).
+    # The NIM branch always sends the key, so this is only the hand-set LLM_BASE_URL. This warning does
+    # not echo the URL (it may carry credentials).
     if settings.nvidia_api_key and generation.billing_label == NVIDIA and not generation._headers:
         warnings.append(
-            "LLM_BASE_URL names NVIDIA but is not an https nvidia.com URL, so NVIDIA_API_KEY is not sent "
-            "to it (for a gateway that needs the key, set NVIDIA_BASE_URL and USE_NVIDIA_FOR_GENERATION=true)"
+            "LLM_BASE_URL names NVIDIA but is not an https URL with a plain nvidia.com host name, so "
+            "NVIDIA_API_KEY is not sent with generation calls to it (for a gateway that needs the key, set "
+            "NVIDIA_BASE_URL, USE_NVIDIA_FOR_GENERATION=true and NVIDIA_GENERATION_MODEL)"
         )
     for label, provider in (
         ("main generation (LLM_MODEL / NVIDIA_GENERATION_MODEL)", generation),
