@@ -1,13 +1,17 @@
 """Beat-level insight enrichment and conflict-beat synthesis.
 
-Pure content generation — no Celery, no db, no Job. Both prompts carry an
+Pure content generation — no db, no Job, no Celery task (it only re-raises Celery's
+SoftTimeLimitExceeded). Both prompts carry an
 explicit topic fence ("Do not introduce matches, tournaments, scorelines, or
 players not mentioned...") to stop the LLM drifting into unrelated events.
 """
 import json
 import re as _re
 
+from celery.exceptions import SoftTimeLimitExceeded
+
 from engine.generation.evaluator import _INSIGHT_TACTICAL_UNIVERSAL
+from engine.generation.llm import unwrap_json_list
 from engine.generation.niche import clean_niche, is_football_niche
 from engine.generation.script_parser import BeatStub, calc_duration, derive_on_screen
 
@@ -80,16 +84,13 @@ def _enrich_batch(batch: list[BeatStub], context: str, llm, niche: str | None) -
         )},
     ]
     try:
-        raw = llm.complete(messages, json_mode=True)
-        data = json.loads(raw)
-        if isinstance(data, dict):
-            items = [data] if "index" in data else next(
-                (v for v in data.values() if isinstance(v, list)), []
-            )
-        else:
-            items = data
+        items = unwrap_json_list(llm.complete(messages, json_mode=True), lone_object_as_item=True)
         return {item["index"]: item.get("tactical_sentence", "").strip() for item in items
                 if isinstance(item, dict)}
+    except SoftTimeLimitExceeded:
+        # Celery's soft time limit is an Exception subclass: the broad except below would report a
+        # runtime-limit breach as "no result" and let the task run on past its limit.
+        raise
     except Exception:
         return {}
 
@@ -151,5 +152,9 @@ def _make_conflict_stub(context: str, llm, index: int) -> tuple[BeatStub, str] |
             on_screen_text=derive_on_screen(vo),
         )
         return stub, visual
+    except SoftTimeLimitExceeded:
+        # Celery's soft time limit is an Exception subclass: the broad except below would report a
+        # runtime-limit breach as "no result" and let the task run on past its limit.
+        raise
     except Exception:
         return None

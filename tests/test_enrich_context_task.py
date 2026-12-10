@@ -63,7 +63,7 @@ def test_enrichment_runs_when_score_below_threshold():
         patch("worker.tasks.enrich_context.get_enrichment_provider", return_value=MagicMock()),
         patch("worker.tasks.enrich_context.generate_guide"),
         patch("worker.tasks.enrich_context.transition"),
-        patch("worker.tasks.enrich_context.record_stage"),
+        patch("engine.observability.record_stage"),
     ):
         enrich_context(1)
 
@@ -87,7 +87,7 @@ def test_enrichment_skipped_when_score_above_threshold():
         patch("worker.tasks.enrich_context.get_enrichment_provider", return_value=MagicMock()),
         patch("worker.tasks.enrich_context.generate_guide"),
         patch("worker.tasks.enrich_context.transition"),
-        patch("worker.tasks.enrich_context.record_stage"),
+        patch("engine.observability.record_stage"),
     ):
         enrich_context(1)
 
@@ -109,7 +109,7 @@ def test_generate_guide_always_enqueued_on_success():
         patch("worker.tasks.enrich_context.get_enrichment_provider", return_value=MagicMock()),
         patch("worker.tasks.enrich_context.generate_guide") as mock_gen,
         patch("worker.tasks.enrich_context.transition"),
-        patch("worker.tasks.enrich_context.record_stage"),
+        patch("engine.observability.record_stage"),
     ):
         enrich_context(1)
 
@@ -131,7 +131,7 @@ def test_llm_failure_is_nonfatal_and_generate_still_enqueued():
         patch("worker.tasks.enrich_context.get_enrichment_provider", return_value=MagicMock()),
         patch("worker.tasks.enrich_context.generate_guide") as mock_gen,
         patch("worker.tasks.enrich_context.transition"),
-        patch("worker.tasks.enrich_context.record_stage"),
+        patch("engine.observability.record_stage"),
     ):
         enrich_context(1)
 
@@ -170,7 +170,7 @@ def test_enrichment_skipped_for_structured_script_even_below_threshold():
         patch("worker.tasks.enrich_context.get_enrichment_provider", return_value=MagicMock()),
         patch("worker.tasks.enrich_context.generate_guide"),
         patch("worker.tasks.enrich_context.transition"),
-        patch("worker.tasks.enrich_context.record_stage"),
+        patch("engine.observability.record_stage"),
     ):
         enrich_context(1)
 
@@ -220,7 +220,7 @@ def test_failed_enqueue_after_done_rolls_the_reel_back_from_generating():
         patch("worker.tasks.enrich_context.get_enrichment_provider", return_value=MagicMock()),
         patch("worker.tasks.enrich_context.generate_guide") as mock_gen,
         patch("worker.tasks.enrich_context.transition"),
-        patch("worker.tasks.enrich_context.record_stage"),
+        patch("engine.observability.record_stage"),
         patch("worker.tasks.common.transition") as mock_rollback,
     ):
         mock_gen.delay.side_effect = ConnectionError("broker down")

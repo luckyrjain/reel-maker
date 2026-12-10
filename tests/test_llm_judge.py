@@ -1,4 +1,5 @@
-"""Tests for judge_guide's failure fallback — judging must never block generation."""
+"""Tests for judge_guide's failure fallback — judging must never block generation (a Celery soft
+time limit is the one exception: it is re-raised, see tests/test_llm_helpers_soft_limit.py)."""
 import httpx
 
 from engine.generation.guide_schema import Beat, MasterGuide, PlatformGuide

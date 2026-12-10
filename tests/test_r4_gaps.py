@@ -412,13 +412,13 @@ def test_generate_success_saves_the_guide_moves_the_reel_and_records_the_score()
     llm.last_usage = {}
     with (
         patch("worker.tasks.common.SessionLocal", sf),
-        patch("worker.tasks.generate.paid_call_count", return_value=0),
+        patch("engine.observability.paid_call_count", return_value=0),
         patch("worker.tasks.generate.get_llm_provider", return_value=llm),
         patch("worker.tasks.generate.get_enrichment_provider", return_value=MagicMock()),
         patch("worker.tasks.generate._enrich_standard_path_guide"),
         patch("worker.tasks.generate.score_guide", return_value=(90, [])),
         patch("worker.tasks.generate._combined_score", return_value=(90, [])),
-        patch("worker.tasks.generate.record_stage"),
+        patch("engine.observability.record_stage"),
     ):
         generate_guide(job_id)
     db = sf()
@@ -480,7 +480,7 @@ def test_enrich_hands_generate_a_pending_job_that_keeps_the_chosen_generation_pa
         patch("worker.tasks.common.SessionLocal", sf),
         patch("worker.tasks.enrich_context.evaluate_context", return_value=(80, [])),
         patch("worker.tasks.enrich_context.get_enrichment_provider", return_value=MagicMock()),
-        patch("worker.tasks.enrich_context.record_stage"),
+        patch("engine.observability.record_stage"),
         patch("worker.tasks.enrich_context.generate_guide") as generate,
     ):
         enrich_context(job_id)
@@ -648,9 +648,9 @@ def test_the_paid_call_budget_is_enforced_again_before_each_generation_attempt()
     llm = MagicMock()
     with (
         patch("worker.tasks.common.SessionLocal", sf),
-        patch("worker.tasks.generate.paid_call_count", side_effect=[0, 10**6]),   # entry ok, first attempt over cap
+        patch("engine.observability.paid_call_count", side_effect=[0, 10**6]),   # entry ok, first attempt over cap
         patch("worker.tasks.generate.get_llm_provider", return_value=llm),
-        patch("worker.tasks.generate.record_stage"),
+        patch("engine.observability.record_stage"),
     ):
         with pytest.raises(ValueError, match="budget"):
             generate_guide(job_id)

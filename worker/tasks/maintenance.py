@@ -45,10 +45,10 @@ _log = logging.getLogger(__name__)
 # `generate`'s budget is DELIBERATELY 1, not the 2 that enrich/render get: the standard LLM path
 # alone runs up to 3 attempts (generation + judge calls each), and a worker killed partway through
 # has already durably spent a real chunk of the reel's lifetime paid-call budget
-# (Settings.max_paid_llm_calls_per_reel) via record_stage()'s own commit-per-call behavior. A
+# (Settings.max_paid_llm_calls_per_reel) via record_stage()'s own commit-per-stage behavior (one StageEvent per metered stage). A
 # resumed run starts a fresh best-of-3 loop from attempt 0 — a crash-then-resume cycle at budget 2
 # could plausibly spend close to 3x a single run's cost; capping generate's own resume budget at 1
-# bounds that at roughly 2x instead. _enforce_paid_call_budget() remains the actual hard backstop
+# bounds that at roughly 2x instead. metered_llm.enforce_budget() remains the actual hard backstop
 # regardless of this choice — this is calibration on top of it, not a substitute for it.
 #
 # `publish` is deliberately absent: publishing is an irreversible external side effect (a SIGKILL

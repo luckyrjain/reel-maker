@@ -196,3 +196,21 @@ Surfaced via the C6 architecture-review grilling session
   (`structured_path_niche()`): the reel's own, or football when it gave none. The standard path reads a
   blank niche as general.
 
+---
+
+## Metered stage
+
+Surfaced via the D1 architecture-review grilling session (`docs/specs/2026-12-metered-llm-design.md`).
+
+- **Metered stage** — one LLM stage of the pipeline (judge, enrich, enrich_conflict, visuals,
+  caption_hashtags, generate, hook_variants, context_enrich) run through
+  `engine/generation/metered_llm.py::metered_call()`. It writes exactly one `StageEvent`, however many
+  calls the stage makes, with the billing label ("ollama" only when the provider's label is exactly
+  that, otherwise "nvidia"), the model, the summed token usage, cost,
+  and `detail["calls"]` / `detail["failed_calls"]`.
+- **Billing label** — what calls through a provider are billed as: "nvidia" (metered) or "ollama"
+  (free). Set by the provider factories from the branch that picks the endpoint; the paid-call cap
+  counts StageEvents labelled "nvidia". Fail closed: a provider whose label is anything but exactly
+  "ollama" (missing, empty, unknown) is recorded and billed as "nvidia".
+- **Paid-call budget** — `Settings.max_paid_llm_calls_per_reel`, counted in metered stages billed as
+  NVIDIA, not in calls. `enforce_budget()` is the hard gate; a best-effort stage is skipped instead.

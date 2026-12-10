@@ -1,3 +1,4 @@
+import json
 from typing import Protocol, runtime_checkable
 
 import httpx
@@ -7,21 +8,53 @@ from api.config import settings
 
 @runtime_checkable
 class LLMProvider(Protocol):
+    # What a call is billed as (NVIDIA or OLLAMA) and the model id; metered_call() records both.
+    # Any billing_label other than exactly OLLAMA is billed as NVIDIA (fail closed for the budget).
+    billing_label: str | None
+    model: str | None
+
     def complete(self, messages: list[dict], json_mode: bool = True) -> str: ...
 
 
+NVIDIA = "nvidia"
+OLLAMA = "ollama"
+
+
+def unwrap_json_list(raw: str, *, lone_object_as_item: bool = False):
+    """Parse a JSON reply that should be a list. Models in json_mode often wrap the list in an
+    object ({"items": [...]}): an object yields its first list value ([] when it has none). With
+    lone_object_as_item, an object with an "index" key is a single item ([obj]). Any other JSON value
+    is returned as parsed, for the caller to judge. Raises ValueError (json.JSONDecodeError) on
+    invalid JSON, and TypeError when `raw` is not a string (a reply whose content is null).
+    """
+    data = json.loads(raw)
+    if isinstance(data, dict):
+        if lone_object_as_item and "index" in data:
+            return [data]
+        return next((v for v in data.values() if isinstance(v, list)), [])
+    return data
+
+
 class OllamaProvider:
-    def __init__(self, base_url: str, model: str, api_key: str = ""):
+    def __init__(self, base_url: str, model: str, api_key: str = "", *, billing_label: str | None = None):
         self.base_url = base_url.rstrip("/")
         self.model = model
+        # What a call through this provider is billed as ("nvidia" is metered, "ollama" is free). The
+        # factories below set it from the same branch that picks the endpoint, so the StageEvent's
+        # provider, the cost and the paid-call cap (engine/observability.paid_call_count) agree with
+        # where the call actually went. Left out, it follows the URL, so a provider built by hand for
+        # an NVIDIA endpoint is counted against the cap rather than treated as free.
+        if billing_label is None:
+            billing_label = NVIDIA if "nvidia" in self.base_url else OLLAMA
+        self.billing_label = billing_label
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         # Usage from the most recent complete() call (cleared before each call, so a
         # failed call never leaks a prior call's tokens into cost accounting).
         self.last_usage: dict = {}
-        # Cumulative usage across every successful complete() call this instance has
-        # made. Callers that wrap several complete() calls in one StageEvent (e.g. a
-        # multi-batch enrichment pass) read this before/after and diff it, since
-        # last_usage alone would only reflect the final call in the batch.
+        # Cumulative usage across every complete() call this instance has made that got a
+        # reply with usage (added before the reply's content is read, so a call that then
+        # fails is included). No production code reads it since Phase 8l: metered_call()
+        # sums last_usage per call instead.
         self.total_usage: dict = {"prompt_tokens": 0, "completion_tokens": 0}
 
     def complete(self, messages: list[dict], json_mode: bool = True) -> str:
@@ -56,16 +89,22 @@ def get_llm_provider() -> LLMProvider:
             base_url=settings.nvidia_base_url,
             model=settings.nvidia_generation_model,
             api_key=settings.nvidia_api_key,
+            billing_label=NVIDIA,
         )
-    # When LLM_BASE_URL points at NVIDIA manually, pass the API key automatically.
-    api_key = settings.nvidia_api_key if "nvidia" in settings.llm_base_url else ""
-    return OllamaProvider(base_url=settings.llm_base_url, model=settings.llm_model, api_key=api_key)
+    # When LLM_BASE_URL points at NVIDIA manually, pass the API key automatically (and bill it as NVIDIA).
+    manual_nvidia = "nvidia" in settings.llm_base_url
+    return OllamaProvider(
+        base_url=settings.llm_base_url,
+        model=settings.llm_model,
+        api_key=settings.nvidia_api_key if manual_nvidia else "",
+        billing_label=NVIDIA if manual_nvidia else OLLAMA,
+    )
 
 
 def is_nvidia_generation() -> bool:
-    """True when the main generation LLM is routed through NVIDIA NIM."""
-    return bool(settings.nvidia_api_key and settings.use_nvidia_for_generation) or \
-           "nvidia" in settings.llm_base_url
+    """True when the main generation LLM is routed through NVIDIA NIM: read off the provider the
+    factory builds, so the quality threshold and the billing label cannot drift apart."""
+    return get_llm_provider().billing_label == NVIDIA
 
 
 def get_enrichment_provider() -> LLMProvider:
@@ -79,8 +118,12 @@ def get_enrichment_provider() -> LLMProvider:
             base_url=settings.nvidia_base_url,
             model=settings.nvidia_enrichment_model,
             api_key=settings.nvidia_api_key,
+            billing_label=NVIDIA,
         )
-    return OllamaProvider(base_url=settings.llm_base_url, model=settings.llm_enrichment_model)
+    # LLM_BASE_URL pointed at NVIDIA by hand: billed as NVIDIA, like the generation provider on the same
+    # URL (it sends no key here, so a hosted endpoint refuses it; a key-adding proxy would bill it).
+    return OllamaProvider(base_url=settings.llm_base_url, model=settings.llm_enrichment_model,
+                          billing_label=NVIDIA if "nvidia" in settings.llm_base_url else OLLAMA)
 
 
 def check_model_available(base_url: str, model: str, headers: dict, timeout: float = 5.0) -> tuple[bool, str]:
@@ -136,9 +179,11 @@ def validate_configured_models() -> list[str]:
         ok, detail = check_model_available(provider.base_url, provider.model, provider._headers)
         if ok:
             continue
+        # The provider's billing label already says whether it is a hosted NVIDIA endpoint (the
+        # factories set it from the branch that picks the URL).
         hint = (
             "harmless if you haven't started `ollama serve` yet"
-            if "nvidia" not in provider.base_url
+            if provider.billing_label != NVIDIA
             else "this is a hosted endpoint — check NVIDIA_API_KEY and whether the model was renamed/deprecated"
         )
         warnings.append(f"{label}: {detail} ({hint})")

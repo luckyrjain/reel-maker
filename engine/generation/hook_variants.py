@@ -2,9 +2,13 @@
 
 One cheap post-acceptance LLM call so the operator can swap the opening line
 without paying for a full guide regeneration. Pure content generation — no
-Celery, no db, no Job — mirrors engine/generation/beat_enrichment.py's shape.
+Celery task, no db, no Job (it imports Celery only to re-raise its soft time limit) — mirrors engine/generation/beat_enrichment.py's shape.
 """
 import json
+
+from celery.exceptions import SoftTimeLimitExceeded
+
+from engine.generation.llm import unwrap_json_list
 
 N_VARIANTS = 3
 
@@ -28,18 +32,20 @@ def build_hook_variant_messages(hook_vo: str, context: str, niche: str) -> list[
 
 
 def generate_hook_variants(hook_vo: str, context: str, niche: str, llm) -> list[str]:
-    """Best-effort — [] on any failure. This is a quality add-on generated after the
-    guide already cleared the quality gate, so it must never fail the generate job."""
+    """Best-effort — [] on any failure except Celery's SoftTimeLimitExceeded, which is re-raised (a
+    runtime-limit breach must end the task). This is a quality add-on generated after the guide
+    already cleared the quality gate, so no other failure may fail the generate job."""
     hook_vo = hook_vo.strip()
     if not hook_vo:
         return []
     messages = build_hook_variant_messages(hook_vo, context, niche)
     try:
-        raw = llm.complete(messages, json_mode=True)
-        data = json.loads(raw)
-        if isinstance(data, dict):
-            data = next((v for v in data.values() if isinstance(v, list)), [])
+        data = unwrap_json_list(llm.complete(messages, json_mode=True))
         variants = [str(v).strip() for v in data if isinstance(v, str) and str(v).strip()]
         return [v for v in variants if v != hook_vo][:N_VARIANTS]
+    except SoftTimeLimitExceeded:
+        # Celery's soft time limit is an Exception subclass: the broad except below would report a
+        # runtime-limit breach as "no result" and let the task run on past its limit.
+        raise
     except Exception:
         return []

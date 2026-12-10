@@ -67,7 +67,7 @@ def _run(niche, llm=None):
         event.detail = {}
         yield event
 
-    with patch("worker.tasks.generate.record_stage", no_stage), \
+    with patch("engine.observability.record_stage", no_stage), \
             patch("worker.tasks.generate.get_enrichment_provider", return_value=llm):
         guide = _generate_from_structured_script(
             reel, [cut], llm, MagicMock(), {"youtube_shorts": 30.0}, _stubs(), "A script",

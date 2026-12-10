@@ -131,8 +131,8 @@ causing topic drift — see CLAUDE.md's topic-fence notes).
 - Two generation paths: a fast structured-script extractor (beats parsed directly, tactical
   insight + conflict-beat injection, visuals-only LLM call) and a full standard LLM path
   (complete `MasterGuide` JSON, up to 3 attempts with closed-loop feedback).
-- A hard per-reel cap on paid LLM calls (`Settings.max_paid_llm_calls_per_reel`), enforced at
-  task entry and before every retry.
+- A hard per-reel cap on paid LLM stages (`Settings.max_paid_llm_calls_per_reel`, counting metered stages billed as NVIDIA), enforced at
+  task entry and before every standard-path attempt.
 - Output must validate against the `MasterGuide`/`PlatformGuide`/`Beat` Pydantic schema
   (`engine/generation/guide_schema.py`).
 
@@ -202,7 +202,7 @@ causing topic drift — see CLAUDE.md's topic-fence notes).
   truncated file that gets reused.
 
 **Cost control**
-- A hard ceiling on paid LLM calls per reel.
+- A hard ceiling on paid LLM stages per reel.
 - Pre-generation cost/time estimates sourced from this operator's own historical data, not a
   guessed figure; "no history yet" is reported honestly rather than fabricated.
 - HuggingFace asset-generation cost is charged only on an actual generation call, never a cache

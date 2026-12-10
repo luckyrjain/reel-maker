@@ -1,5 +1,6 @@
 """Tests for OllamaProvider's token usage capture (engine/generation/llm.py)."""
 import httpx
+import pytest
 from unittest.mock import MagicMock, patch
 
 from engine.generation.llm import (
@@ -168,3 +169,35 @@ def test_validate_configured_models_local_ollama_hint_differs_from_nvidia_hint()
     nvidia_warning = next(w for w in warnings if "m2" in w)
     assert "ollama serve" in ollama_warning
     assert "NVIDIA_API_KEY" in nvidia_warning
+
+
+
+@pytest.mark.parametrize("base_url,label,expected", [
+    ("https://llm-gateway.example.com/v1", "nvidia", "NVIDIA_API_KEY"),  # NIM behind a gateway URL
+    ("http://localhost:11434/v1", None, "ollama serve"),
+])
+def test_validate_configured_models_hint_follows_the_providers_billing_label(base_url, label, expected):
+    provider = OllamaProvider(base_url=base_url, model="m1", billing_label=label)
+    with (
+        patch("engine.generation.llm.get_llm_provider", return_value=provider),
+        patch("engine.generation.llm.get_enrichment_provider", return_value=provider),
+        patch("engine.generation.llm.httpx.get", return_value=_models_response([])),
+    ):
+        (warning,) = validate_configured_models()
+    assert expected in warning
+
+
+@pytest.mark.parametrize("data_usage,expected_last", [
+    (None, {}),
+    ({"prompt_tokens": None, "completion_tokens": None}, {"prompt_tokens": None, "completion_tokens": None}),
+], ids=["null-usage", "null-figures"])
+def test_complete_tolerates_a_null_usage_or_null_figures(data_usage, expected_last):
+    """Review round 15: a null `usage` (not just a missing key) and null figures never fail the call."""
+    provider = OllamaProvider(base_url="http://x", model="m")
+    resp = MagicMock()
+    resp.raise_for_status.return_value = None
+    resp.json.return_value = {"choices": [{"message": {"content": "hello"}}], "usage": data_usage}
+    with patch("engine.generation.llm.httpx.post", return_value=resp):
+        assert provider.complete([{"role": "user", "content": "hi"}]) == "hello"
+    assert provider.last_usage == expected_last
+    assert provider.total_usage == {"prompt_tokens": 0, "completion_tokens": 0}

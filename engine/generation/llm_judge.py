@@ -9,11 +9,14 @@ Evaluates five semantic dimensions that rule-based heuristics cannot reliably me
   - Shareability       (bold opinions, surprising comparisons, predictions)
 
 Called from worker/tasks/generate.py after score_guide() passes the minimum rule bar.
-Falls back to a neutral score (50) on any LLM/parse error so generation never blocks.
+Falls back to a neutral score (50) on any LLM/parse error so generation never blocks, except
+Celery's SoftTimeLimitExceeded, which is re-raised. The caller runs it through
+metered_llm.metered_call(), which records the StageEvent.
 """
 
 import json
 
+from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import BaseModel, Field
 
 from engine.generation.guide_schema import MasterGuide
@@ -129,13 +132,18 @@ def judge_guide(
     Run the LLM quality judge. Returns (score 0–100, list of issue strings).
 
     On any LLM or parse failure, returns (50, [warning message]) so generation
-    continues without blocking — the rule-based score still gates quality.
+    continues without blocking — the rule-based score still gates quality. Celery's
+    SoftTimeLimitExceeded is the exception: it is re-raised.
     """
     messages = build_judge_messages(context, guide)
     try:
         raw = provider.complete(messages, json_mode=True)
         data = json.loads(raw)
         result = _JudgeResult.model_validate(data)
+    except SoftTimeLimitExceeded:
+        # Celery's soft time limit is an Exception subclass: the broad except below would report a
+        # runtime-limit breach as "no result" and let the task run on past its limit.
+        raise
     except Exception as exc:
         return 50, [f"LLM judge unavailable (neutral score applied): {exc}"]
 

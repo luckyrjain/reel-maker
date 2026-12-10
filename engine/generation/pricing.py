@@ -10,7 +10,8 @@ from api.config import settings
 
 
 def llm_cost_usd(provider: str, tokens_in: int | None, tokens_out: int | None) -> float:
-    """Estimate the USD cost of one LLM call from its token usage.
+    """Estimate the USD cost of an LLM stage from its summed token usage (metered_llm prices each
+    stage once).
 
     Returns 0.0 for non-"nvidia" providers (local Ollama is free) or when no
     token counts are available (e.g. the call failed before returning usage).

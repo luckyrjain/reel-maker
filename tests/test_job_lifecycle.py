@@ -1607,7 +1607,7 @@ def test_enrich_locks_the_job_before_touching_the_reel():
         patch("worker.tasks.common.SessionLocal", return_value=db),
         patch("worker.tasks.enrich_context.evaluate_context", return_value=(80, [])),
         patch("worker.tasks.enrich_context.get_enrichment_provider", return_value=MagicMock()),
-        patch("worker.tasks.enrich_context.record_stage"),
+        patch("engine.observability.record_stage"),
         patch("worker.tasks.enrich_context.generate_guide"),
         patch("worker.tasks.enrich_context.lock_job", side_effect=lambda *a: order.append("lock_job")),
         patch("worker.tasks.enrich_context.transition", side_effect=lambda *a: order.append("transition")),

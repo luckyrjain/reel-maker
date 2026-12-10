@@ -375,7 +375,7 @@ The `judge_guide()` LLM judge (5 semantic dimensions × 20 pts) is called when `
 | < threshold | Retry with prior issues as feedback (up to 3 attempts) |
 | < threshold after 3 attempts | Best-of-3 accepted; score written to `job.meta["quality_score"]` |
 
-Threshold is **80** when `USE_NVIDIA_FOR_GENERATION=true`, **65** for local Ollama (`QUALITY_THRESHOLD_LOCAL`). Feedback passed to retries strips `"Score breakdown — ..."` lines — the LLM doesn't understand internal axis notation.
+Threshold is **80** when main generation goes to NVIDIA (`is_nvidia_generation()`: `NVIDIA_API_KEY` set with `USE_NVIDIA_FOR_GENERATION=true`, or an `LLM_BASE_URL` containing "nvidia"), **65** for local Ollama (`QUALITY_THRESHOLD_LOCAL`). Feedback passed to retries strips `"Score breakdown — ..."` lines — the LLM doesn't understand internal axis notation.
 
 ---
 
