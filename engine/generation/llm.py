@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Protocol, runtime_checkable
 
 import httpx
@@ -18,6 +19,28 @@ class LLMProvider(Protocol):
 
 NVIDIA = "nvidia"
 OLLAMA = "ollama"
+
+
+# nvidia.com or a subdomain of it. The character class keeps out hosts that only end in the right
+# text (httpx leaves "\\", "%" and ";" inside a host).
+_NVIDIA_HOST = re.compile(rb"(?:[a-z0-9-]+\.)*nvidia\.com")
+
+
+def _names_nvidia(url: str) -> bool:
+    """For the billing label: "nvidia" anywhere in the URL, in any case. Deliberately broad (fail closed
+    for the paid-call cap), so NVIDIA reached through a gateway path is not treated as free. Never use
+    it to decide where a key goes."""
+    return "nvidia" in url.lower()
+
+
+def _may_send_nvidia_key(url: str) -> bool:
+    """For a hand-set LLM_BASE_URL: True only for https to nvidia.com or a subdomain. Parsed by httpx,
+    the library that sends the request, so this is the host the connection is opened to."""
+    try:
+        parsed = httpx.URL(url)
+    except (httpx.InvalidURL, UnicodeError):  # UnicodeError: a non-UTF-8 byte in the env var
+        return False
+    return parsed.scheme == "https" and _NVIDIA_HOST.fullmatch(parsed.raw_host) is not None
 
 
 def unwrap_json_list(raw: str, *, lone_object_as_item: bool = False):
@@ -45,7 +68,7 @@ class OllamaProvider:
         # where the call actually went. Left out, it follows the URL, so a provider built by hand for
         # an NVIDIA endpoint is counted against the cap rather than treated as free.
         if billing_label is None:
-            billing_label = NVIDIA if "nvidia" in self.base_url else OLLAMA
+            billing_label = NVIDIA if _names_nvidia(self.base_url) else OLLAMA
         self.billing_label = billing_label
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         # Usage from the most recent complete() call (cleared before each call, so a
@@ -91,13 +114,13 @@ def get_llm_provider() -> LLMProvider:
             api_key=settings.nvidia_api_key,
             billing_label=NVIDIA,
         )
-    # When LLM_BASE_URL points at NVIDIA manually, pass the API key automatically (and bill it as NVIDIA).
-    manual_nvidia = "nvidia" in settings.llm_base_url
+    # LLM_BASE_URL set by hand. Two separate rules: any URL naming NVIDIA is billed as NVIDIA, but the
+    # API key is passed along only over https to an nvidia.com host.
     return OllamaProvider(
         base_url=settings.llm_base_url,
         model=settings.llm_model,
-        api_key=settings.nvidia_api_key if manual_nvidia else "",
-        billing_label=NVIDIA if manual_nvidia else OLLAMA,
+        api_key=settings.nvidia_api_key if _may_send_nvidia_key(settings.llm_base_url) else "",
+        billing_label=NVIDIA if _names_nvidia(settings.llm_base_url) else OLLAMA,
     )
 
 
@@ -123,7 +146,7 @@ def get_enrichment_provider() -> LLMProvider:
     # LLM_BASE_URL pointed at NVIDIA by hand: billed as NVIDIA, like the generation provider on the same
     # URL (it sends no key here, so a hosted endpoint refuses it; a key-adding proxy would bill it).
     return OllamaProvider(base_url=settings.llm_base_url, model=settings.llm_enrichment_model,
-                          billing_label=NVIDIA if "nvidia" in settings.llm_base_url else OLLAMA)
+                          billing_label=NVIDIA if _names_nvidia(settings.llm_base_url) else OLLAMA)
 
 
 def check_model_available(base_url: str, model: str, headers: dict, timeout: float = 5.0) -> tuple[bool, str]:
@@ -156,7 +179,8 @@ def validate_configured_models() -> list[str]:
     """Best-effort startup check for the main generation and enrichment/judge models —
     called from api/main.py's lifespan hook. Never raises; returns one human-readable
     warning per (base_url, model) pair that isn't available, deduped so pointing both
-    roles at the same local Ollama model doesn't check it twice.
+    roles at the same local Ollama model doesn't check it twice, preceded by one warning
+    when NVIDIA_API_KEY is withheld from an LLM_BASE_URL that names NVIDIA.
 
     A local Ollama model failing this check is routinely a false positive, not a real
     problem: this repo's own documented dev setup starts the API (terminal 1) before
@@ -168,8 +192,17 @@ def validate_configured_models() -> list[str]:
     """
     checked: set[tuple[str, str]] = set()
     warnings: list[str] = []
+    generation = get_llm_provider()
+    # The NIM branch always sends the key, so this is only the hand-set LLM_BASE_URL. This warning does
+    # not echo the URL (it may carry credentials).
+    if settings.nvidia_api_key and generation.billing_label == NVIDIA and not generation._headers:
+        warnings.append(
+            "LLM_BASE_URL names NVIDIA but is not an https URL with a plain nvidia.com host name, so "
+            "NVIDIA_API_KEY is not sent with generation calls to it (for a gateway that needs the key, set "
+            "NVIDIA_BASE_URL, USE_NVIDIA_FOR_GENERATION=true and NVIDIA_GENERATION_MODEL)"
+        )
     for label, provider in (
-        ("main generation (LLM_MODEL / NVIDIA_GENERATION_MODEL)", get_llm_provider()),
+        ("main generation (LLM_MODEL / NVIDIA_GENERATION_MODEL)", generation),
         ("enrichment/judge (LLM_ENRICHMENT_MODEL / NVIDIA_ENRICHMENT_MODEL)", get_enrichment_provider()),
     ):
         key = (provider.base_url, provider.model)
@@ -179,12 +212,13 @@ def validate_configured_models() -> list[str]:
         ok, detail = check_model_available(provider.base_url, provider.model, provider._headers)
         if ok:
             continue
-        # The provider's billing label already says whether it is a hosted NVIDIA endpoint (the
-        # factories set it from the branch that picks the URL).
+        # Worded from the billing label alone, which for a hand-set LLM_BASE_URL comes from the URL's
+        # text: such a URL may be a local box, and may not be sent the key.
         hint = (
             "harmless if you haven't started `ollama serve` yet"
             if provider.billing_label != NVIDIA
-            else "this is a hosted endpoint — check NVIDIA_API_KEY and whether the model was renamed/deprecated"
+            else "billed as NVIDIA — check whether this URL is sent NVIDIA_API_KEY and whether the model "
+                 "was renamed/deprecated"
         )
         warnings.append(f"{label}: {detail} ({hint})")
     return warnings

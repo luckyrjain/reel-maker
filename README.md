@@ -309,7 +309,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 |---|---|---|
 | `DATABASE_URL` | `postgresql+psycopg2://reelmaker:reelmaker@localhost:5432/reelmaker` | Postgres connection string (explicit `+psycopg2` driver — the project depends on `psycopg2-binary`, not `psycopg` v3) |
 | `REDIS_URL` | `redis://localhost:6379/0` | Celery broker and result backend |
-| `LLM_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible LLM endpoint (Ollama) |
+| `LLM_BASE_URL` | `http://localhost:11434/v1` | OpenAI-compatible LLM endpoint (Ollama). A URL containing "nvidia" is billed as NVIDIA; `NVIDIA_API_KEY` is sent to it only over https to `nvidia.com` or a subdomain (for a gateway that needs the key, set `NVIDIA_BASE_URL`, `USE_NVIDIA_FOR_GENERATION=true` and `NVIDIA_GENERATION_MODEL`) |
 | `LLM_MODEL` | `qwen3:14b` | Main model for full guide generation and visuals prompts |
 | `LLM_ENRICHMENT_MODEL` | `qwen3:14b` | Local model for enrichment + quality judge |
 | `NVIDIA_API_KEY` | *(empty)* | When set, enrichment + judge calls route to NVIDIA NIM instead of local Ollama |
@@ -344,7 +344,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (4975 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (5033 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)
