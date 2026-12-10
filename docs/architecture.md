@@ -199,7 +199,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 ### `tests/`
 
-89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **5032 tests run by default / 5033 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
+89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **5033 tests run by default / 5034 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -214,7 +214,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `test_state.py` | 15 | `test_variants_router.py` | 8 |
 | `test_asset_sourcer.py` | 14 | `test_context_enricher.py` | 14 |
 | `test_enrich_context_task.py` | 14 | `test_oauth.py` | 14 |
-| `test_publish_task.py` | 14 | `test_llm_provider.py` | 17 |
+| `test_publish_task.py` | 14 | `test_llm_provider.py` | 18 |
 | `test_publish_gate.py` | 13 | `test_correlation.py` | 36 |
 | `test_metrics_fetcher.py` | 12 | `test_script_parser.py` | 11 |
 | `test_metrics_task.py` | 17 | `test_credentials_router.py` | 16 |

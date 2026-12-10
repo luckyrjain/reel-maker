@@ -827,7 +827,7 @@ key decided by the label, each condition of the warning dropped): all killed.
 After the change: 5011 tests selected; 5008 passed and 3 skipped.
 
 Review round 1 (four personas). Security: clean for the change. Correctness: a non-UTF-8 byte in
-`LLM_BASE_URL` raised `UnicodeEncodeError` out of both factories (now caught, no key); the warning
+`LLM_BASE_URL` raised `UnicodeEncodeError` out of `get_llm_provider()` (now caught, no key); the warning
 did not name `NVIDIA_GENERATION_MODEL` and overstated what is withheld. Test quality: a hyphen or
 digit in a subdomain, the literal dot in "nvidia.com" and the model checks after the new warning were
 unpinned. Docs: a stale test count, an incomplete gateway workaround, a stale docstring.
@@ -839,3 +839,11 @@ any password in it, and an `NVIDIA_API_KEY` with a trailing newline is echoed in
 The fourteen mutants plus six for these fixes: all 20 killed.
 
 After the fixes: 5032 tests selected; 5029 passed and 3 skipped.
+
+Review round 2. Security and correctness: clean (400,000 generated URLs each). Test quality: a
+`validate_configured_models` test failed on any machine with `NVIDIA_API_KEY` set (the new warning
+joined the one it unpacked); `tests/test_llm_provider.py` now clears the key for every test. Docs:
+"out of both factories" above was wrong, and the startup hint called every NVIDIA-labelled URL "a
+hosted endpoint", which a hand-set local URL is not; it now says the URL is billed as NVIDIA.
+
+After the fixes: 5033 tests selected; 5030 passed and 3 skipped.

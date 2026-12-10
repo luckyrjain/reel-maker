@@ -49,7 +49,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5032 tests across 89 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5033 tests across 89 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -1561,7 +1561,7 @@ tests/
                               tie-break and the reel.html display line each independently
                               mutation-tested
   test_pricing.py              4 tests — llm_cost_usd() rate application, zero-rate default
-  test_llm_provider.py         17 tests — OllamaProvider last_usage/total_usage capture;
+  test_llm_provider.py         18 tests — OllamaProvider last_usage/total_usage capture;
                               check_model_available()/validate_configured_models() — model listed/
                               not listed/timeout/network error/non-2xx, dedup by (base_url, model),
                               local-Ollama vs NVIDIA-NIM warning wording (chosen by the provider's billing label since

@@ -3,9 +3,17 @@ import httpx
 import pytest
 from unittest.mock import MagicMock, patch
 
+from api.config import settings
 from engine.generation.llm import (
     OllamaProvider, check_model_available, validate_configured_models,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_local_nvidia_key(monkeypatch):
+    """These tests patch the providers; a developer's own NVIDIA_API_KEY (.env) must not add the
+    key-withheld startup warning on top of what they assert."""
+    monkeypatch.setattr(settings, "nvidia_api_key", "")
 
 
 def _fake_response(content="hello", usage=None):
@@ -185,6 +193,20 @@ def test_validate_configured_models_hint_follows_the_providers_billing_label(bas
     ):
         (warning,) = validate_configured_models()
     assert expected in warning
+
+
+def test_the_hint_for_a_local_box_naming_nvidia_does_not_call_it_hosted():
+    """The label comes from the URL's text, so it cannot promise a hosted endpoint or that the key
+    went there."""
+    provider = OllamaProvider(base_url="http://nvidia-dgx.lan:11434/v1", model="m1")
+    with (
+        patch("engine.generation.llm.get_llm_provider", return_value=provider),
+        patch("engine.generation.llm.get_enrichment_provider", return_value=provider),
+        patch("engine.generation.llm.httpx.get", return_value=_models_response([])),
+    ):
+        (warning,) = validate_configured_models()
+    assert "hosted" not in warning
+    assert "billed as NVIDIA" in warning and "whether this URL is sent NVIDIA_API_KEY" in warning
 
 
 @pytest.mark.parametrize("data_usage,expected_last", [
