@@ -29,6 +29,26 @@ def db_session():
         db.close()
 
 
+TEST_PASSWORD = "test-password-0123456789"
+
+
+@pytest.fixture(autouse=True)
+def _operator_login(request, monkeypatch):
+    """Set a password, and log every TestClient in, except in `real_auth` tests."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr("api.config.settings.app_password", TEST_PASSWORD)
+    if request.node.get_closest_marker("real_auth"):
+        return
+    original = TestClient.__init__
+
+    def logged_in(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        self.auth = ("operator", TEST_PASSWORD)
+
+    monkeypatch.setattr(TestClient, "__init__", logged_in)
+
+
 @pytest.fixture(autouse=True)
 def _permissive_media_sniffing(request, monkeypatch):
     """Make the sourcers' downloaded-bytes check accept anything, except in tests that opt in.

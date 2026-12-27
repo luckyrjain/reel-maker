@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from api.auth import MIN_PASSWORD_LENGTH, OperatorAuthMiddleware, password_configured
 from api.routers import reels, jobs, cuts, cut_media, credentials, insights
 from engine.generation.llm import validate_configured_models
 from engine.render.compositor import CURATED_TEXT_COLORS
@@ -16,6 +17,9 @@ _log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not password_configured():
+        _log.error("APP_PASSWORD is unset or under %d characters — every request will be refused",
+                   MIN_PASSWORD_LENGTH)
     # Best-effort, synchronous, ~5s max — see validate_configured_models()'s docstring
     # for why a local-Ollama warning here is routinely a false positive (this repo's own
     # documented dev setup starts the API before `ollama serve`) but an NVIDIA NIM one
@@ -35,6 +39,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Reel Maker", lifespan=lifespan)
+app.add_middleware(OperatorAuthMiddleware)
 templates = Jinja2Templates(directory="ui/templates")
 app.mount("/static", StaticFiles(directory="ui/static"), name="static")
 

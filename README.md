@@ -50,16 +50,17 @@ cp .env.example .env
 Open `.env` and fill in at minimum:
 
 ```env
+APP_PASSWORD=                  # required, 16+ characters; the app refuses every request without it
 PEXELS_API_KEY=your_key_here
 NVIDIA_API_KEY=your_key_here   # optional; falls back to local Ollama when blank
 ```
 
-Everything else has working defaults for local dev. See [Publishing setup](#publishing-setup) below before you try to connect YouTube/Instagram.
+Generate `APP_PASSWORD` with `python -c "import secrets; print(secrets.token_urlsafe(24))"`. The browser asks for it once; any username works. Everything else has working defaults for local dev. See [Publishing setup](#publishing-setup) below before you try to connect YouTube/Instagram.
 
 ### 3. Start infrastructure
 
 ```bash
-docker compose up -d       # starts Postgres on :5432 and Redis on :6379
+docker compose up -d       # starts Postgres on :5432 and Redis on :6379 (this machine only)
 ```
 
 ### 4. Run database migrations
@@ -205,7 +206,7 @@ Publishing to YouTube or Instagram needs OAuth app credentials, connected from *
 
 1. **YouTube** — register an app at [console.cloud.google.com](https://console.cloud.google.com), enable the YouTube Data API v3, and add `{PUBLIC_BASE_URL}/api/credentials/youtube/callback` as an authorized redirect URI. Set `YOUTUBE_OAUTH_CLIENT_ID` / `YOUTUBE_OAUTH_CLIENT_SECRET` in `.env`.
 2. **Instagram** — register an app at [developers.facebook.com](https://developers.facebook.com). You need a Facebook Page linked to an Instagram Business/Creator account. Add `{PUBLIC_BASE_URL}/api/credentials/instagram/callback` as a valid OAuth redirect URI. Set `META_OAUTH_APP_ID` / `META_OAUTH_APP_SECRET` in `.env`.
-3. **`PUBLIC_BASE_URL`** must be a real, publicly reachable **HTTPS** URL, not `localhost` — it's used both to build the OAuth redirect URI above and, for Instagram specifically, as the base of the video URL Instagram's Graph API fetches directly from your server (Instagram does not accept an uploaded video body the way YouTube does). For local development, tunnel your server with something like `ngrok http 8000` and set `PUBLIC_BASE_URL` to the generated HTTPS URL.
+3. **`PUBLIC_BASE_URL`** must be a real, publicly reachable **HTTPS** URL, not `localhost` — it's used both to build the OAuth redirect URI above and, for Instagram specifically, as the base of the video URL Instagram's Graph API fetches directly from your server (Instagram does not accept an uploaded video body the way YouTube does). For local development, tunnel your server with something like `ngrok http 8000` and set `PUBLIC_BASE_URL` to the generated HTTPS URL. A tunnel makes the login page reachable by anyone, so close it when you are not publishing. Only two things work through it without the login: the OAuth callback, and a signed video link that expires after an hour.
 4. Click **Connect** next to each provider on the Connected accounts page to run the OAuth flow; **Disconnect** removes the stored credential. A connected card shows the account label and token expiry when known.
 5. Credentials are encrypted at rest with `CREDENTIALS_KEY` (a Fernet key) — see the config reference below. Without it, tokens are stored as plaintext with a warning (fine for local dev, not for anything shared).
 
@@ -332,6 +333,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 | `NVIDIA_PRICE_PER_1M_INPUT_TOKENS` | `0.0` | USD per 1M input tokens for NVIDIA NIM cost tracking — set from your real billing plan |
 | `NVIDIA_PRICE_PER_1M_OUTPUT_TOKENS` | `0.0` | USD per 1M output tokens for NVIDIA NIM cost tracking |
 | `CREDENTIALS_KEY` | *(empty)* | Fernet key encrypting `credentials.token_blob`/`refresh_token_blob`; plaintext with a warning when blank |
+| `APP_PASSWORD` | _(blank)_ | **Required.** Login for the whole web app, 16+ characters. API and workers must share it |
 | `PUBLIC_BASE_URL` | `http://localhost:8000` | Publicly reachable HTTPS URL for this server — builds the OAuth redirect URI and, for Instagram, the video URL it fetches. Required for real OAuth/Instagram publishing — see Publishing setup above |
 | `YOUTUBE_OAUTH_CLIENT_ID` | *(empty)* | YouTube Data API OAuth client ID |
 | `YOUTUBE_OAUTH_CLIENT_SECRET` | *(empty)* | YouTube Data API OAuth client secret |

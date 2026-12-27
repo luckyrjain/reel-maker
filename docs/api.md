@@ -2,6 +2,8 @@
 
 All endpoints are prefixed with `/api` (6 routers: `reels`, `jobs`, `cuts`, `cut_media`, `credentials`, `insights` — mounted in `api/main.py`). The browser receives HTML fragments (Jinja2 templates via HTMX) for every endpoint except `GET /api/jobs/{job_id}`, which is the one JSON endpoint in the app. `GET /` (not prefixed) serves the context-entry form.
 
+**Login:** every path, including `/static` and `/docs`, needs HTTP Basic with `APP_PASSWORD` (any username). `401` = missing or wrong login, `403` = a state-changing request from another site, `503` = `APP_PASSWORD` not set. Exceptions: `GET /api/credentials/{provider}/callback` (guarded by its one-time `state`) and `GET /api/cuts/{cut_id}/video` with a valid `expires` + `signature`. See `api/auth.py`.
+
 ---
 
 ## Reels

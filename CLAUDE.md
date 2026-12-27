@@ -37,11 +37,11 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 # Optional: Whisper word-level caption timing
 .venv/bin/pip install -e ".[captions]"
 cp .env.example .env              # fill in PEXELS_API_KEY + NVIDIA_API_KEY at minimum; set TTS_PROVIDER=edge for audio
-docker compose up -d              # starts postgres:5432 + redis:6379
+docker compose up -d              # starts postgres:5432 + redis:6379 (loopback only)
 .venv/bin/alembic upgrade head    # run migrations (0001–0003)
 
 # Daily dev — five terminals (Ollama only needed if not using NVIDIA NIM)
-.venv/bin/uvicorn api.main:app --reload                                                      # API at :8000
+.venv/bin/uvicorn api.main:app --reload                                                      # API at :8000 (needs APP_PASSWORD in .env, see api/auth.py)
 DATABASE_URL=... .venv/bin/celery -A worker.celery_app worker -Q generation -c 4 -l info    # LLM tasks (I/O-bound)
 DATABASE_URL=... .venv/bin/celery -A worker.celery_app worker -Q rendering --concurrency=1 -l info  # render tasks (CPU-bound)
 DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info                         # maintenance scheduler (stuck-job reaper)
