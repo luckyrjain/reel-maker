@@ -37,8 +37,8 @@ git clone <repo-url> reel-maker
 cd reel-maker
 
 python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"     # [dev] adds pytest
-.venv/bin/pip install edge-tts        # voiceover — see TTS note below
+.venv/bin/pip install -c constraints.txt -e ".[dev]"     # [dev] adds pytest
+.venv/bin/pip install -c constraints.txt edge-tts        # voiceover — see TTS note below
 ```
 
 ### 2. Configure environment
