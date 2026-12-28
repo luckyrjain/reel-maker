@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}What I practised{% endblock %}
+{% block main %}
+<h1>What I practised</h1>
+{% for day, names in days %}
+<h2>{{ day.day }} {{ day.strftime("%B") }}</h2>
+<ul>{% for name in names %}<li>{{ name }}</li>{% endfor %}</ul>
+{% else %}<p>Nothing yet.</p>{% endfor %}
+<p><a class="button" href="/home">Home</a></p>
+{% endblock %}

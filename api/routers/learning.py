@@ -1,6 +1,6 @@
-"""Parent screens for learning content: import, preview, approve, release, revoke, review pack.
+"""Parent screens for learning: content packages, children and their paired devices.
 
-Thin HTTP glue over engine/learning/packages.py. Nothing here serves a child: the child app is a
+Thin HTTP glue over engine/learning/packages.py and children.py. Nothing here serves a child: the child app is a
 separate process (docs/specs/2026-12-learning-p0-build-spec.md, section 2).
 """
 import base64
@@ -13,8 +13,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.db import get_db
-from api.models import LearningPackage
-from engine.learning import packages
+from api.models import LearningChild, LearningPackage
+from engine.learning import children, packages
 
 router = APIRouter(prefix="/learning")
 templates = Jinja2Templates(directory="ui/templates")
@@ -149,3 +149,54 @@ def preview_media(sha256: str):
         raise HTTPException(status_code=404, detail="Media not found")
     return Response(data, media_type=packages.media_type(data), headers={
         "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+
+
+# --- children and devices ----------------------------------------------------------------
+
+def _children_page(request: Request, db: Session, *, error: str = "", code_for: int | None = None, code: str = "",
+                   status_code: int = 200):
+    rows = db.query(LearningChild).order_by(LearningChild.id).all()
+    return templates.TemplateResponse(request, "learning_children.html", {
+        "children": [(c, children.devices(db, c.id)) for c in rows],
+        "error": error, "code_for": code_for, "code": code,
+    }, status_code=status_code, headers={"Cache-Control": "no-store"})  # the page can hold a pairing code
+
+
+def _change_children(request: Request, db: Session, action):
+    try:
+        action()
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Not found")
+    except (children.ChildError, IntegrityError) as e:
+        db.rollback()
+        message = str(e) if isinstance(e, children.ChildError) else "This changed in another tab: check and retry."
+        return _children_page(request, db, error=message, status_code=409)
+    return RedirectResponse("/api/learning/children", status_code=303)
+
+
+@router.get("/children", response_class=HTMLResponse)
+def list_children(request: Request, db: Session = Depends(get_db)):
+    return _children_page(request, db)
+
+
+@router.post("/children", response_class=HTMLResponse)
+def add_child(request: Request, alias: str = Form(""), confirmed: bool = Form(False), db: Session = Depends(get_db)):
+    return _change_children(request, db, lambda: children.add_child(db, alias, confirmed_age_band=confirmed))
+
+
+@router.post("/children/{child_id}/status", response_class=HTMLResponse)
+def set_child_status(child_id: int, request: Request, status: str = Form(""), db: Session = Depends(get_db)):
+    return _change_children(request, db, lambda: children.set_status(db, child_id, status))
+
+
+@router.post("/children/{child_id}/pairing-code", response_class=HTMLResponse)
+def create_pairing_code(child_id: int, request: Request, db: Session = Depends(get_db)):
+    """The code is on this response only: it is stored as a hash."""
+    codes = []
+    refused = _change_children(request, db, lambda: codes.append(children.create_pairing_code(db, child_id)))
+    return _children_page(request, db, code_for=child_id, code=codes[0]) if codes else refused
+
+
+@router.post("/devices/{device_id}/revoke", response_class=HTMLResponse)
+def revoke_device(device_id: int, request: Request, db: Session = Depends(get_db)):
+    return _change_children(request, db, lambda: children.revoke_device(db, device_id))

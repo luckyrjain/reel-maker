@@ -45,6 +45,14 @@ The prerequisites are complete within the set: M01 → M03 → M04, L02 → L04,
 - **PAIR-4** A token belongs to exactly one child. The child id always comes from the token, never from the request.
 - **PAIR-5** Tokens expire after 90 days. The parent can list devices and revoke one; the next request from it is refused.
 
+### Connecting a tablet
+
+1. In `.env`, set `LEARNING_CHILD_HOST` to the name the tablet will use for this computer, for example `my-computer.local`.
+2. Run `docker compose run --rm api alembic upgrade head` and import a content bundle once, so that `data/learning` exists. Then run `docker compose --profile learning up -d`. This opens port 443 to the home network; nothing else is opened.
+3. Copy the local certificate with `docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt .` and install it on the tablet as a trusted certificate.
+4. On this computer open `/api/learning/children`, add the child and choose "Connect a device".
+5. On the tablet open `https://my-computer.local` and type the code.
+
 ## 4. Content packages
 
 This section defines what a child can be served. Nothing else can be served.
@@ -79,10 +87,10 @@ States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. The o
 ## 6. Sessions and questions
 
 - **SES-1** A learning day is a calendar date in the household time zone. "Different sessions" in the evidence rules means different learning days.
-- **SES-2** A sitting offers at most one lesson and three checks. The child can stop at any point.
+- **SES-2** A sitting offers at most one lesson and three checks. The child can stop at any point. A new sitting starts after 30 minutes with no activity (DEC-9).
 - **SES-3** At most two `ACQUIRE` checks for one skill are served per learning day.
 - **SES-4** The family counts as seen when the server sends the question, before any answer.
-- **SES-5** One answer is scored per question shown. A repeat of the same `Idempotency-Key` returns the first result; a different second answer gets 409. `Idempotency-Key` is the only duplicate-protection key.
+- **SES-5** One answer is scored per question shown. A repeat of the same `Idempotency-Key` returns the first result; a different second answer gets 409. `Idempotency-Key` is the only duplicate-protection key. The child pages are plain HTML forms, so it is sent as the form field `key`.
 - **SES-6** The correct answer, hint and explanation are never sent before they are due. File names, alt text and page source must not reveal the answer.
 - **SES-7** Asking for a hint marks the answer as assisted. "I don't know" is a skip, not a wrong answer.
 - **SES-8** There is no timer, streak, score or ranking for the child.
@@ -135,7 +143,7 @@ If no unseen released check exists for the required role, show "Needs new questi
 | `kls_package` | Version code, type, skill, role, family, content JSON, state |
 | `kls_approval` | Version code, role (educator or parent), name, qualification, date, reply |
 | `kls_shown` | Child, package, option order, shown at. Unique per child and family for checks |
-| `kls_event` | Child, sequence, type, package, option, correct, assisted, time |
+| `kls_event` | Child, sequence, type (`open`, `finish`, `hint`, `answer`, `skip`), package, option, correct, assisted, time |
 
 - **DATA-1** Every child-linked table has the child id, and foreign keys that prevent linking to another child's rows.
 - **DATA-2** `kls_event` is append-only. Stages are computed, not stored as the truth.
@@ -160,9 +168,10 @@ Operator app, all under `/api/learning`:
 
 | Route | Does |
 |---|---|
-| `GET, POST /children` · `PATCH, DELETE /children/{id}` | Manage children |
+| `GET, POST /children` · `POST /children/{id}/status` | List, add, pause and resume children |
+| `DELETE /children/{id}` | Delete a child (B6) |
 | `POST /children/{id}/pairing-code` | Create a code |
-| `GET /children/{id}/devices` · `DELETE /devices/{id}` | List and revoke devices |
+| `POST /devices/{id}/revoke` | Disconnect a device (devices are listed on `/children`) |
 | `GET /children/{id}/progress` · `GET /children/{id}/export` | Progress and JSON export |
 | `GET, POST /packages` · `GET /packages/{code}` | List, import, preview |
 | `POST /packages/{code}/approvals` · `/release` · `/revoke` | Approval steps |
@@ -173,8 +182,10 @@ Child app:
 | Route | Does |
 |---|---|
 | `POST /pair` | Exchange a code for a device token |
-| `GET /home` · `PUT /theme` | Next activity, theme choice |
-| `POST /activities/{code}/open` | Show a lesson or check, record it as shown |
+| `GET /` · `GET /home` · `POST /theme` | Next activity, theme choice |
+| `POST /activities/{code}/open` | Record a lesson or check as shown |
+| `GET /activities/{code}` | Show an activity already opened in this sitting |
+| `POST /activities/{code}/finish` | Finish a lesson |
 | `POST /activities/{code}/hint` · `/answer` · `/skip` | Respond to a check |
 | `GET /journal` · `GET /media/{sha256}` | Child view, media for an opened package |
 
@@ -274,4 +285,5 @@ One check per row, one automated test each unless marked manual.
 | DEC-5 | Keep the Independent rule but show it as "Early evidence" | Proposed, educator to confirm |
 | DEC-6 | Who the educator is | Open |
 | DEC-7 | Where the spare child keys are kept | Open |
+| DEC-9 | A new sitting starts after 30 minutes with no activity | Proposed, owner to confirm |
 | DEC-8 | Data-protection position before anyone outside the family uses it | Open, needs counsel |

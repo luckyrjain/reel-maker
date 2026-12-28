@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% import "media.html" as m %}
+{% block title %}Screen {{ screen }} of {{ activity.scenes|length }}: {{ activity.skill|skill_name }}{% endblock %}
+{% block main %}
+<p class="kind">{{ activity.skill|skill_name }} · screen {{ screen }} of {{ activity.scenes|length }}</p>
+<h1 class="scene">{{ scene.text }}</h1>
+{{ m.media(scene.media) }}
+<nav class="actions" aria-label="Lesson">
+    {% if screen < activity.scenes|length %}<a class="button" href="/activities/{{ activity.code }}?screen={{ screen + 1 }}">Next</a>
+    {% else %}<form method="post" action="/activities/{{ activity.code }}/finish"><button type="submit">Finish</button></form>{% endif %}
+    {% if screen > 1 %}<a class="button quiet" href="/activities/{{ activity.code }}?screen={{ screen - 1 }}">Back</a>{% endif %}
+    <a href="/home">Stop</a>
+</nav>
+{% endblock %}

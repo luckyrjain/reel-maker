@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Connect this device{% endblock %}
+{% block main %}
+<h1>Ask a grown-up to help</h1>
+<p>This device needs a code before you can start.</p>
+{% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="/pair">
+    <label for="code">Code</label>
+    <input id="code" name="code" class="code" required maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <button type="submit">Connect</button>
+</form>
+{% endblock %}

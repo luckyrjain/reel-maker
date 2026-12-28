@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     video_store_dir: str = "./data/videos"
     # Pictures and audio of learning packages, named by SHA-256 (engine/learning/packages.py).
     learning_media_dir: str = "./data/learning"
+    # The only host name the child app answers to (api/child_app.py), e.g. "my-computer.local".
+    learning_child_host: str = "localhost"
+    # Decides when a new learning day starts.
+    household_timezone: str = "Asia/Kolkata"
 
     pexels_api_key: str = ""
     # Reserved for a future Pixabay source — Pixabay's public REST API has only

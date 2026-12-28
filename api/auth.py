@@ -81,7 +81,7 @@ def _has_valid_login(header: str) -> bool:
     return bool(separator) and hmac.compare_digest(password, settings.app_password.encode())
 
 
-def _is_cross_site(headers: Headers) -> bool:
+def is_cross_site(headers: Headers) -> bool:
     """Browsers attach a saved Basic login to requests other sites trigger, so a state-changing
     request must come from this app's own pages. Clients that send neither header (curl) are
     not browsers and carry no ambient login."""
@@ -122,6 +122,6 @@ class OperatorAuthMiddleware:
                 "Login required", status_code=401,
                 headers={"WWW-Authenticate": 'Basic realm="Reel Maker", charset="UTF-8"'},
             )
-        if method not in _SAFE_METHODS and _is_cross_site(headers):
+        if method not in _SAFE_METHODS and is_cross_site(headers):
             return PlainTextResponse("Cross-site request refused", status_code=403)
         return None

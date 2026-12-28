@@ -436,3 +436,11 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 | `POST /api/learning/educator-approvals` | Record a teacher's reply for `codes`; it must quote the pack code or every item code |
 | `POST /api/learning/review-packs` | Download one self-contained HTML page for the teacher |
 | `GET /api/learning/media/{sha256}` | Preview one media file |
+| `GET, POST /api/learning/children` | List children and devices, add a child (`alias`, `confirmed`) |
+| `POST /api/learning/children/{id}/status` | `active` or `paused`; a paused child's devices stop working at once |
+| `POST /api/learning/children/{id}/pairing-code` | Shows a one-use, 10-minute code; only its hash is stored |
+| `POST /api/learning/devices/{id}/revoke` | Disconnect a device |
+
+## Child app
+
+A separate process (`api/child_app.py`, port 8100), not part of the operator app and without its login. Every page except `/pair` needs a paired device's cookie (`401` with the pairing form otherwise). Unknown, revoked, not offered and another child's activities are all `404`. The routes are in section 12 of the build spec.

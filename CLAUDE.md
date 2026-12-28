@@ -242,8 +242,13 @@ api/
                       the template renders so the loaded reels are freed) and the api/display.py::safe_text
                       Jinja filter is registered here for niche, hook line and note text (Phase 8b)
     learning.py       /api/learning/*: parent screens for learning packages (import, preview, approvals, release,
-                      revoke, review pack, media preview). Thin glue over engine/learning/packages.py; serves
-                      no child
+                      revoke, review pack, media preview), children, pairing codes and devices. Thin glue over
+                      engine/learning/packages.py and children.py; serves no child
+  child_app.py        The child's app: a SEPARATE FastAPI process on port 8100 (`uvicorn api.child_app:app --port 8100
+                      --no-access-log`, or `docker compose --profile learning up -d` with the HTTPS proxy in Caddyfile).
+                      It must never import an operator, reel, credential or publishing module (a test checks the
+                      loaded modules and the exact route list). The child comes only from the device cookie. Plain
+                      HTML forms, no JavaScript and nothing loaded from outside; templates in ui/child/
 
 worker/
   celery_app.py       Celery instance; acks_late=True, beat schedule, split queues
@@ -361,6 +366,12 @@ engine/
                       parent approval of that exact code; servable_package()/servable_media() are the ONLY lookups
                       child-facing code may use. Status moves go through state.py::PACKAGE_TRANSITIONS. This repo is
                       public: never commit real questions, answers or family data (tests use invented content)
+    children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;
+                      child_for_token() is the only way child-facing code learns which child is asking
+    play.py           What a child is offered and how answers are scored (ticket B4). kls_event is append-only; every
+                      write locks the child row first. view() is the one place that decides what a page may contain,
+                      so the hint, answer and explanation never leave it before they are due (SES-6). Serves only
+                      lessons and ACQUIRE questions of skills without prerequisites until B5 adds the stages
     package.schema.json  The shape of a package (PKG-1); unknown fields are rejected
   hidden_text.py      strip_tag_chars(text) (Phase 8c) — removes Unicode TAG characters (U+E0000-E007F) from
                       operator-supplied text that is shown to a person AND fed to an LLM: they are invisible in a
@@ -871,6 +882,7 @@ migrations/
     0014_rendered_guide_fingerprint.py  Cut.rendered_guide_fingerprint column
     0015_cut_metric_snapshots.py  cut_metric_snapshots table
     0016_learning_packages.py  kls_package + kls_approval tables
+    0017_learning_children.py  kls_child, kls_pairing_code, kls_device, kls_shown, kls_event tables
 
 tests/
   test_evaluator.py           47 tests (3 added in Phase 7w: clip-availability credits a short-particle name, throughline sees the player in an interrogative hook, and its callback is case-insensitive — each mutation-tested at its call site) — all 17 evaluator axes + helpers, multi-platform dedupe,

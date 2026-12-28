@@ -32,6 +32,9 @@ PACKAGE_TRANSITIONS: dict[str, set[str]] = {
 }
 
 
+CHILD_TRANSITIONS: dict[str, set[str]] = {"active": {"paused"}, "paused": {"active"}}
+
+
 # The owner state each job type is responsible for while it is in flight, as
 # (owner_kind, status). Deliberately explicit rather than derived from the maps
 # above: "guide_ready" also has a "failed" edge but is not in flight (and a cut

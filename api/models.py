@@ -2,8 +2,8 @@ import enum
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, Column, Date, Float, ForeignKey, Integer, JSON, String, Text,
-    DateTime, Enum as SAEnum, UniqueConstraint, func,
+    Boolean, Column, Date, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, String, Text,
+    DateTime, Enum as SAEnum, UniqueConstraint, func, text,
 )
 from sqlalchemy.orm import DeclarativeBase, deferred, relationship, undefer
 
@@ -352,3 +352,80 @@ class LearningApproval(Base):
     approved_on = Column(Date, nullable=False)
     reply = Column(Text)
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class LearningChild(Base):
+    __tablename__ = "kls_child"
+
+    id = Column(Integer, primary_key=True)
+    alias = Column(String(20), nullable=False, unique=True)  # a nickname, never a full name
+    age_band = Column(String(10), nullable=False, default="7-9")
+    theme = Column(String(50), nullable=False, default="neutral")
+    status = Column(String(10), nullable=False, default="active")
+    band_confirmed_on = Column(Date, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class LearningPairingCode(Base):
+    __tablename__ = "kls_pairing_code"
+
+    id = Column(Integer, primary_key=True)
+    child_id = Column(Integer, ForeignKey("kls_child.id"), nullable=False, index=True)
+    code_hash = Column(String(64), nullable=False, unique=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True))
+
+
+class LearningDevice(Base):
+    __tablename__ = "kls_device"
+
+    id = Column(Integer, primary_key=True)
+    child_id = Column(Integer, ForeignKey("kls_child.id"), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True))
+
+
+class LearningShown(Base):
+    """A lesson or question this child has been sent. Never deleted while the child exists."""
+    __tablename__ = "kls_shown"
+    __table_args__ = (
+        UniqueConstraint("child_id", "package_code", name="uq_kls_shown_child_package"),
+        UniqueConstraint("child_id", "family", name="uq_kls_shown_child_family"),  # NULL for lessons
+        UniqueConstraint("id", "child_id", "package_code", name="uq_kls_shown_identity"),  # target of kls_event's key
+    )
+
+    id = Column(Integer, primary_key=True)
+    child_id = Column(Integer, ForeignKey("kls_child.id"), nullable=False)
+    package_code = Column(String(64), ForeignKey("kls_package.code"), nullable=False)
+    family = Column(String(20))
+    option_order = Column(JSON)  # CHECK only: option ids in the order this child sees them
+    shown_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class LearningEvent(Base):
+    """Append-only (DATA-2). Stages are computed from these rows, never stored."""
+    __tablename__ = "kls_event"
+    __table_args__ = (
+        # DATA-1: an event cannot point at another child's activity.
+        ForeignKeyConstraint(["shown_id", "child_id", "package_code"],
+                             ["kls_shown.id", "kls_shown.child_id", "kls_shown.package_code"], name="fk_kls_event_shown"),
+        UniqueConstraint("child_id", "seq", name="uq_kls_event_child_seq"),
+        UniqueConstraint("child_id", "idempotency_key", name="uq_kls_event_child_key"),
+        # SES-5: one answer or skip per question shown, whatever the application code does.
+        Index("uq_kls_event_outcome", "shown_id", unique=True,
+              postgresql_where=text("type IN ('answer', 'skip')"), sqlite_where=text("type IN ('answer', 'skip')")),
+    )
+
+    id = Column(Integer, primary_key=True)
+    child_id = Column(Integer, nullable=False)
+    seq = Column(Integer, nullable=False)
+    type = Column(String(10), nullable=False)  # open | finish | hint | answer | skip
+    shown_id = Column(Integer, nullable=False)
+    package_code = Column(String(64), nullable=False)
+    option_id = Column(String(10))
+    correct = Column(Boolean)
+    assisted = Column(Boolean)
+    idempotency_key = Column(String(64))
+    at = Column(DateTime(timezone=True), nullable=False)
