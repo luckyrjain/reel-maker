@@ -443,6 +443,11 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 | `GET /api/learning/children/{id}/progress` | Stages, counts, the answers behind them, and what comes next |
 | `POST /api/learning/children/{id}/next` | Move one offered activity (`code`) to the front |
 | `POST /api/learning/devices/{id}/revoke` | Disconnect a device |
+| `GET /api/learning/children/{id}/export` | Download everything stored about one child, as JSON |
+| `GET, POST /api/learning/children/{id}/delete` | Confirm and delete (`alias`, `spare_removed`): rows, backup key and local backup files |
+| `GET, POST /api/learning/backups` | List backups and spare-key status; make a backup now |
+| `POST /api/learning/children/{id}/backup-key` | Download the child's backup key, making it if there is none |
+| `POST /api/learning/children/{id}/backup-key/saved` | The parent confirms that key `code` is stored |
 
 ## Child app
 

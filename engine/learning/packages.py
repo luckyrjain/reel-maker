@@ -128,8 +128,10 @@ def read_media(sha256: str) -> bytes:
     return data
 
 
-def _store_media(sha256: str, data: bytes) -> None:
+def store_media(sha256: str, data: bytes) -> None:
     path = media_path(sha256)
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise PackageError("media file does not match its id")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{sha256}.tmp")
     tmp.write_bytes(data)
@@ -201,7 +203,7 @@ def import_bundle(db: Session, data: bytes) -> tuple[int, int]:
 
     wanted = {item["sha256"] for content in new.values() for item in media_items(content)}
     for sha256 in wanted & media.keys():
-        _store_media(sha256, media[sha256])
+        store_media(sha256, media[sha256])
     for code, content in new.items():
         db.add(LearningPackage(
             code=code, type=content["type"], skill=content["skill"], role=content.get("role"),

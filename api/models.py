@@ -364,6 +364,8 @@ class LearningChild(Base):
     status = Column(String(10), nullable=False, default="active")
     band_confirmed_on = Column(Date, nullable=False)
     next_code = Column(String(64), ForeignKey("kls_package.code"))  # the parent's pick, until it is opened
+    key_code = Column(String(12))  # which key encrypts this child's backups; the key itself is a file (BAK-2)
+    key_saved_at = Column(DateTime(timezone=True))  # when the parent said the spare copy is stored
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
 
 

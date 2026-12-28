@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     video_store_dir: str = "./data/videos"
     # Pictures and audio of learning packages, named by SHA-256 (engine/learning/packages.py).
     learning_media_dir: str = "./data/learning"
+    # Daily backups, and the key of each child's part of them (engine/learning/backup.py). Two
+    # separate folders: whoever copies the backups must not get the keys with them.
+    learning_backup_dir: str = "./data/learning-backups"
+    learning_keys_dir: str = "./data/learning-keys"
     # The only host name the child app answers to (api/child_app.py), e.g. "my-computer.local".
     learning_child_host: str = "localhost"
     # Decides when a new learning day starts.

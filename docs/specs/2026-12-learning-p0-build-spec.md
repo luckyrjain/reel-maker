@@ -162,13 +162,25 @@ If no unseen released check exists for the required role, show "Needs new questi
 
 There is no separate deny journal.
 
-- **BAK-1** The nightly backup writes one file for shared content and one file per child. Each child's file is encrypted with that child's own key.
-- **BAK-2** Child keys live outside the backup folder, with one spare copy the parent controls.
-- **BAK-3** Deleting a child removes their rows, their key and the spare copy. Older backup files for that child then cannot be read. The screen reminds the parent to remove the spare copy and waits for confirmation.
+- **BAK-1** The daily backup writes one file for shared content and one file per child. Each child's file is encrypted with that child's own key. It runs once per household day, in the first hour that the computer is on, because a home computer is often off at night.
+- **BAK-2** Child keys live outside the backup folder, with one spare copy the parent controls. The parent downloads it from the Backups page and confirms that it is stored. The page asks again if the key ever had to be replaced.
+- **BAK-3** Deleting a child removes their rows, their key and the spare copy. Older backup files for that child then cannot be read. The screen reminds the parent to remove the spare copy and waits for confirmation, with the nickname typed in. Backup files for that child on this computer go too. If the key cannot be removed, the child stays.
 - **BAK-4** Files the parent already exported cannot be recalled. The screen says so.
-- **BAK-5** After any restore the child app starts locked. All devices are revoked and every `RELEASED` package returns to `APPROVED`. The parent reconfirms each child and re-releases each package.
+- **BAK-5** After any restore the child app starts locked. All devices are revoked and every `RELEASED` package returns to `APPROVED`. The parent reconfirms each child and re-releases each package. Restored children are paused, and resuming one is the confirmation. Devices and pairing codes are not in the backup at all.
 - **BAK-6** `APP_PASSWORD` is not in the database, so a restore cannot bring back an old one.
 - **BAK-7** Backups older than 30 days are deleted. One restore onto a clean machine must pass before the pilot.
+
+The backup covers the learning module only: not the video projects, and not `.env`. A copy on the same disk does not survive that disk, so copy `data/learning-backups` to another disk now and then. Never copy `data/learning-keys` with it.
+
+**Restoring onto a clean machine (P0-39)**
+
+1. Get the code, write a new `.env` with a new `APP_PASSWORD`, then run `docker compose build` and `docker compose run --rm api alembic upgrade head`.
+2. Put the newest backup folder (a name like `2026-12-28_091500`) into `data/learning-backups/`, and the spare key files into `data/learning-keys/`. Keep their names. Do not put back the key of a child you deleted.
+3. Run `docker compose run --rm api python -m engine.learning.backup restore data/learning-backups/2026-12-28_091500`. It refuses a database that already holds learning data, and changes nothing if anything is wrong. It lists any child file it had no key for.
+4. On *Children and devices*, resume each child and connect the devices again. On *Learning content*, release each package again.
+5. Write down how long it took.
+
+If the database was restored in some other way, such as from a copy of the whole PostgreSQL volume, run `docker compose run --rm api python -m engine.learning.backup lock` before starting the child app. Such a copy can also bring back a deleted child: delete that child again.
 
 ## 12. Routes
 
@@ -177,11 +189,13 @@ Operator app, all under `/api/learning`:
 | Route | Does |
 |---|---|
 | `GET, POST /children` · `POST /children/{id}/status` · `/age-band` | List, add, pause and resume children, confirm the age band |
-| `DELETE /children/{id}` | Delete a child (B6) |
+| `GET, POST /children/{id}/delete` | Confirm and delete a child |
+| `GET, POST /backups` | List backups, back up now |
+| `POST /children/{id}/backup-key` · `/backup-key/saved` | Download the spare key, confirm that it is stored |
 | `POST /children/{id}/pairing-code` | Create a code |
 | `POST /devices/{id}/revoke` | Disconnect a device (devices are listed on `/children`) |
 | `GET /children/{id}/progress` · `POST /children/{id}/next` | Progress, and the parent's pick |
-| `GET /children/{id}/export` | JSON export (B6) |
+| `GET /children/{id}/export` | JSON export |
 | `GET, POST /packages` · `GET /packages/{code}` | List, import, preview |
 | `POST /packages/{code}/approvals` · `/release` · `/revoke` | Approval steps |
 | `POST /review-packs` | Export the review pack |
@@ -293,7 +307,7 @@ One check per row, one automated test each unless marked manual.
 | DEC-4 | Per-child backup keys replace the deny journal | Proposed, owner to confirm |
 | DEC-5 | Keep the Independent rule but show it as "Early evidence" | Proposed, educator to confirm |
 | DEC-6 | Who the educator is | Open |
-| DEC-7 | Where the spare child keys are kept | Open |
+| DEC-7 | Where the spare child keys are kept | The parent chooses when downloading the key: a USB stick or a password manager. Owner to say which |
 | DEC-9 | A new sitting starts after 30 minutes with no activity | Proposed, owner to confirm |
 | DEC-10 | The details in section 8 | Proposed, owner to confirm |
 | DEC-8 | Data-protection position before anyone outside the family uses it | Open, needs counsel |
