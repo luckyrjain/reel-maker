@@ -57,6 +57,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Who uses port 443?
+        run: sudo ss -ltnp
+
       - name: Run the learning stack
         run: python tests/learning_stack.py
 

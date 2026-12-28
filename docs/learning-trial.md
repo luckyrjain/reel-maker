@@ -11,7 +11,7 @@ For the parent running it. The rules behind it are in [the build spec](specs/202
    docker compose run --rm api alembic upgrade head
    docker compose up -d
    ```
-2. Open `http://localhost:8000/api/learning/packages` and import the six `_with_audio.zip` files. If you imported an older bundle without sound, open its items and revoke them ("Something else").
+2. Open `http://localhost:8000/api/learning/packages` and import the six `_with_audio.zip` files. If you imported an older bundle without sound, open its items and revoke them ("Another reason").
 3. When the teacher replies, record the approval there. Use the reply exactly as it was written.
 4. Choose **Check and approve the items one by one**. Listen to each recording. After each approval the next item opens.
 5. Press **Release the … approved items**.
