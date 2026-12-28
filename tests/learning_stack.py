@@ -130,7 +130,11 @@ def new_system():
 
 
 def start():
-    compose("up", "-d", quiet=True)
+    if compose("up", "-d", check=False, quiet=True).returncode:
+        # Seen once in 23 starts on GitHub: port 443 "already in use", with nothing found that held it.
+        subprocess.run(["sudo", "-n", "ss", "-tanp", "( sport = :443 )"])
+        time.sleep(5)
+        compose("up", "-d", quiet=True)
     wait(parent, "/api/learning/packages", 200)
     t = tablet()
     wait(t, "/home", 401)
