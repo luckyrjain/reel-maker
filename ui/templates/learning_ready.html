@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ready for the trial? — Reel Maker</title>
+    <link rel="stylesheet" href="/static/main.css">
+    <style>main ul { padding-left: 22px; } h2 { font-size: 1.1rem; }</style>
+</head>
+<body>
+<main style="max-width:900px;">
+    <div class="page-nav"><a href="/api/learning/packages" class="back" style="margin-bottom:0;">← Learning content</a> · <a href="/api/learning/children">Children and devices</a> · <a href="/api/learning/backups">Backups and spare keys</a></div>
+    <h1>Ready for the trial?</h1>
+    {% set open = checks|selectattr("problems")|list|length %}
+    <p role="status" style="background:{{ "#fef9c3" if open else "#dcfce7" }};padding:8px 12px;border-radius:6px;margin-bottom:16px;">{% if open %}Not yet: {{ open }} of {{ checks|length }} checks below need something.{% else %}Everything the app can check is in order. The list at the bottom is up to you.{% endif %}</p>
+
+    {% for c in checks %}
+    <section style="margin-bottom:16px;">
+        <h2>{{ "✗ To do" if c.problems else "✓ Done" }}: {{ c.title }}</h2>
+        {% if c.problems %}<ul>{% for p in c.problems[:12] %}<li>{{ p }}</li>{% endfor %}{% if c.problems|length > 12 %}<li>and {{ c.problems|length - 12 }} more</li>{% endif %}</ul>{% endif %}
+    </section>
+    {% endfor %}
+
+    <h2>What the app cannot check</h2>
+    <ul>
+        <li>You listened to every recording.</li>
+        <li>The teacher is qualified for ages 7 to 9 and is not you.</li>
+        <li>You restored a backup on another computer, and wrote down how long it took.</li>
+        <li>You did a lesson and three questions yourself on the real tablet, by touch and with sound.</li>
+    </ul>
+    <p class="form-hint" style="margin-top:12px;">The steps are in docs/learning-trial.md.</p>
+</main>
+</body>
+</html>

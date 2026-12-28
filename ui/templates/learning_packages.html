@@ -8,7 +8,7 @@
 </head>
 <body>
 <main style="max-width:900px;">
-    <div class="page-nav"><a href="/" class="back" style="margin-bottom:0;">← New reel</a> · <a href="/api/learning/children">Children and devices</a></div>
+    <div class="page-nav"><a href="/" class="back" style="margin-bottom:0;">← New reel</a> · <a href="/api/learning/children">Children and devices</a> · <a href="/api/learning/ready">Ready for the trial?</a></div>
     <h1>Learning content</h1>
     {% if message %}<p role="status" style="background:#dcfce7;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ message }}</p>{% endif %}
     {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ error }}</p>{% endif %}
@@ -18,6 +18,12 @@
         <button type="submit">Import</button>
     </form>
 
+    {% if to_check %}<p style="margin-bottom:16px;"><a href="/api/learning/packages/{{ to_check }}">Check and approve the items one by one</a></p>{% endif %}
+    {% if approved %}
+    <form method="post" action="/api/learning/releases" style="margin-bottom:28px;">
+        <button type="submit">Release the {{ approved }} approved item{{ "s" if approved != 1 }} for children</button>
+    </form>
+    {% endif %}
     {% if packages %}
     <form method="post" action="/api/learning/review-packs">
         <table class="reel-list">

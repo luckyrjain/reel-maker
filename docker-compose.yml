@@ -11,6 +11,7 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks: [default, child_only]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U reelmaker"]
       interval: 5s
@@ -114,9 +115,10 @@ services:
     build: .
     profiles: ["learning"]
     command: uvicorn api.child_app:app --host 0.0.0.0 --port 8100 --no-access-log
-    ports:
-      - "127.0.0.1:8100:8100"
-    # No env_file: this process must not hold the operator's password or API keys.
+    # This network has no way out, so nothing about a child can be sent to the internet, whatever
+    # the code does (P0-40). It also means that this port cannot be published: use the proxy.
+    networks: [child_only]
+    # No env file here: this process must not hold the operator's password or API keys.
     environment:
       DATABASE_URL: postgresql+psycopg2://reelmaker:reelmaker@postgres:5432/reelmaker
       LEARNING_CHILD_HOST: ${LEARNING_CHILD_HOST:-localhost}
@@ -130,6 +132,7 @@ services:
   proxy:
     image: caddy:2.10-alpine
     profiles: ["learning"]
+    networks: [default, child_only]
     ports:
       - "443:443"
     environment:
@@ -139,6 +142,10 @@ services:
       - caddy_data:/data
     depends_on:
       - child
+
+networks:
+  child_only:
+    internal: true
 
 volumes:
   postgres_data:

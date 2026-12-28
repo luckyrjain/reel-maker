@@ -4,7 +4,7 @@ Thin HTTP glue over engine/learning/packages.py, children.py, play.py and backup
 separate process (docs/specs/2026-12-learning-p0-build-spec.md, section 2).
 """
 import base64
-from datetime import date, timedelta
+from datetime import date
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -14,8 +14,8 @@ from sqlalchemy.orm import Session
 
 from api.config import settings
 from api.db import get_db
-from api.models import LearningChild, LearningPackage
-from engine.learning import backup, children, clock, evidence, packages, play
+from api.models import LearningApproval, LearningChild, LearningPackage
+from engine.learning import backup, children, clock, evidence, packages, play, ready
 
 router = APIRouter(prefix="/learning")
 templates = Jinja2Templates(directory="ui/templates")
@@ -25,10 +25,10 @@ _LIST = "/api/learning/packages"
 
 
 def _list_page(request: Request, db: Session, *, message: str = "", error: str = "", status_code: int = 200):
-    rows = db.query(LearningPackage).order_by(
-        LearningPackage.skill, LearningPackage.type.desc(), LearningPackage.family, LearningPackage.created_at).all()
+    rows = [(p, packages.approvals(db, p.code)) for p in packages.in_order(db)]
     return templates.TemplateResponse(request, "learning_packages.html", {
-        "packages": [(p, packages.approvals(db, p.code)) for p in rows],
+        "packages": rows, "approved": sum(p.status == "approved" for p, _ in rows),
+        "to_check": next(iter(packages.waiting_for_parent(db)), None),
         "message": message, "error": error, "today": clock.today().isoformat(),
     }, status_code=status_code)
 
@@ -37,8 +37,14 @@ def _package_page(request: Request, db: Session, code: str, *, error: str = "", 
     return templates.TemplateResponse(request, "learning_package.html", {
         "package": _get(db, code), "approvals": packages.approvals(db, code),
         "reasons": packages.REVOKE_REASONS, "error": error,
-        "has_audio": _every_part_has_audio(_get(db, code).content),
+        "waiting": packages.waiting_for_parent(db, after=code), "parent_name": _last_parent_name(db),
+        "has_audio": packages.every_part_has_audio(_get(db, code).content),
     }, status_code=status_code)
+
+
+def _last_parent_name(db: Session) -> str:
+    last = db.query(LearningApproval).filter(LearningApproval.role == "parent").order_by(LearningApproval.id.desc()).first()
+    return last.name if last else ""
 
 
 def _get(db: Session, code: str) -> LearningPackage:
@@ -48,12 +54,7 @@ def _get(db: Session, code: str) -> LearningPackage:
         raise HTTPException(status_code=404, detail="Package not found")
 
 
-def _every_part_has_audio(content: dict) -> bool:
-    parts = content["scenes"] if content["type"] == "LESSON" else [content]
-    return all(any(m["kind"] == "audio" for m in part["media"]) for part in parts)
-
-
-def _change(request: Request, db: Session, code: str, action):
+def _change(request: Request, db: Session, code: str, action, *, go_on: bool = False):
     _get(db, code)
     try:
         action()
@@ -61,6 +62,9 @@ def _change(request: Request, db: Session, code: str, action):
         db.rollback()
         message = str(e) if isinstance(e, packages.PackageError) else "this changed in another tab: check and retry"
         return _package_page(request, db, code, error=message, status_code=409)
+    if go_on:  # 72 items are a lot of clicks: straight on to the next one to check
+        waiting = packages.waiting_for_parent(db, after=code)
+        return RedirectResponse(f"{_LIST}/{waiting[0]}" if waiting else _LIST, status_code=303)
     return RedirectResponse(f"{_LIST}/{code}", status_code=303)
 
 
@@ -90,7 +94,7 @@ def preview_package(code: str, request: Request, db: Session = Depends(get_db)):
 
 @router.post("/packages/{code}/approvals", response_class=HTMLResponse)
 def approve_as_parent(code: str, request: Request, name: str = Form(""), db: Session = Depends(get_db)):
-    return _change(request, db, code, lambda: packages.approve_as_parent(db, code, name=name))
+    return _change(request, db, code, lambda: packages.approve_as_parent(db, code, name=name), go_on=True)
 
 
 @router.post("/packages/{code}/release", response_class=HTMLResponse)
@@ -101,6 +105,26 @@ def release_package(code: str, request: Request, db: Session = Depends(get_db)):
 @router.post("/packages/{code}/revoke", response_class=HTMLResponse)
 def revoke_package(code: str, request: Request, reason: str = Form(""), db: Session = Depends(get_db)):
     return _change(request, db, code, lambda: packages.revoke(db, code, reason=reason))
+
+
+@router.post("/releases", response_class=HTMLResponse)
+def release_everything_approved(request: Request, db: Session = Depends(get_db)):
+    """Each release still checks both approvals and every file. One that fails does not stop the others."""
+    done, problems = 0, []
+    for code in [p.code for p in packages.in_order(db) if p.status == "approved"]:
+        try:
+            packages.release(db, code)
+            done += 1
+        except packages.PackageError as e:
+            db.rollback()
+            problems.append(f"{packages.short_code(code)}: {e}.")
+    return _list_page(request, db, message=f"Released {done}.",
+                      error=f"Not released: {' '.join(problems)}" if problems else "", status_code=409 if problems else 200)
+
+
+@router.get("/ready", response_class=HTMLResponse)
+def ready_for_the_trial(request: Request, db: Session = Depends(get_db)):
+    return templates.TemplateResponse(request, "learning_ready.html", {"checks": ready.report(db)})
 
 
 @router.post("/educator-approvals", response_class=HTMLResponse)
@@ -160,7 +184,7 @@ def _children_page(request: Request, db: Session, *, error: str = "", code_for: 
     return templates.TemplateResponse(request, "learning_children.html", {
         "children": [(c, children.devices(db, c.id), children.band_needs_confirming(c)) for c in rows],
         "error": error, "code_for": code_for, "code": code,
-        "backup_late": bool(rows) and (_backup_late() or any(c.key_saved_at is None for c in rows)),
+        "backup_late": bool(rows) and (backup.is_late() or any(c.key_saved_at is None for c in rows)),
     }, status_code=status_code, headers={"Cache-Control": "no-store"})  # the page can hold a pairing code
 
 
@@ -260,11 +284,6 @@ def pick_next(child_id: int, code: str = Form(""), db: Session = Depends(get_db)
 _PRIVATE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
-def _backup_late() -> bool:
-    last = backup.last_day()
-    return last is None or clock.today() - last > timedelta(days=1)
-
-
 def _child_or_404(db: Session, child_id: int) -> LearningChild:
     try:
         return children.get_child(db, child_id)
@@ -306,7 +325,7 @@ def delete_child(child_id: int, request: Request, alias: str = Form(""), spare_r
 def _backups_page(request: Request, db: Session, *, error: str = "", status_code: int = 200):
     return templates.TemplateResponse(request, "learning_backups.html", {
         "children": db.query(LearningChild).order_by(LearningChild.id).all(), "backups": [p.name for p in backup.finished()],
-        "last": backup.last_day(), "late": _backup_late(), "folder": settings.learning_backup_dir,
+        "last": backup.last_day(), "late": backup.is_late(), "folder": settings.learning_backup_dir,
         "keep_days": backup.KEEP_DAYS, "key_name": backup.key_name, "day": clock.learning_day,
         "error": error}, status_code=status_code)
 

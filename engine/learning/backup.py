@@ -211,6 +211,11 @@ def last_day() -> date | None:
     return latest and date.fromisoformat(latest.name[:10])
 
 
+def is_late() -> bool:
+    last = last_day()
+    return last is None or clock.today() - last > timedelta(days=1)
+
+
 def back_up_if_due(db: Session) -> Path | None:
     """Once per household day, whenever the computer is on: a home computer is often off at night."""
     if last_day() == clock.today():
