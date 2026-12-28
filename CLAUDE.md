@@ -8,7 +8,7 @@ All-Python: FastAPI + Celery/Redis + PostgreSQL + SQLAlchemy/Alembic + MoviePy/F
 
 ## Runtime requirements
 
-- **Dependency caps** — CI installs the dev extras unpinned, so an unannounced major/minor release can break `main` for a reason unrelated to the change under test (this happened once: pytest 9.2 rejected a nested `pytest.approx`, which a cap on the next major would not have prevented, so a failure like that is still fixed in a normal PR; the caps stop the larger jumps). Three tools are therefore capped: `pytest>=8.0,<10` and `httpx>=0.27,<0.29` in `pyproject.toml` (httpx is a 0.x library whose minor releases have removed arguments, and `engine/render/safe_fetch.py` leans on `httpx.Client.stream` and httpcore's `connection.connect_tcp.complete` trace event for the download watchdog), and `ruff>=0.16,<0.17` in `.github/workflows/ci.yml` (0.x minors change rule behaviour even inside `--select F,E9`). The `httpx<0.29` cap now also protects `api/platform_http.py`'s reliance on the module-level `httpx.get/post/put` signatures, and is why the site-8 test compares the YouTube metadata as parsed JSON rather than raw bytes (httpx 0.28 changed the encoder's separators). Raise a cap deliberately, with a full test run on the new version, not by loosening it.
+- **Dependency caps** — CI and the Dockerfile install with `-c constraints.txt` (exact versions; regeneration command in its header), so a dependency change is now a visible diff. The caps below still bound what a regeneration can pick. They date from when CI installed unpinned: an unannounced major/minor release can break `main` for a reason unrelated to the change under test (this happened once: pytest 9.2 rejected a nested `pytest.approx`, which a cap on the next major would not have prevented, so a failure like that is still fixed in a normal PR; the caps stop the larger jumps). Three tools are therefore capped: `pytest>=8.0,<10` and `httpx>=0.27,<0.29` in `pyproject.toml` (httpx is a 0.x library whose minor releases have removed arguments, and `engine/render/safe_fetch.py` leans on `httpx.Client.stream` and httpcore's `connection.connect_tcp.complete` trace event for the download watchdog), and `ruff>=0.16,<0.17` in `.github/workflows/ci.yml` (0.x minors change rule behaviour even inside `--select F,E9`). The `httpx<0.29` cap now also protects `api/platform_http.py`'s reliance on the module-level `httpx.get/post/put` signatures, and is why the site-8 test compares the YouTube metadata as parsed JSON rather than raw bytes (httpx 0.28 changed the encoder's separators). Raise a cap deliberately, with a full test run on the new version, not by loosening it.
 - **Starlette ≥ 0.36 / 1.x** — `TemplateResponse` takes `request` as the first positional argument, not inside the context dict. All template calls use `templates.TemplateResponse(request, "template.html", {...})`.
 - **LLM — two tiers:**
   - `LLM_MODEL` (main generation, default `qwen3:14b`) — used for full guide generation and visuals prompts. Any OpenAI-compatible model works. The 3.2B `llama3.2` model is too small — it fails schema validation. Test a new model with one generation before relying on it.
@@ -37,11 +37,11 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 # Optional: Whisper word-level caption timing
 .venv/bin/pip install -e ".[captions]"
 cp .env.example .env              # fill in PEXELS_API_KEY + NVIDIA_API_KEY at minimum; set TTS_PROVIDER=edge for audio
-docker compose up -d              # starts postgres:5432 + redis:6379
+docker compose up -d              # starts postgres:5432 + redis:6379 (loopback only)
 .venv/bin/alembic upgrade head    # run migrations (0001–0003)
 
 # Daily dev — five terminals (Ollama only needed if not using NVIDIA NIM)
-.venv/bin/uvicorn api.main:app --reload                                                      # API at :8000
+.venv/bin/uvicorn api.main:app --reload                                                      # API at :8000 (needs APP_PASSWORD in .env, see api/auth.py)
 DATABASE_URL=... .venv/bin/celery -A worker.celery_app worker -Q generation -c 4 -l info    # LLM tasks (I/O-bound)
 DATABASE_URL=... .venv/bin/celery -A worker.celery_app worker -Q rendering --concurrency=1 -l info  # render tasks (CPU-bound)
 DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info                         # maintenance scheduler (stuck-job reaper)
@@ -107,6 +107,11 @@ api/
   main.py             FastAPI app factory; static files, Jinja2, all routers; lifespan hook
                       runs validate_configured_models() at startup (best-effort, never blocks —
                       see engine/generation/llm.py)
+  auth.py             OperatorAuthMiddleware: HTTP Basic login (APP_PASSWORD) in front of every path, fails closed
+                      (503 until a 16+ character password is set, no localhost shortcut: a tunnel arrives from
+                      127.0.0.1); cross-site state changes refused; signed_video_path() is the expiring link
+                      Instagram fetches. The only login-free paths are the OAuth callback and a validly signed
+                      GET /api/cuts/{id}/video. tests/test_auth.py walks every route, so a new one is covered
   config.py           pydantic-settings Settings; includes nvidia_api_key, nvidia_generation_model, use_nvidia_for_generation, pexels_api_key, huggingface_api_key, huggingface_image_model, huggingface_video_model, pixabay_api_key, credentials_key, max_paid_llm_calls_per_reel, nvidia_price_per_1m_input_tokens, nvidia_price_per_1m_output_tokens, public_base_url, youtube_oauth_client_id/secret, meta_oauth_app_id/secret, music_library_dir, huggingface_price_per_image, huggingface_price_per_video_second, evaluator_axis_weight_multipliers
                       (dict[str, float], default `{}` — the first dict-typed Settings field; pydantic-settings
                       parses its env var as JSON, e.g. `EVALUATOR_AXIS_WEIGHT_MULTIPLIERS='{"insight": 0.5}'`)

@@ -16,7 +16,7 @@ WORKDIR /app
 
 # Copy dependency manifests first so `pip install` is cached across rebuilds that only
 # touch application code — the common case during iteration.
-COPY pyproject.toml ./
+COPY pyproject.toml constraints.txt ./
 COPY api ./api
 COPY worker ./worker
 COPY engine ./engine
@@ -26,7 +26,7 @@ COPY engine ./engine
 # api/config.py) but isn't in pyproject.toml's own dependency list, matching this
 # repo's documented local setup (`pip install edge-tts` as a separate step, CLAUDE.md's
 # Commands section) exactly rather than inventing a second install path just for Docker.
-RUN pip install --no-cache-dir . && pip install --no-cache-dir edge-tts
+RUN pip install --no-cache-dir -c constraints.txt . edge-tts
 
 COPY migrations ./migrations
 COPY alembic.ini ./

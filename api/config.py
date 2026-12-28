@@ -2,6 +2,10 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
+    # Login for the whole web app (api/auth.py). Blank or under 16 characters means every
+    # request is refused — there is no unauthenticated mode.
+    app_password: str = ""
+
     # Explicit +psycopg2 driver — the project depends on psycopg2-binary specifically,
     # not psycopg (v3). A bare "postgresql://" scheme leaves SQLAlchemy to pick a
     # default dialect, and newer SQLAlchemy releases default that to psycopg (v3) if
