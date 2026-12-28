@@ -123,6 +123,14 @@ A **fresh answer** is a first, unassisted answer to a check from a family this c
 
 In this order: a flagged skill, a due `DELAYED` check, a due `TRANSFER` check, a skill in progress, then a new skill whose prerequisites are met. Ties go to the lowest skill id. The parent can pick another eligible item.
 
+Details settled while building B5 (DEC-10):
+
+- Each skill has at most one item in the list at a time. A question or lesson that is already open comes back before anything else.
+- A flagged skill gets an unseen `ACQUIRE` question.
+- A skill in progress gets its lesson first, then `ACQUIRE` questions.
+- The parent's pick moves one listed item to the front until it is opened. It cannot open a locked skill or go past the limits in section 6.
+- A lesson revoked for wrong content no longer counts as taught, so the corrected lesson is offered.
+
 If no unseen released check exists for the required role, show "Needs new questions" to the parent and offer the child something else. Never repeat a seen family as evidence.
 
 ## 9. Progress views
@@ -137,7 +145,7 @@ If no unseen released check exists for the required role, show "Needs new questi
 
 | Table | Holds |
 |---|---|
-| `kls_child` | Alias, age band, theme, state, band confirmed on |
+| `kls_child` | Alias, age band, theme, state, band confirmed on, the parent's pick |
 | `kls_device` | Child, token hash, expiry, revoked at |
 | `kls_pairing_code` | Child, code hash, expiry, used at |
 | `kls_package` | Version code, type, skill, role, family, content JSON, state |
@@ -168,11 +176,12 @@ Operator app, all under `/api/learning`:
 
 | Route | Does |
 |---|---|
-| `GET, POST /children` · `POST /children/{id}/status` | List, add, pause and resume children |
+| `GET, POST /children` · `POST /children/{id}/status` · `/age-band` | List, add, pause and resume children, confirm the age band |
 | `DELETE /children/{id}` | Delete a child (B6) |
 | `POST /children/{id}/pairing-code` | Create a code |
 | `POST /devices/{id}/revoke` | Disconnect a device (devices are listed on `/children`) |
-| `GET /children/{id}/progress` · `GET /children/{id}/export` | Progress and JSON export |
+| `GET /children/{id}/progress` · `POST /children/{id}/next` | Progress, and the parent's pick |
+| `GET /children/{id}/export` | JSON export (B6) |
 | `GET, POST /packages` · `GET /packages/{code}` | List, import, preview |
 | `POST /packages/{code}/approvals` · `/release` · `/revoke` | Approval steps |
 | `POST /review-packs` | Export the review pack |
@@ -218,7 +227,7 @@ All 26 drafted checks have a draft hint and explanation. G01 also has its lesson
 | B2 | Child app, proxy, pairing, devices | B1 | P0-04 to P0-10 pass |
 | B3 | Package import, schema check, approval, release, revoke, review pack | B1 | P0-11 to P0-16 pass |
 | B4 | Player and scoring with **G01** only | B2, B3 | P0-17 to P0-24 pass |
-| B5 | Evidence stages, next activity, progress views | B4 | P0-25 to P0-34 and P0-43 to P0-43 pass |
+| B5 | Evidence stages, next activity, progress views | B4 | P0-25 to P0-34 and P0-43 pass |
 | B6 | Export, delete, backup, restore | B5 | P0-35 to P0-39 pass |
 | B7 | Teacher comments on the G01 draft now; formal approval by version code once audio exists | B3 | Approval recorded, minutes per item known |
 | B8 | Remaining five skills, two themes | B5, B7 | All six skills released |
@@ -286,4 +295,5 @@ One check per row, one automated test each unless marked manual.
 | DEC-6 | Who the educator is | Open |
 | DEC-7 | Where the spare child keys are kept | Open |
 | DEC-9 | A new sitting starts after 30 minutes with no activity | Proposed, owner to confirm |
+| DEC-10 | The details in section 8 | Proposed, owner to confirm |
 | DEC-8 | Data-protection position before anyone outside the family uses it | Open, needs counsel |

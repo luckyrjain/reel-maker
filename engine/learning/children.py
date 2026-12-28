@@ -17,6 +17,8 @@ from api.state import CHILD_TRANSITIONS, transition
 from engine.learning import clock
 
 AGE_BAND = "7-9"
+OTHER_BAND = "other"
+CONFIRM_BAND_EVERY = timedelta(days=182)  # DASH-E
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no I, O, 0 or 1
 CODE_LENGTH = 8
 CODE_TTL = timedelta(minutes=10)
@@ -69,6 +71,18 @@ def set_status(db: Session, child_id: int, status: str) -> None:
     db.commit()
 
 
+def confirm_age_band(db: Session, child_id: int, *, in_band: bool) -> None:
+    """DASH-E. Outside the band nothing more is served (SES-9); the history stays."""
+    child = get_child(db, child_id, lock=True)
+    child.age_band = AGE_BAND if in_band else OTHER_BAND
+    child.band_confirmed_on = clock.today()
+    db.commit()
+
+
+def band_needs_confirming(child: LearningChild) -> bool:
+    return child.age_band == AGE_BAND and clock.today() - child.band_confirmed_on >= CONFIRM_BAND_EVERY
+
+
 # --- pairing -------------------------------------------------------------------------------
 
 class PairingLock:
@@ -99,8 +113,8 @@ pairing_lock = PairingLock()
 def create_pairing_code(db: Session, child_id: int) -> str:
     """A new code replaces any earlier unused one for the child."""
     child = get_child(db, child_id, lock=True)
-    if child.status != "active":
-        raise ChildError("Resume this child before pairing a device.")
+    if child.status != "active" or child.age_band != AGE_BAND:
+        raise ChildError("This child is paused or outside the 7 to 9 age band.")
     db.query(LearningPairingCode).filter(
         LearningPairingCode.child_id == child_id, LearningPairingCode.used_at.is_(None)).delete()
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))

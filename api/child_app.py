@@ -135,7 +135,8 @@ def set_theme(theme: str = Form(""), child: LearningChild = Depends(current_chil
 
 @app.get("/journal", response_class=HTMLResponse)
 def journal(request: Request, child: LearningChild = Depends(current_child), db: Session = Depends(get_db)):
-    return _page(request, "journal.html", days=play.journal(db, child))
+    return _page(request, "journal.html", days=play.journal(db, child),
+                 activity=play.next_activity(db, child))
 
 
 @app.get("/media/{sha256}")

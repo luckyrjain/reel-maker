@@ -1,21 +1,22 @@
-"""What a child is shown and how answers are recorded (ticket B4).
+"""What a child is shown and how answers are recorded (tickets B4 and B5).
 
 Rules are numbered in docs/specs/2026-12-learning-p0-build-spec.md (SES-*, PKG-7, DATA-2).
 Every write locks the child's row first, so one child's requests run one at a time; the unique
 keys on kls_shown and kls_event back that up.
 
-Until the evidence stages exist (B5) this serves only what needs none: skills without
-prerequisites, their lesson, then ACQUIRE questions.
+What comes next follows section 8; the stages it depends on come from evidence.py.
 """
 import re
 import secrets
+from collections import Counter
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from api.models import LearningChild, LearningEvent, LearningPackage, LearningShown
-from engine.learning import clock, packages
+from engine.learning import clock, evidence, packages
 from engine.learning.children import get_child
 from engine.learning.clock import aware, learning_day
 
@@ -24,7 +25,7 @@ SKILL_NAMES = {
     "M01": "Count to 20", "M03": "Add within 100, without carrying",
     "M04": "Subtract within 100, without borrowing",
 }
-OPEN_SKILLS = ("G01", "L02", "M01")  # the ones with no prerequisites (EV-6)
+ROLE_NAMES = {"ACQUIRE": "practice", "TRANSFER": "using it in a new way", "DELAYED": "remembering it later"}
 SITTING_GAP = timedelta(minutes=30)
 MAX_LESSONS, MAX_CHECKS = 1, 3       # per sitting (SES-2)
 MAX_ACQUIRE_PER_DAY = 2              # per skill and learning day (SES-3)
@@ -52,55 +53,155 @@ def sitting(events: list[LearningEvent]) -> set[int]:
     return ids
 
 
-def next_activity(db: Session, child: LearningChild) -> LearningPackage | None:
+@dataclass
+class Offer:
+    package: LearningPackage
+    reason: str
+
+
+@dataclass
+class Plan:
+    """Where a child is and what could come next, before the limits of one sitting."""
+    skills: dict[str, evidence.Skill]
+    offers: list[Offer]              # in the order of section 8
+    gaps: dict[str, str]             # skill -> what is missing, for the parent
+    sitting: set[int]
+    shown: dict[str, LearningShown]  # by package code
+    released: set[str]               # skills with released content
+    in_sitting: Counter              # package types used in this sitting
+
+
+def facts(events: list[LearningEvent], sent: dict[str, LearningPackage]) -> list[evidence.Fact]:
+    out = []
+    for e in events:
+        p = sent[e.package_code]
+        out.append(evidence.Fact(
+            type=e.type, at=aware(e.at), skill=p.skill, kind=p.type, role=p.role,
+            covers=frozenset(p.content.get("covers", ())), correct=e.correct, assisted=e.assisted,
+            valid=p.revoked_reason != "content_error"))
+    return out
+
+
+def plan(db: Session, child: LearningChild) -> Plan:
     events = _events(db, child.id)
+    shown = {row.package_code: row for row in db.query(LearningShown).filter(LearningShown.child_id == child.id)}
+    sent = {p.code: p for p in db.query(LearningPackage).filter(LearningPackage.code.in_(shown))}
+    released = db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(
+        LearningPackage.skill, LearningPackage.family, LearningPackage.code).all()
+    skills = evidence.replay(facts(events, sent))
     current = sitting(events)
     ended = {e.shown_id for e in events if e.type in (*OUTCOMES, "finish")}
-    shown = {row.package_code: row for row in
-             db.query(LearningShown).filter(LearningShown.child_id == child.id)}
-    sent = {p.code: p for p in db.query(LearningPackage).filter(LearningPackage.code.in_(shown))}
-    in_sitting = [sent[code].type for code, row in shown.items() if row.id in current]
-    released = db.query(LearningPackage).filter(
-        LearningPackage.status == "released", LearningPackage.skill.in_(OPEN_SKILLS)).order_by(
-        LearningPackage.skill, LearningPackage.family, LearningPackage.code).all()
-
-    def fits(package: LearningPackage) -> bool:
-        row = shown.get(package.code)
-        limit = MAX_LESSONS if package.type == "LESSON" else MAX_CHECKS
-        return (row is not None and row.id in current) or in_sitting.count(package.type) < limit
-
-    # A question already sent comes back until it is answered or skipped.
-    for package in released:
-        row = shown.get(package.code)
-        if package.type == "CHECK" and row and row.id not in ended and fits(package):
-            return package
-
-    # So does a lesson left half way, even if the child has since chosen other pictures.
-    for package in released:
-        row = shown.get(package.code)
-        if package.type == "LESSON" and row and row.id in current and row.id not in ended:
-            return package
-
     seen_families = {row.family for row in shown.values() if row.family}
     today = clock.today()
-    for skill in OPEN_SKILLS:
-        mine = [p for p in released if p.skill == skill]
-        taught = any(sent[code].skill == skill and sent[code].type == "LESSON" and row.id in ended
-                     for code, row in shown.items())
-        if not taught:
-            lessons = {p.theme: p for p in mine if p.type == "LESSON"}
-            lesson = lessons.get(child.theme) or lessons.get("neutral")
-            if lesson and fits(lesson):
-                return lesson
+    result = Plan(skills=skills, offers=[], gaps={}, sitting=current, shown=shown,
+                  released={p.skill for p in released},
+                  in_sitting=Counter(sent[code].type for code, row in shown.items() if row.id in current))
+    names = [s for s in sorted(result.released) if evidence.is_open(s, skills)]
+
+    def offer(package: LearningPackage, reason: str) -> None:
+        if all(o.package.skill != package.skill for o in result.offers):  # one step at a time per skill
+            result.offers.append(Offer(package, reason))
+
+    def unseen(skill: str, role: str) -> list[LearningPackage]:
+        return [p for p in released if p.skill == skill and p.role == role and p.family not in seen_families]
+
+    def offer_check(skill: str, role: str, reason: str) -> None:
+        choices = unseen(skill, role)
+        if role == "ACQUIRE":
+            missing = skills[skill].missing_parts
+            choices.sort(key=lambda p: not missing & set(p.content.get("covers", ())))  # EV-9; stable
+            served = sum(1 for code, row in shown.items() if sent[code].skill == skill
+                         and sent[code].role == "ACQUIRE" and learning_day(row.shown_at) == today)
+            if served >= MAX_ACQUIRE_PER_DAY:
+                return
+        if choices:
+            offer(choices[0], reason)
+
+    def offer_learning(skill: str, reason: str) -> None:
+        if skills[skill].taught:
+            return offer_check(skill, "ACQUIRE", reason)
+        lessons = {p.theme: p for p in released if p.skill == skill and p.type == "LESSON"}
+        lesson = lessons.get(child.theme) or lessons.get("neutral")
+        if lesson:
+            offer(lesson, reason)
+
+    # What is already open comes back first: a question until it is answered or skipped, and a lesson
+    # left half way in this sitting, even if the child has since chosen other pictures.
+    for package in released:
+        row = shown.get(package.code)
+        if row is None or row.id in ended or package.skill not in names:
             continue
-        served_today = sum(1 for code, row in shown.items() if sent[code].skill == skill
-                           and sent[code].role == "ACQUIRE" and learning_day(row.shown_at) == today)
-        if served_today >= MAX_ACQUIRE_PER_DAY:
-            continue
-        for package in mine:
-            if package.role == "ACQUIRE" and package.family not in seen_families and fits(package):
-                return package
+        state = skills[package.skill]
+        allowed = {"TRANSFER": state.independent_at, "DELAYED": state.applied_at}.get(package.role, True)
+        if allowed and (package.type == "CHECK" or row.id in current):
+            offer(package, "Not finished yet")
+
+    for skill in names:
+        if skills[skill].needs_practice:
+            offer_check(skill, "ACQUIRE", "Needs practice")
+    for skill in names:
+        due = skills[skill].delayed_due_at
+        if due is not None and clock.now() >= due:
+            offer_check(skill, "DELAYED", "Time to see if it is remembered")
+    for skill in names:
+        if skills[skill].independent_at is not None and skills[skill].applied_at is None:
+            offer_check(skill, "TRANSFER", "Ready to use it in a new way")
+    for skill in names:
+        if skills[skill].shown and skills[skill].independent_at is None:
+            offer_learning(skill, "In progress")
+    for skill in names:
+        if not skills[skill].shown:
+            offer_learning(skill, "New")
+
+    for skill in names:
+        gap = _gap(skills[skill], released, unseen)
+        if gap:
+            result.gaps[skill] = gap
+    return result
+
+
+def _gap(state: evidence.Skill, released: list[LearningPackage], unseen) -> str | None:
+    """Section 8: what the child's next step needs and does not have."""
+    if state.retained_at is not None and not state.needs_practice:
+        return None
+    if state.independent_at is None and not state.taught:
+        has_lesson = any(p.skill == state.skill and p.type == "LESSON" for p in released)
+        return None if has_lesson else "Needs a lesson"
+    if state.independent_at is None or state.needs_practice:
+        role = "ACQUIRE"
+    else:
+        role = "TRANSFER" if state.applied_at is None else "DELAYED"
+    choices = unseen(state.skill, role)
+    if not choices:
+        return f"Needs new questions ({ROLE_NAMES[role]})"
+    if role == "ACQUIRE" and state.independent_at is None:
+        missing = state.missing_parts - {part for p in choices for part in p.content.get("covers", ())}
+        if missing:
+            return f"Needs new questions about: {', '.join(sorted(missing))}"
     return None
+
+
+def next_activity(db: Session, child: LearningChild, *, ignore_sitting: bool = False) -> LearningPackage | None:
+    """The first offer that fits this sitting, or the parent's pick if that is one of them."""
+    current = plan(db, child)
+    fitting = [o.package for o in current.offers if ignore_sitting or _fits(current, o.package)]
+    picked = [p for p in fitting if p.code == child.next_code]
+    return next(iter(picked or fitting), None)
+
+
+def _fits(current: Plan, package: LearningPackage) -> bool:
+    row = current.shown.get(package.code)
+    limit = MAX_LESSONS if package.type == "LESSON" else MAX_CHECKS
+    return (row is not None and row.id in current.sitting) or current.in_sitting[package.type] < limit
+
+
+def pick_next(db: Session, child_id: int, code: str) -> None:
+    """The parent moves one of the current offers to the front, until it is opened."""
+    child = get_child(db, child_id, lock=True)
+    if code not in {o.package.code for o in plan(db, child).offers}:
+        raise LookupError("activity is not offered")
+    child.next_code = code
+    db.commit()
 
 
 def _shown(db: Session, child: LearningChild, code: str) -> tuple[LearningPackage, LearningShown]:
@@ -165,6 +266,31 @@ def journal(db: Session, child: LearningChild) -> list[tuple[date, list[str]]]:
     return list(days.items())
 
 
+def answers(db: Session, child: LearningChild) -> dict[str, list[dict]]:
+    """DASH-C: every answer and skip behind the stages, newest first, for the parent only."""
+    out: dict[str, list[dict]] = {}
+    rows = db.query(LearningEvent, LearningPackage).join(
+        LearningPackage, LearningPackage.code == LearningEvent.package_code).filter(
+        LearningEvent.child_id == child.id, LearningEvent.type.in_(OUTCOMES)).order_by(LearningEvent.seq.desc())
+    for event, package in rows:
+        text = {o["option_id"]: o["text"] for o in package.content["options"]}
+        out.setdefault(package.skill, []).append({
+            "day": learning_day(event.at), "role": ROLE_NAMES[package.role], "prompt": package.content["prompt"],
+            "chose": text.get(event.option_id), "correct": event.correct, "assisted": event.assisted,
+            "skipped": event.type == "skip", "valid": package.revoked_reason != "content_error"})
+    return out
+
+
+def counts(rows: list[dict]) -> dict[str, tuple[int, int]]:
+    """EV-7: correct and total first tries without a hint, by role. No percentages and no total score."""
+    out: dict[str, tuple[int, int]] = {}
+    for row in rows:
+        if row["valid"] and not row["skipped"] and not row["assisted"]:
+            right, total = out.get(row["role"], (0, 0))
+            out[row["role"]] = (right + bool(row["correct"]), total + 1)
+    return {role: out[role] for role in ROLE_NAMES.values() if role in out}
+
+
 # --- writing ---------------------------------------------------------------------------------
 
 def _record(db: Session, row: LearningShown, kind: str, **fields) -> None:
@@ -207,6 +333,8 @@ def open_activity(db: Session, child: LearningChild, code: str) -> None:
         db.add(row)
         db.flush()
     _record(db, row, "open")
+    if child.next_code == code:
+        child.next_code = None
     db.commit()
 
 

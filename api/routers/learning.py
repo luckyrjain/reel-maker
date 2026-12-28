@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from api.db import get_db
 from api.models import LearningChild, LearningPackage
-from engine.learning import children, clock, packages
+from engine.learning import children, clock, evidence, packages, play
 
 router = APIRouter(prefix="/learning")
 templates = Jinja2Templates(directory="ui/templates")
@@ -157,7 +157,7 @@ def _children_page(request: Request, db: Session, *, error: str = "", code_for: 
                    status_code: int = 200):
     rows = db.query(LearningChild).order_by(LearningChild.id).all()
     return templates.TemplateResponse(request, "learning_children.html", {
-        "children": [(c, children.devices(db, c.id)) for c in rows],
+        "children": [(c, children.devices(db, c.id), children.band_needs_confirming(c)) for c in rows],
         "error": error, "code_for": code_for, "code": code,
     }, status_code=status_code, headers={"Cache-Control": "no-store"})  # the page can hold a pairing code
 
@@ -200,3 +200,50 @@ def create_pairing_code(child_id: int, request: Request, db: Session = Depends(g
 @router.post("/devices/{device_id}/revoke", response_class=HTMLResponse)
 def revoke_device(device_id: int, request: Request, db: Session = Depends(get_db)):
     return _change_children(request, db, lambda: children.revoke_device(db, device_id))
+
+
+@router.post("/children/{child_id}/age-band", response_class=HTMLResponse)
+def confirm_age_band(child_id: int, request: Request, in_band: bool = Form(...), db: Session = Depends(get_db)):
+    return _change_children(request, db, lambda: children.confirm_age_band(db, child_id, in_band=in_band))
+
+
+# --- progress ----------------------------------------------------------------------------------
+
+# EV-7: the parent never sees "Independent", which three lucky guesses can reach.
+_STAGE_LABELS = {"Independent": "Early evidence", "Applied": "Used in a new way", "Retained": "Remembered later"}
+
+
+@router.get("/children/{child_id}/progress", response_class=HTMLResponse)
+def progress(child_id: int, request: Request, db: Session = Depends(get_db)):
+    try:
+        child = children.get_child(db, child_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Not found")
+    plan, answers = play.plan(db, child), play.answers(db, child)
+    skills = []
+    for name in sorted(plan.released | answers.keys()):
+        state, rows = plan.skills[name], answers.get(name, [])
+        skills.append({
+            "id": name, "name": play.SKILL_NAMES[name], "stage": _STAGE_LABELS.get(state.stage, state.stage),
+            "counts": play.counts(rows), "answers": rows, "needs_practice": state.needs_practice,
+            "gap": plan.gaps.get(name), "missing_parts": sorted(state.missing_parts) if state.shown else [],
+            "waiting_for": [play.SKILL_NAMES[p] for p in evidence.PREREQUISITES[name]
+                            if plan.skills[p].independent_at is None],
+            "due": state.delayed_due_at if state.delayed_due_at and state.delayed_due_at > clock.now() else None,
+        })
+    coming = play.next_activity(db, child, ignore_sitting=True)
+    return templates.TemplateResponse(request, "learning_progress.html", {
+        "child": child, "skills": skills, "offers": plan.offers, "next_code": coming and coming.code,
+        "names": play.SKILL_NAMES, "released": len(plan.released),
+        "reached": sum(1 for s in plan.released if plan.skills[s].independent_at is not None),
+        "confirm_band": children.band_needs_confirming(child), "day": clock.learning_day,
+    })
+
+
+@router.post("/children/{child_id}/next")
+def pick_next(child_id: int, code: str = Form(""), db: Session = Depends(get_db)):
+    try:
+        play.pick_next(db, child_id, code)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="That activity is no longer available. Go back and reload.")
+    return RedirectResponse(f"/api/learning/children/{child_id}/progress", status_code=303)

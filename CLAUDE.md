@@ -369,10 +369,14 @@ engine/
     children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;
                       child_for_token() is the only way child-facing code learns which child is asking
     clock.py          now(), today(), learning_day(): the household's day, never the server's UTC day. Tests patch clock.now
-    play.py           What a child is offered and how answers are scored (ticket B4). kls_event is append-only; every
-                      write locks the child row first. view() is the one place that decides what a page may contain,
-                      so the hint, answer and explanation never leave it before they are due (SES-6). Serves only
-                      lessons and ACQUIRE questions of skills without prerequisites until B5 adds the stages
+    evidence.py       Stages (ticket B5, spec section 7): replay() folds a child's events, in order, into one Skill per
+                      skill. Pure: no database, no clock, nothing stored. Change a rule here and in the test file's
+                      oracle(), a second implementation compared with it on random histories
+    play.py           What a child is offered and how answers are scored (tickets B4 and B5). plan() is the one place that
+                      decides what may come next (spec section 8); next_activity() applies the limits of one sitting.
+                      kls_event is append-only; every write locks the child row first. view() is the one place that
+                      decides what a page may contain, so the hint, answer and explanation never leave it before they
+                      are due (SES-6)
     package.schema.json  The shape of a package (PKG-1); unknown fields are rejected
   hidden_text.py      strip_tag_chars(text) (Phase 8c) — removes Unicode TAG characters (U+E0000-E007F) from
                       operator-supplied text that is shown to a person AND fed to an LLM: they are invisible in a
@@ -884,6 +888,7 @@ migrations/
     0015_cut_metric_snapshots.py  cut_metric_snapshots table
     0016_learning_packages.py  kls_package + kls_approval tables
     0017_learning_children.py  kls_child, kls_pairing_code, kls_device, kls_shown, kls_event tables
+    0018_learning_next_pick.py  kls_child.next_code (the parent's pick of the next activity)
 
 tests/
   test_evaluator.py           47 tests (3 added in Phase 7w: clip-availability credits a short-particle name, throughline sees the player in an interrogative hook, and its callback is case-insensitive — each mutation-tested at its call site) — all 17 evaluator axes + helpers, multi-platform dedupe,

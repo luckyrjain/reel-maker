@@ -439,6 +439,9 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 | `GET, POST /api/learning/children` | List children and devices, add a child (`alias`, `confirmed`) |
 | `POST /api/learning/children/{id}/status` | `active` or `paused`; a paused child's devices stop working at once |
 | `POST /api/learning/children/{id}/pairing-code` | Shows a one-use, 10-minute code; only its hash is stored |
+| `POST /api/learning/children/{id}/age-band` | `in_band` true or false; false stops everything for the child and keeps the history |
+| `GET /api/learning/children/{id}/progress` | Stages, counts, the answers behind them, and what comes next |
+| `POST /api/learning/children/{id}/next` | Move one offered activity (`code`) to the front |
 | `POST /api/learning/devices/{id}/revoke` | Disconnect a device |
 
 ## Child app

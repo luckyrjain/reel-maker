@@ -363,6 +363,7 @@ class LearningChild(Base):
     theme = Column(String(50), nullable=False, default="neutral")
     status = Column(String(10), nullable=False, default="active")
     band_confirmed_on = Column(Date, nullable=False)
+    next_code = Column(String(64), ForeignKey("kls_package.code"))  # the parent's pick, until it is opened
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
 
 
