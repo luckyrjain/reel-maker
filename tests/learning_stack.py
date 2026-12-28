@@ -157,12 +157,6 @@ def main():
     example = Path(".env.example").read_text()
     env = re.sub(r"(?m)^#?\s*(APP_PASSWORD|LEARNING_CHILD_HOST)=.*\n", "", example)
     Path(".env").write_text(f"{env}\nAPP_PASSWORD={PASSWORD}\nLEARNING_CHILD_HOST={HOST}\n")
-    expected = {"443"}
-    if port_is_taken():
-        print("Port 443 is taken on this machine: using it on 127.0.0.1 only", flush=True)
-        Path("../only-here.yml").write_text('services:\n  proxy:\n    ports: !override ["127.0.0.1:443:443"]\n')
-        os.environ["COMPOSE_FILE"] = f"docker-compose.yml{os.pathsep}../only-here.yml"
-        expected = set()  # tests/test_learning_ready.py checks the ports written in docker-compose.yml
     Path("data").mkdir()
     os.chmod("data", 0o777)  # the containers run as another user; Docker Desktop hides this
     try:
@@ -170,6 +164,12 @@ def main():
         new_system()
         Path("data/learning").mkdir(exist_ok=True)
         os.chmod("data/learning", 0o777)
+        expected = {"443"}
+        if port_is_taken():
+            print("Port 443 is taken on this machine: using it on 127.0.0.1 only", flush=True)
+            Path("../only-here.yml").write_text('services:\n  proxy:\n    ports: !override ["127.0.0.1:443:443"]\n')
+            os.environ["COMPOSE_FILE"] = f"docker-compose.yml{os.pathsep}../only-here.yml"
+            expected = set()  # tests/test_learning_ready.py checks the ports written in docker-compose.yml
         t = start()
 
         ok("Imported 2" in upload(bundle())[1], "a bundle is imported")
