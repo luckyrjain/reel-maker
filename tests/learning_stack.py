@@ -183,7 +183,8 @@ def main():
         t("POST", f"/activities/{question}/open")
         ok(t("POST", f"/activities/{question}/answer", {"choice": 1, "key": "k" * 22})[0] == 303, "an answer is stored")
 
-        ok(t("GET", "/home", host="evil.example")[0] != 200, "another name is refused")
+        # The proxy answers an unknown name itself, with an empty page (NET-3 for the app: test_child_app.py).
+        ok(t("GET", "/home", host="evil.example")[1] == "", "another name gets nothing")
         ok(t("GET", "/api/learning/packages")[0] == 404, "the parent's screens are not on the tablet's address")
         way_out = "import socket; socket.create_connection(('1.1.1.1', 443), 5)"
         ok(compose("exec", "-T", "api", "python", "-c", way_out, check=False).returncode == 0, "the test machine is online")
