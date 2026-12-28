@@ -227,11 +227,11 @@ Each skill needs 5 `ACQUIRE`, 3 `TRANSFER`, 3 `DELAYED` and 2 worked examples: 7
 | G01 | 11 | 11 |
 | M03 | 11 | 11 |
 | M04 | 11 | 11 |
-| L04 | 5 | 11 |
+| L04 | 11 | 11 |
 | M01 | 11 | 11 |
-| L02 | 0 | 11 |
+| L02 | 11 | 11 |
 
-All 49 drafted checks have a draft hint and explanation. G01, M01, M03 and M04 also have a lesson, two worked examples, pictures, alt text and a narration script, but no recorded audio. The 5 for L04 still need pictures, alt text and narration, and L02 is not started. A teacher has had a first look at G01 and found it good; nothing is formally approved.
+All 66 checks are drafted, and each has a hint and an explanation. All six skills have a lesson in the neutral theme, two worked examples, pictures, alt text and a narration script, but no recorded audio and no second theme. A teacher has had a first look at G01 and found it good; nothing is formally approved.
 
 ## 15. Build order
 
