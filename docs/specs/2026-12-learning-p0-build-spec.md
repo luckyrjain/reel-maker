@@ -27,7 +27,7 @@ The prerequisites are complete within the set: M01 → M03 → M04, L02 → L04,
 | Process | Listens on | Serves |
 |---|---|---|
 | Operator app (existing `api.main`) | 127.0.0.1:8000 | Parent screens and existing reel tools, behind `APP_PASSWORD` |
-| Child app (new, separate FastAPI app) | 127.0.0.1:8100 | Child routes only |
+| Child app (new, separate FastAPI app) | The containers' own network, port 8100 | Child routes only |
 | HTTPS proxy | Home network, port 443 | Forwards to the child app only |
 | PostgreSQL, Redis | 127.0.0.1 | Nothing on the network |
 
@@ -35,6 +35,7 @@ The prerequisites are complete within the set: M01 → M03 → M04, L02 → L04,
 - **NET-2** The child app does not import or mount any operator, reel, credential or publishing router.
 - **NET-3** A tunnel may point only at port 8000. The child app rejects any `Host` other than its configured name.
 - **NET-4** Parent screens are used on the host computer in P0.
+- **NET-6** The child app's container is on a network with no way out, so it cannot send anything to the internet. The same setting means that its port cannot be opened on this computer: the tablets reach it through the proxy.
 - **NET-5** Family tablets trust the proxy's local certificate. There is no plain-HTTP fallback.
 
 ## 3. Pairing a child's device
@@ -197,7 +198,9 @@ Operator app, all under `/api/learning`:
 | `GET /children/{id}/progress` · `POST /children/{id}/next` | Progress, and the parent's pick |
 | `GET /children/{id}/export` | JSON export |
 | `GET, POST /packages` · `GET /packages/{code}` | List, import, preview |
-| `POST /packages/{code}/approvals` · `/release` · `/revoke` | Approval steps |
+| `POST /packages/{code}/approvals` · `/release` · `/revoke` | Approval steps. After an approval the next item to check opens |
+| `POST /releases` | Release every item that has both approvals |
+| `GET /ready` | What is still missing before a child can start (section 18) |
 | `POST /review-packs` | Export the review pack |
 
 Child app:
@@ -216,7 +219,9 @@ Unknown ids and other children's ids both return 404.
 
 ## 13. Narration
 
-Audio is made while writing content, never while a child is using the app. The default is the existing `en-IN` voice, whose text goes to an outside service, so it must never include child data. A person listens to every file before approval. Check the voice service's terms before the pilot, or record the audio yourself.
+Audio is made while writing content, never while a child is using the app. The default is the existing `en-IN` voice, whose text goes to an outside service, so it must never include child data. A person listens to every file before approval.
+
+Checked on 28 December 2026: the clips are made with `edge-tts`, an unofficial way to use the voice that is built into the Edge browser. We found no published Microsoft terms that clearly allow or forbid using it this way. A [moderator's answer](https://learn.microsoft.com/en-us/answers/questions/2392491/unofficial-edge-tts-api) sees no problem with personal use, and [another](https://learn.microsoft.com/en-us/answers/questions/2088770/are-opensource-edge-tts-free-for-commercial-use) points to the paid Azure service for commercial use. Neither is legal advice. Decision: use the clips at home for the pilot only. Before anyone outside the family uses the app, make them again with an Azure Speech key or a person's voice. New clips mean new version codes and new approvals (DEC-11).
 
 ## 14. Content still to write
 
@@ -231,7 +236,7 @@ Each skill needs 5 `ACQUIRE`, 3 `TRANSFER`, 3 `DELAYED` and 2 worked examples: 7
 | M01 | 11 | 11 |
 | L02 | 11 | 11 |
 
-All 66 checks are drafted, and each has a hint and an explanation. All six skills have a lesson in the neutral theme, two worked examples, pictures, alt text and a narration script, but no recorded audio and no second theme. A teacher has had a first look at G01 and found it good; nothing is formally approved.
+All 66 checks are drafted, and each has a hint and an explanation. All six skills have a lesson in the neutral theme, two worked examples, pictures, alt text a narration script and recorded audio in the voice `en-IN-NeerjaNeural` (111 clips), but no second theme. A teacher has had a first look at G01 and found it good; nothing is formally approved.
 
 ## 15. Build order
 
@@ -292,10 +297,12 @@ One check per row, one automated test each unless marked manual.
 | P0-37 | BAK-3 | After deletion the child's older backup file cannot be decrypted |
 | P0-38 | BAK-5 | After a restore no device works and no package is served |
 | P0-39 | BAK-7 | Manual: a clean machine is restored from backup, with the time recorded |
-| P0-40 | DATA-4 | Recorded outbound traffic during a child session is empty |
+| P0-40 | DATA-4, NET-6 | Recorded outbound traffic during a child session is empty, and the child app's container cannot reach the internet |
 | P0-41 | APP-1 | Manual: every released package has both approvals on file |
 | P0-42 | DASH-D | Manual: the child view shows no failures, percentages or other children |
 | P0-43 | EV-9 | G01 with axle and ramp correct but wheel never correct stays below Independent |
+
+Besides the automated tests, `tests/learning_stack.py` runs on GitHub for every change. It starts the real containers, connects a pretend tablet over HTTPS, checks that only port 443 is open and that the child app cannot reach the internet, makes the daily backup through the worker, and restores it onto an empty system. It does not replace the manual checks at home (P0-03, P0-24, P0-39, P0-42).
 
 ## 17. Decisions
 
@@ -310,4 +317,12 @@ One check per row, one automated test each unless marked manual.
 | DEC-7 | Where the spare child keys are kept | The parent chooses when downloading the key: a USB stick or a password manager. Owner to say which |
 | DEC-9 | A new sitting starts after 30 minutes with no activity | Proposed, owner to confirm |
 | DEC-10 | The details in section 8 | Proposed, owner to confirm |
+| DEC-11 | Computer voice from the Edge browser, for use at home during the pilot only (section 13) | Owner chose the voice on 28 December 2026; limits proposed |
+| DEC-12 | The second theme waits until after the pilot. The pilot starts with the neutral theme only | Proposed, owner to confirm |
 | DEC-8 | Data-protection position before anyone outside the family uses it | Open, needs counsel |
+
+## 18. Pilot entry (B9)
+
+The parent opens **Ready for the trial?** on the Learning content page. It checks what the app can see: six complete skills, both approvals on every released item, a recording and intact files for each, a recent backup, stored spare keys, an address for the tablets, and a connected device.
+
+The rest is in [`docs/learning-trial.md`](../learning-trial.md): the checks by hand, how to run the trial, when to stop, and what to decide afterwards. The parent signs off by starting it.

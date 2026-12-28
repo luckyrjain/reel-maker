@@ -29,8 +29,9 @@
 
     {% if package.status == "draft" and "parent" not in approvals %}
     <form method="post" action="/api/learning/packages/{{ package.code }}/approvals" style="margin-bottom:20px;">
-        <label>Your name <input name="name" maxlength="200" required></label>
+        <label>Your name <input name="name" maxlength="200" value="{{ parent_name }}" required></label>
         <button type="submit">I checked this version and approve it</button>
+        <p class="form-hint">{{ waiting|length }} still to check, this one included.{% if waiting[0] != package.code %} <a href="/api/learning/packages/{{ waiting[0] }}">Go to the next one without approving</a>{% endif %}</p>
     </form>
     {% endif %}
     {% if package.status == "approved" %}

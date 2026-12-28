@@ -45,6 +45,25 @@ jobs:
       - name: Build image
         run: docker build -t reel-maker:ci .
 
+  # The real containers of docker-compose.yml: a pretend tablet over HTTPS, the child app's missing
+  # way out, one open port, the daily backup, and a restore onto an empty system.
+  learning-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run the learning stack
+        run: python tests/learning_stack.py
+
+      - name: Container logs
+        if: failure()
+        run: docker compose --profile learning logs --tail 60
+
   golden-reel:
     runs-on: ubuntu-latest
     steps:

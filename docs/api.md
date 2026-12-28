@@ -430,8 +430,10 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 | `GET /api/learning/packages` | List packages with status and approvals |
 | `POST /api/learning/packages` | Import a zip (`packages/*.json`, `media/*`), all or nothing |
 | `GET /api/learning/packages/{code}` | Preview; also records that the parent opened it |
-| `POST /api/learning/packages/{code}/approvals` | Parent approval (`name`) |
+| `POST /api/learning/packages/{code}/approvals` | Parent approval (`name`), then on to the next item to check |
 | `POST /api/learning/packages/{code}/release` | Release; needs both approvals of this exact version |
+| `POST /api/learning/releases` | Release every item that has both approvals; lists the ones it could not |
+| `GET /api/learning/ready` | What the app can check before the trial, and what it cannot |
 | `POST /api/learning/packages/{code}/revoke` | Final (`reason`: `content_error`, `rights`, `other`) |
 | `POST /api/learning/educator-approvals` | Record a teacher's reply for `codes`; it must quote the pack code or every item code |
 | `POST /api/learning/review-packs` | Download one self-contained HTML page for the teacher |

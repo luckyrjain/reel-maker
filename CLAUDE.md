@@ -246,7 +246,7 @@ api/
                       engine/learning/packages.py and children.py; serves no child
   child_app.py        The child's app: a SEPARATE FastAPI process on port 8100 (`uvicorn api.child_app:app --port 8100
                       --no-access-log`, or `docker compose --profile learning up -d` with the HTTPS proxy in Caddyfile).
-                      It must never import an operator, reel, credential or publishing module (a test checks the
+                      It must never import an operator, reel, credential or publishing module, and its container has no way out to the internet (docker-compose.yml, `child_only`; a test checks the
                       loaded modules and the exact route list). The child comes only from the device cookie. Plain
                       HTML forms, no JavaScript and nothing loaded from outside; templates in ui/child/
 
@@ -366,6 +366,8 @@ engine/
                       parent approval of that exact code; servable_package()/servable_media() are the ONLY lookups
                       child-facing code may use. Status moves go through state.py::PACKAGE_TRANSITIONS. This repo is
                       public: never commit real questions, answers or family data (tests use invented content)
+    ready.py          What is still missing before a child can start (ticket B9, spec section 18): report() behind GET
+                      /api/learning/ready. It only reads; the checks by hand are in docs/learning-trial.md
     children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;
                       child_for_token() is the only way child-facing code learns which child is asking
     backup.py         Export, delete, backup, restore (ticket B6, spec section 11). Each child's rows are encrypted with that

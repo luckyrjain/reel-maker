@@ -65,6 +65,11 @@ def media_items(content: dict) -> list[dict]:
     return [item for holder in holders for item in holder["media"]]
 
 
+def every_part_has_audio(content: dict) -> bool:
+    parts = content["scenes"] if content["type"] == "LESSON" else [content]
+    return all(any(m["kind"] == "audio" for m in part["media"]) for part in parts)
+
+
 def families(content: dict) -> set[str]:
     if content["type"] == "CHECK":
         return {content["family"]}
@@ -285,6 +290,19 @@ def approve_as_parent(db: Session, code: str, *, name: str) -> None:
         raise PackageError("open the preview before approving")  # APP-3
     _approve(db, package, role="parent", name=_clean(name, "Your name", 200), approved_on=clock.today())
     db.commit()
+
+
+def in_order(db: Session) -> list[LearningPackage]:
+    """Skill by skill, the lesson first."""
+    return db.query(LearningPackage).order_by(LearningPackage.skill, LearningPackage.type.desc(),
+                                              LearningPackage.family, LearningPackage.created_at).all()
+
+
+def waiting_for_parent(db: Session, *, after: str = "") -> list[str]:
+    """Codes of the drafts without a parent's approval, starting with the one that follows `after`."""
+    rows = in_order(db)
+    start = next((i + 1 for i, p in enumerate(rows) if p.code == after), 0)
+    return [p.code for p in rows[start:] + rows[:start] if p.status == "draft" and "parent" not in approvals(db, p.code)]
 
 
 def release(db: Session, code: str) -> None:
