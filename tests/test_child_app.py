@@ -248,6 +248,8 @@ def test_a_revoked_question_cannot_be_opened_answered_or_streamed(asha, db_sessi
 def test_nothing_sent_before_answering_gives_the_answer_away(asha, db_session):
     page = f"/activities/{asha.code}"
     before = asha.get(page).text + asha.get("/home").text + asha.get("/journal").text
+    before, keys = re.subn(r'name="key" value="[\w-]+"', "", before)  # random, so it can contain "o1" by chance
+    assert keys == 1
     for secret in ("A helpful clue.", "Because of this.", "correct", "o1", "o2", "o3", "The answer", "Test drawing"):
         assert secret not in before, secret
     assert asha.post(f"{page}/answer", data={"choice": 9, "key": KEY}).status_code == 422
