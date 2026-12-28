@@ -1,0 +1,277 @@
+# P0 build spec: family pilot (v2.2)
+
+Date: 28 December 2026. Implementation is tracked by ticket (section 15).
+
+**This file is the only authority for building P0.** If it is silent, stop and ask; do not guess.
+
+## 1. Scope
+
+One parent, one or more children aged 7–9, English, home network, one developer.
+
+| In P0 | Later |
+|---|---|
+| Six skills: M01, M03, M04, L02, L04, G01 | The other 61 skills |
+| Hand-written lessons and checks | AI generation |
+| Interactive player | MP4 export |
+| Parent and child progress views | Weekly plans, printable reports |
+| Offline educator approval | Reviewer accounts |
+| Two themes plus neutral, teaching scenes only | Custom themes |
+| Export, delete, backup, restore | Import, adult handover |
+| Fixed difficulty | Challenge levels (R41), placement (R44) |
+| Optional paper activity printed in the lesson, not recorded | Practical observations as evidence |
+
+The prerequisites are complete within the set: M01 → M03 → M04, L02 → L04, and G01 has none.
+
+## 2. Processes and network
+
+| Process | Listens on | Serves |
+|---|---|---|
+| Operator app (existing `api.main`) | 127.0.0.1:8000 | Parent screens and existing reel tools, behind `APP_PASSWORD` |
+| Child app (new, separate FastAPI app) | 127.0.0.1:8100 | Child routes only |
+| HTTPS proxy | Home network, port 443 | Forwards to the child app only |
+| PostgreSQL, Redis | 127.0.0.1 | Nothing on the network |
+
+- **NET-1** Only the proxy listens on the home network.
+- **NET-2** The child app does not import or mount any operator, reel, credential or publishing router.
+- **NET-3** A tunnel may point only at port 8000. The child app rejects any `Host` other than its configured name.
+- **NET-4** Parent screens are used on the host computer in P0.
+- **NET-5** Family tablets trust the proxy's local certificate. There is no plain-HTTP fallback.
+
+## 3. Pairing a child's device
+
+- **PAIR-1** The parent picks a child and gets a code of at least 8 random characters. It works once and expires after 10 minutes.
+- **PAIR-2** Five wrong codes in 10 minutes lock pairing for 10 minutes.
+- **PAIR-3** The device receives a random token in a `Secure`, `HttpOnly`, `SameSite=Strict` cookie. Only the token's SHA-256 is stored.
+- **PAIR-4** A token belongs to exactly one child. The child id always comes from the token, never from the request.
+- **PAIR-5** Tokens expire after 90 days. The parent can list devices and revoke one; the next request from it is refused.
+
+## 4. Content packages
+
+This section defines what a child can be served. Nothing else can be served.
+
+| Type | Contains | Scored |
+|---|---|---|
+| `LESSON` | Teaching scenes and worked examples for one skill, in one theme | No |
+| `CHECK` | Exactly one question, neutral theme | Yes |
+
+- **PKG-1** Every package matches `engine/learning/package.schema.json`.
+- **PKG-2** A package's version code is the SHA-256 of its canonical JSON (sorted keys, UTF-8, no extra whitespace), including the SHA-256 of every media file.
+- **PKG-3** Any change creates a new package with a new code and no approval.
+- **PKG-4** Each question belongs to one family. No family used in a lesson may be used in a check.
+- **PKG-5** Each check has one role: `ACQUIRE`, `TRANSFER` or `DELAYED`.
+- **PKG-6** Every check has exactly three options and exactly one correct option.
+- **PKG-7** Options are shuffled when shown and the order is stored. Answers are recorded by option id.
+
+States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. The only backward step is `RELEASED → APPROVED` after a restore (BAK-5).
+
+## 5. Educator approval, offline
+
+1. The parent exports a review pack: one file showing every screen, picture, narration text, question, answer, hint and explanation, with the version code of each package.
+2. The parent sends it to a qualified primary teacher. It contains no child data.
+3. The teacher replies with the date and the codes approved, or with corrections.
+4. The parent records the teacher's name, qualification, date, codes and the reply text.
+
+- **APP-1** A package can be released only with an educator approval and a parent approval for its exact code.
+- **APP-2** The educator must be a different person from the parent. This is a procedure, not something the software can prove, and the screen says so.
+- **APP-3** The parent must open the exact package preview before approving it.
+- **APP-4** AI review never counts as either approval.
+
+## 6. Sessions and questions
+
+- **SES-1** A learning day is a calendar date in the household time zone. "Different sessions" in the evidence rules means different learning days.
+- **SES-2** A sitting offers at most one lesson and three checks. The child can stop at any point.
+- **SES-3** At most two `ACQUIRE` checks for one skill are served per learning day.
+- **SES-4** The family counts as seen when the server sends the question, before any answer.
+- **SES-5** One answer is scored per question shown. A repeat of the same `Idempotency-Key` returns the first result; a different second answer gets 409. `Idempotency-Key` is the only duplicate-protection key.
+- **SES-6** The correct answer, hint and explanation are never sent before they are due. File names, alt text and page source must not reveal the answer.
+- **SES-7** Asking for a hint marks the answer as assisted. "I don't know" is a skip, not a wrong answer.
+- **SES-8** There is no timer, streak, score or ranking for the child.
+- **SES-9** Every request rechecks that the package is `RELEASED`, the child is active, and the age band is 7–9.
+
+## 7. Evidence rules
+
+A **fresh answer** is a first, unassisted answer to a check from a family this child has not seen before.
+
+| Stage | Reached when |
+|---|---|
+| Not introduced | Nothing shown |
+| Exploring | A lesson or check was shown |
+| Developing | One correct answer, assisted or not |
+| Independent | At least 3 fresh `ACQUIRE` answers, and the last 2 are correct on different learning days |
+| Applied | After Independent, 1 fresh correct `TRANSFER` answer |
+| Retained | After Applied, 1 fresh correct `DELAYED` answer, at least 168 hours after Independent and at least 24 hours after the last lesson, hint or explanation for that skill |
+
+- **EV-1** Stages come only from stored events, replayed in order. The same events always give the same result.
+- **EV-2** A stage never drops because of a wrong answer or time. It drops only when evidence is invalidated.
+- **EV-3** Two fresh wrong answers in a row after Independent set a "needs practice" flag. A fresh correct answer clears it.
+- **EV-4** `TRANSFER` is served only after Independent, and `DELAYED` only when its time conditions are met.
+- **EV-5** Revoking a package for a wrong answer invalidates its evidence. Revoking for rights does not. Seen families stay seen in both cases.
+- **EV-6** A skill opens when its prerequisites are Independent or higher.
+- **EV-9** G01 has three parts. It reaches Independent only when fresh correct `ACQUIRE` answers also cover wheel, axle and ramp. Each G01 check lists the parts it proves in `covers`. A part not yet proved is served first.
+- **EV-7** Parent screens call Independent "Early evidence" and show the raw counts, for example "2 of 3 correct". A child who guesses reaches this stage about 11% of the time within three questions and 26% within five.
+- **EV-8** Skills are labelled by what was tested: M03 is "Add within 100, without carrying" and M04 is "Subtract within 100, without borrowing".
+
+## 8. Choosing what comes next
+
+In this order: a flagged skill, a due `DELAYED` check, a due `TRANSFER` check, a skill in progress, then a new skill whose prerequisites are met. Ties go to the lowest skill id. The parent can pick another eligible item.
+
+If no unseen released check exists for the required role, show "Needs new questions" to the parent and offer the child something else. Never repeat a seen family as evidence.
+
+## 9. Progress views
+
+- **DASH-A** Counts cover the released skills, up to six. There is no overall score.
+- **DASH-B** "No evidence yet" is shown differently from "0 correct".
+- **DASH-C** Each stage opens to the answers behind it, with dates.
+- **DASH-D** The child sees what they practised and what is next. No failures, percentages, or other children.
+- **DASH-E** Twice a year the parent is asked to confirm the child's age band. If it is no longer 7–9, checks stop and history stays.
+
+## 10. Data
+
+| Table | Holds |
+|---|---|
+| `kls_child` | Alias, age band, theme, state, band confirmed on |
+| `kls_device` | Child, token hash, expiry, revoked at |
+| `kls_pairing_code` | Child, code hash, expiry, used at |
+| `kls_package` | Version code, type, skill, role, family, content JSON, state |
+| `kls_approval` | Version code, role (educator or parent), name, qualification, date, reply |
+| `kls_shown` | Child, package, option order, shown at. Unique per child and family for checks |
+| `kls_event` | Child, sequence, type, package, option, correct, assisted, time |
+
+- **DATA-1** Every child-linked table has the child id, and foreign keys that prevent linking to another child's rows.
+- **DATA-2** `kls_event` is append-only. Stages are computed, not stored as the truth.
+- **DATA-3** No full name, birth date, photo, voice, school or free text from a child is stored.
+- **DATA-4** No child data goes to any outside service or log. This repository is public, so never commit released question answers or any family data.
+
+## 11. Backup, delete and restore
+
+There is no separate deny journal.
+
+- **BAK-1** The nightly backup writes one file for shared content and one file per child. Each child's file is encrypted with that child's own key.
+- **BAK-2** Child keys live outside the backup folder, with one spare copy the parent controls.
+- **BAK-3** Deleting a child removes their rows, their key and the spare copy. Older backup files for that child then cannot be read. The screen reminds the parent to remove the spare copy and waits for confirmation.
+- **BAK-4** Files the parent already exported cannot be recalled. The screen says so.
+- **BAK-5** After any restore the child app starts locked. All devices are revoked and every `RELEASED` package returns to `APPROVED`. The parent reconfirms each child and re-releases each package.
+- **BAK-6** `APP_PASSWORD` is not in the database, so a restore cannot bring back an old one.
+- **BAK-7** Backups older than 30 days are deleted. One restore onto a clean machine must pass before the pilot.
+
+## 12. Routes
+
+Operator app, all under `/api/learning`:
+
+| Route | Does |
+|---|---|
+| `GET, POST /children` · `PATCH, DELETE /children/{id}` | Manage children |
+| `POST /children/{id}/pairing-code` | Create a code |
+| `GET /children/{id}/devices` · `DELETE /devices/{id}` | List and revoke devices |
+| `GET /children/{id}/progress` · `GET /children/{id}/export` | Progress and JSON export |
+| `GET, POST /packages` · `GET /packages/{code}` | List, import, preview |
+| `POST /packages/{code}/approvals` · `/release` · `/revoke` | Approval steps |
+| `POST /review-packs` | Export the review pack |
+
+Child app:
+
+| Route | Does |
+|---|---|
+| `POST /pair` | Exchange a code for a device token |
+| `GET /home` · `PUT /theme` | Next activity, theme choice |
+| `POST /activities/{code}/open` | Show a lesson or check, record it as shown |
+| `POST /activities/{code}/hint` · `/answer` · `/skip` | Respond to a check |
+| `GET /journal` · `GET /media/{sha256}` | Child view, media for an opened package |
+
+Unknown ids and other children's ids both return 404.
+
+## 13. Narration
+
+Audio is made while writing content, never while a child is using the app. The default is the existing `en-IN` voice, whose text goes to an outside service, so it must never include child data. A person listens to every file before approval. Check the voice service's terms before the pilot, or record the audio yourself.
+
+## 14. Content still to write
+
+Each skill needs 5 `ACQUIRE`, 3 `TRANSFER`, 3 `DELAYED` and 2 worked examples: 78 in total. Drafts live in the private spec package, not in this public repository.
+
+| Skill | Checks drafted | Checks needed |
+|---|---:|---:|
+| G01 | 11 | 11 |
+| M03 | 5 | 11 |
+| M04 | 5 | 11 |
+| L04 | 5 | 11 |
+| M01 | 0 | 11 |
+| L02 | 0 | 11 |
+
+All 26 drafted checks have a draft hint and explanation. G01 also has its lesson, two worked examples, pictures, alt text and narration script, but no recorded audio. The other 15 still need pictures, alt text and narration. None has been seen by an educator.
+
+## 15. Build order
+
+| Ticket | Work | Needs | Done when |
+|---|---|---|---|
+| B1 | Login on every route, loopback ports, pinned versions | – | Patch merged, P0-01 to P0-03 pass |
+| B2 | Child app, proxy, pairing, devices | B1 | P0-04 to P0-10 pass |
+| B3 | Package import, schema check, approval, release, revoke, review pack | B1 | P0-11 to P0-16 pass |
+| B4 | Player and scoring with **G01** only | B2, B3 | P0-17 to P0-24 pass |
+| B5 | Evidence stages, next activity, progress views | B4 | P0-25 to P0-34 and P0-43 to P0-43 pass |
+| B6 | Export, delete, backup, restore | B5 | P0-35 to P0-39 pass |
+| B7 | Teacher comments on the G01 draft now; formal approval by version code once audio exists | B3 | Approval recorded, minutes per item known |
+| B8 | Remaining five skills, two themes | B5, B7 | All six skills released |
+| B9 | Pilot entry | B6, B8 | P0-40 to P0-42 pass, owner signs off |
+
+## 16. Acceptance tests
+
+One check per row, one automated test each unless marked manual.
+
+| ID | Rule | Must be true |
+|---|---|---|
+| P0-01 | NET-1 | Every operator route without a login returns 401, except the OAuth callback and a valid signed video link |
+| P0-02 | NET-1 | A cross-site change request with a valid login returns 403 |
+| P0-03 | NET-1 | Manual: from a second device, only port 443 on the host answers |
+| P0-04 | NET-2 | The child app has only the routes in section 12 |
+| P0-05 | NET-3 | A child request with a wrong `Host` is refused |
+| P0-06 | PAIR-1 | A used code and an expired code both fail |
+| P0-07 | PAIR-2 | The sixth attempt after five wrong codes is refused |
+| P0-08 | PAIR-3 | The database contains no usable token |
+| P0-09 | PAIR-4 | Child A's token cannot read child B's activity, media or journal |
+| P0-10 | PAIR-5 | A revoked device's next request is refused |
+| P0-11 | PKG-1 | A package with an unknown field or a missing answer is rejected |
+| P0-12 | PKG-2 | Changing one media byte changes the version code |
+| P0-13 | PKG-4 | Importing a check whose family appears in a lesson is rejected |
+| P0-14 | APP-1 | Release fails if either approval is missing or is for another code |
+| P0-15 | APP-1 | The review pack shows every item and its code, and no child data |
+| P0-16 | SES-9 | A revoked package cannot be opened, answered or streamed |
+| P0-17 | SES-6 | Before answering, no response, page, file name or alt text contains the answer |
+| P0-18 | SES-5 | Repeating a request with the same key returns the same result and one event |
+| P0-19 | SES-5 | Two different answers sent at once give one scored event and one 409 |
+| P0-20 | SES-4 | Reloading after opening shows the same option order and no second exposure |
+| P0-21 | SES-7 | A correct answer after a hint is stored as assisted |
+| P0-22 | SES-7 | A skip adds no wrong answer and marks the family as seen |
+| P0-23 | SES-2 | The fourth check in a sitting is not offered |
+| P0-24 | SES-8 | Manual: G01 works by touch, keyboard and screen reader |
+| P0-25 | EV-1 | Replaying all events gives the same stages as computing them live |
+| P0-26 | SES-1 | Three correct answers stored on one learning day do not reach Independent |
+| P0-27 | EV-1 | Wrong, correct, then correct on the next day reaches Independent |
+| P0-28 | EV-4 | A `TRANSFER` check is never offered before Independent |
+| P0-29 | EV-4 | `DELAYED` is refused at 167 h 59 m and offered at 168 h |
+| P0-30 | EV-4 | An explanation 23 hours earlier blocks `DELAYED`; 24 hours does not |
+| P0-31 | EV-5 | Revoking for a wrong answer can lower a stage; revoking for rights cannot |
+| P0-32 | EV-6 | M03 is not offered until M01 is Independent |
+| P0-33 | DASH-B | A new child shows "No evidence yet", not 0% |
+| P0-34 | EV-7 | Parent progress shows "Early evidence" with raw counts |
+| P0-35 | DATA-3 | The export contains only the chosen child's data |
+| P0-36 | BAK-3 | After deletion no table, file or cache holds the child's rows |
+| P0-37 | BAK-3 | After deletion the child's older backup file cannot be decrypted |
+| P0-38 | BAK-5 | After a restore no device works and no package is served |
+| P0-39 | BAK-7 | Manual: a clean machine is restored from backup, with the time recorded |
+| P0-40 | DATA-4 | Recorded outbound traffic during a child session is empty |
+| P0-41 | APP-1 | Manual: every released package has both approvals on file |
+| P0-42 | DASH-D | Manual: the child view shows no failures, percentages or other children |
+| P0-43 | EV-9 | G01 with axle and ramp correct but wheel never correct stays below Independent |
+
+## 17. Decisions
+
+| ID | Decision | Status |
+|---|---|---|
+| DEC-1 | No VPN; educator reviews offline | Follows from owner's constraint |
+| DEC-2 | Six skills, no AI generation, no MP4 in P0 | Proposed, owner to confirm |
+| DEC-3 | Two themes plus neutral, teaching scenes only | Proposed, owner to confirm |
+| DEC-4 | Per-child backup keys replace the deny journal | Proposed, owner to confirm |
+| DEC-5 | Keep the Independent rule but show it as "Early evidence" | Proposed, educator to confirm |
+| DEC-6 | Who the educator is | Open |
+| DEC-7 | Where the spare child keys are kept | Open |
+| DEC-8 | Data-protection position before anyone outside the family uses it | Open, needs counsel |

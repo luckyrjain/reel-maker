@@ -1,6 +1,6 @@
 # API Reference
 
-All endpoints are prefixed with `/api` (6 routers: `reels`, `jobs`, `cuts`, `cut_media`, `credentials`, `insights` — mounted in `api/main.py`). The browser receives HTML fragments (Jinja2 templates via HTMX) for every endpoint except `GET /api/jobs/{job_id}`, which is the one JSON endpoint in the app. `GET /` (not prefixed) serves the context-entry form.
+All endpoints are prefixed with `/api` (7 routers: `reels`, `jobs`, `cuts`, `cut_media`, `credentials`, `insights`, `learning` — mounted in `api/main.py`). The browser receives HTML fragments (Jinja2 templates via HTMX) for every endpoint except `GET /api/jobs/{job_id}`, which is the one JSON endpoint in the app. `GET /` (not prefixed) serves the context-entry form.
 
 **Login:** every path, including `/static` and `/docs`, needs HTTP Basic with `APP_PASSWORD` (any username). `401` = missing or wrong login, `403` = a state-changing request from another site, `503` = `APP_PASSWORD` not set. Exceptions: `GET /api/credentials/{provider}/callback` (guarded by its one-time `state`) and `GET /api/cuts/{cut_id}/video` with a valid `expires` + `signature`. See `api/auth.py`.
 
@@ -418,3 +418,21 @@ The HTML fragments use `.badge-{status}` classes (`ui/static/main.css`) for colo
 - Transient failures (connection errors, timeouts, HTTP 429/5xx) are retried twice with 30 s/60 s backoff before the job is failed (`generate_guide` and `render_cut` only — `enrich_context` and `publish_cut` never retry automatically: an enrichment retry re-runs a paid call for no gain, and a publish retry after an accepted upload could post twice). During backoff the job sits at `pending` with `error` set to `"transient failure, retry N: ..."`; the message is cleared if a later attempt succeeds
 - Wikimedia CDN 429 rate-limits are handled silently (retry + fallback) and never fail the job; the beat falls through the asset chain instead
 - A router whose `.delay()` call itself raises (broker unreachable) fails the job immediately (`fail_unenqueued`, via the shared `api/enqueue.py::enqueue_job`) and returns `503` to the browser, rather than leaving a `pending` job for the reaper's much longer (240 min) staleness window to eventually catch
+
+---
+
+## Learning content
+
+Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-spec.md`). A refused change re-renders the page with the reason and a `409` (`422` for a bad upload); an unknown code is `404`.
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/learning/packages` | List packages with status and approvals |
+| `POST /api/learning/packages` | Import a zip (`packages/*.json`, `media/*`), all or nothing |
+| `GET /api/learning/packages/{code}` | Preview; also records that the parent opened it |
+| `POST /api/learning/packages/{code}/approvals` | Parent approval (`name`) |
+| `POST /api/learning/packages/{code}/release` | Release; needs both approvals of this exact version |
+| `POST /api/learning/packages/{code}/revoke` | Final (`reason`: `content_error`, `rights`, `other`) |
+| `POST /api/learning/educator-approvals` | Record a teacher's reply for `codes`; it must quote the pack code or every item code |
+| `POST /api/learning/review-packs` | Download one self-contained HTML page for the teacher |
+| `GET /api/learning/media/{sha256}` | Preview one media file |
