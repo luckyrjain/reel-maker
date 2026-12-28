@@ -78,8 +78,7 @@ def wait(site, path, status):
         except (OSError, http.client.HTTPException) as e:
             last = repr(e)
         time.sleep(1)
-    subprocess.run("docker ps; sudo -n ss -ltnp; sudo -n iptables -t nat -S; sudo -n nft list ruleset | grep -n 443; "
-                   "curl -kvsm5 --resolve family.test:443:127.0.0.1 https://family.test/ 2>&1 | head -40", shell=True)
+    subprocess.run("docker ps; sudo -n ss -ltnp", shell=True)
     sys.exit(f"{path} did not answer {status}, last: {last}")
 
 
@@ -89,12 +88,7 @@ parent = Site(lambda: http.client.HTTPConnection("127.0.0.1", 8000, timeout=30),
 
 def tablet():
     """Trusts only the proxy's own certificate, as a tablet does, and checks the name on it."""
-    for _ in range(30):  # the proxy makes its certificate a moment after it starts
-        if compose("cp", "proxy:/data/caddy/pki/authorities/local/root.crt", "data/root.crt", check=False, quiet=True).returncode == 0:
-            break
-        time.sleep(1)
-    else:
-        sys.exit("the proxy made no certificate")
+    compose("cp", "proxy:/data/caddy/pki/authorities/local/root.crt", "data/root.crt", quiet=True)
     trust = ssl.create_default_context(cafile="data/root.crt")
 
     class Connection(http.client.HTTPSConnection):
@@ -133,18 +127,18 @@ def upload(data):
     return parent("POST", "/api/learning/packages", body=body, kind=f"multipart/form-data; boundary={edge}")
 
 
+def port_is_taken():
+    """GitHub's machines sometimes run a program of their own ("outbound-proxy") on 127.0.0.2:443. Docker then
+    cannot open port 443 for every address, and a second `up` starts the proxy with the port silently closed."""
+    return bool(subprocess.run(["ss", "-ltnH", "( sport = :443 )"], capture_output=True, text=True, check=True).stdout.strip())
+
+
 def new_system():
     compose("run", "--rm", "api", "alembic", "upgrade", "head", quiet=True)
 
 
 def start():
-    # GitHub's machines sometimes run a program of their own ("outbound-proxy") on 127.0.0.2:443, which
-    # keeps Docker from opening port 443. Show who holds the port, and wait for it.
-    for attempt in range(6):
-        if compose("up", "-d", check=attempt == 5, quiet=True).returncode == 0:
-            break
-        subprocess.run(["sudo", "-n", "ss", "-ltnp", "( sport = :443 )"])
-        time.sleep(10)
+    compose("up", "-d", quiet=True)
     wait(parent, "/api/learning/packages", 200)
     t = tablet()
     wait(t, "/home", 401)
@@ -163,6 +157,12 @@ def main():
     example = Path(".env.example").read_text()
     env = re.sub(r"(?m)^#?\s*(APP_PASSWORD|LEARNING_CHILD_HOST)=.*\n", "", example)
     Path(".env").write_text(f"{env}\nAPP_PASSWORD={PASSWORD}\nLEARNING_CHILD_HOST={HOST}\n")
+    expected = {"443"}
+    if port_is_taken():
+        print("Port 443 is taken on this machine: using it on 127.0.0.1 only", flush=True)
+        Path("../only-here.yml").write_text('services:\n  proxy:\n    ports: !override ["127.0.0.1:443:443"]\n')
+        os.environ["COMPOSE_FILE"] = f"docker-compose.yml{os.pathsep}../only-here.yml"
+        expected = set()  # tests/test_learning_ready.py checks the ports written in docker-compose.yml
     Path("data").mkdir()
     os.chmod("data", 0o777)  # the containers run as another user; Docker Desktop hides this
     try:
@@ -206,7 +206,7 @@ def main():
         ok(compose("exec", "-T", "child", "sh", "-c", 'test -z "$APP_PASSWORD$NVIDIA_API_KEY"', check=False).returncode == 0,
            "the child app holds no password or key")
         ports = subprocess.run(["docker", "ps", "--format", "{{.Ports}}"], capture_output=True, text=True, check=True).stdout
-        ok(set(re.findall(r"(?:0\.0\.0\.0|\[::\]):(\d+)->", ports)) == {"443"}, "only port 443 is open to the network")
+        ok(set(re.findall(r"(?:0\.0\.0\.0|\[::\]):(\d+)->", ports)) == expected, f"open to the network: {expected or 'nothing'}")
 
         compose("exec", "-T", "api", "python", "-c",
                 "from worker.tasks.learning_backup import back_up_learning as b; b.delay()")
