@@ -241,6 +241,9 @@ api/
                       _insights_context(db) (one load_reel_stats(), shared by both analyses, returns before
                       the template renders so the loaded reels are freed) and the api/display.py::safe_text
                       Jinja filter is registered here for niche, hook line and note text (Phase 8b)
+    learning.py       /api/learning/*: parent screens for learning packages (import, preview, approvals, release,
+                      revoke, review pack, media preview). Thin glue over engine/learning/packages.py; serves
+                      no child
 
 worker/
   celery_app.py       Celery instance; acks_late=True, beat schedule, split queues
@@ -351,6 +354,14 @@ worker/
                       rather than accumulates a time series" Open Issues item; see Key conventions
 
 engine/
+  learning/
+    packages.py       Kids learning content (ticket B3, docs/specs/2026-12-learning-p0-build-spec.md): a package is one
+                      lesson or question, its primary key is the hash of its content, and it is never edited.
+                      import_bundle() is all-or-nothing over an untrusted zip; release() needs an educator and a
+                      parent approval of that exact code; servable_package()/servable_media() are the ONLY lookups
+                      child-facing code may use. Status moves go through state.py::PACKAGE_TRANSITIONS. This repo is
+                      public: never commit real questions, answers or family data (tests use invented content)
+    package.schema.json  The shape of a package (PKG-1); unknown fields are rejected
   hidden_text.py      strip_tag_chars(text) (Phase 8c) — removes Unicode TAG characters (U+E0000-E007F) from
                       operator-supplied text that is shown to a person AND fed to an LLM: they are invisible in a
                       browser, mirror ASCII, and an LLM reads them ("ASCII smuggling"). The ONLY exception is an
@@ -859,6 +870,7 @@ migrations/
     0013_reaper_resume_and_claim_token.py  Job.reaper_resumes + Job.claim_token columns
     0014_rendered_guide_fingerprint.py  Cut.rendered_guide_fingerprint column
     0015_cut_metric_snapshots.py  cut_metric_snapshots table
+    0016_learning_packages.py  kls_package + kls_approval tables
 
 tests/
   test_evaluator.py           47 tests (3 added in Phase 7w: clip-availability credits a short-particle name, throughline sees the player in an interrogative hook, and its callback is case-insensitive — each mutation-tested at its call site) — all 17 evaluator axes + helpers, multi-platform dedupe,

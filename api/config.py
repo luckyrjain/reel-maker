@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     tts_provider: str = "edge"
     asset_store_dir: str = "./data/assets"
     video_store_dir: str = "./data/videos"
+    # Pictures and audio of learning packages, named by SHA-256 (engine/learning/packages.py).
+    learning_media_dir: str = "./data/learning"
 
     pexels_api_key: str = ""
     # Reserved for a future Pixabay source — Pixabay's public REST API has only

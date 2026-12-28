@@ -1,0 +1,271 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "P0 content package",
+ "oneOf": [
+  {
+   "$ref": "#/$defs/lesson"
+  },
+  {
+   "$ref": "#/$defs/check"
+  }
+ ],
+ "$defs": {
+  "skill": {
+   "enum": [
+    "M01",
+    "M03",
+    "M04",
+    "L02",
+    "L04",
+    "G01"
+   ]
+  },
+  "family": {
+   "type": "string",
+   "pattern": "^[A-Z][0-9]{2}-F[0-9]{2}$"
+  },
+  "text": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 400
+  },
+  "media": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "kind",
+    "sha256",
+    "alt",
+    "rights"
+   ],
+   "properties": {
+    "kind": {
+     "enum": [
+      "image",
+      "audio"
+     ]
+    },
+    "sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "alt": {
+     "$ref": "#/$defs/text"
+    },
+    "rights": {
+     "$ref": "#/$defs/text"
+    }
+   }
+  },
+  "scene": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "scene_id",
+    "kind",
+    "text",
+    "narration",
+    "media"
+   ],
+   "properties": {
+    "scene_id": {
+     "type": "string",
+     "pattern": "^s[0-9]+$"
+    },
+    "kind": {
+     "enum": [
+      "context",
+      "teach",
+      "worked_example",
+      "recap",
+      "paper_activity"
+     ]
+    },
+    "text": {
+     "$ref": "#/$defs/text"
+    },
+    "narration": {
+     "$ref": "#/$defs/text"
+    },
+    "media": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/media"
+     }
+    },
+    "family": {
+     "$ref": "#/$defs/family"
+    }
+   },
+   "if": {
+    "properties": {
+     "kind": {
+      "const": "worked_example"
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "family"
+    ]
+   }
+  },
+  "option": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "option_id",
+    "text",
+    "media"
+   ],
+   "properties": {
+    "option_id": {
+     "enum": [
+      "o1",
+      "o2",
+      "o3"
+     ]
+    },
+    "text": {
+     "$ref": "#/$defs/text"
+    },
+    "media": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/media"
+     }
+    }
+   }
+  },
+  "lesson": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "schema_version",
+    "skill",
+    "theme",
+    "scenes"
+   ],
+   "properties": {
+    "type": {
+     "const": "LESSON"
+    },
+    "schema_version": {
+     "const": 1
+    },
+    "skill": {
+     "$ref": "#/$defs/skill"
+    },
+    "theme": {
+     "type": "string",
+     "pattern": "^[a-z_]+$"
+    },
+    "scenes": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 8,
+     "items": {
+      "$ref": "#/$defs/scene"
+     }
+    }
+   }
+  },
+  "check": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "type",
+    "schema_version",
+    "skill",
+    "role",
+    "family",
+    "prompt",
+    "narration",
+    "media",
+    "options",
+    "correct_option_id",
+    "hint",
+    "explanation"
+   ],
+   "properties": {
+    "type": {
+     "const": "CHECK"
+    },
+    "schema_version": {
+     "const": 1
+    },
+    "skill": {
+     "$ref": "#/$defs/skill"
+    },
+    "role": {
+     "enum": [
+      "ACQUIRE",
+      "TRANSFER",
+      "DELAYED"
+     ]
+    },
+    "family": {
+     "$ref": "#/$defs/family"
+    },
+    "prompt": {
+     "$ref": "#/$defs/text"
+    },
+    "narration": {
+     "$ref": "#/$defs/text"
+    },
+    "media": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/media"
+     }
+    },
+    "options": {
+     "type": "array",
+     "minItems": 3,
+     "maxItems": 3,
+     "items": {
+      "$ref": "#/$defs/option"
+     }
+    },
+    "correct_option_id": {
+     "enum": [
+      "o1",
+      "o2",
+      "o3"
+     ]
+    },
+    "hint": {
+     "$ref": "#/$defs/text"
+    },
+    "explanation": {
+     "$ref": "#/$defs/text"
+    },
+    "covers": {
+     "type": "array",
+     "minItems": 1,
+     "uniqueItems": true,
+     "items": {
+      "enum": [
+       "wheel",
+       "axle",
+       "ramp"
+      ]
+     }
+    }
+   },
+   "if": {
+    "properties": {
+     "skill": {
+      "const": "G01"
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "covers"
+    ]
+   }
+  }
+ }
+}

@@ -2,7 +2,7 @@ import enum
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, Column, Float, ForeignKey, Integer, JSON, String, Text,
+    Boolean, Column, Date, Float, ForeignKey, Integer, JSON, String, Text,
     DateTime, Enum as SAEnum, UniqueConstraint, func,
 )
 from sqlalchemy.orm import DeclarativeBase, deferred, relationship, undefer
@@ -320,3 +320,35 @@ def credential_token_loaders():
         db.query(Credential).options(*credential_token_loaders())...
     """
     return (undefer(Credential.token_blob), undefer(Credential.refresh_token_blob))
+
+
+class LearningPackage(Base):
+    """One lesson or one question. `content` never changes after import: `code` is its hash."""
+    __tablename__ = "kls_package"
+
+    code = Column(String(64), primary_key=True)
+    type = Column(String(10), nullable=False)
+    skill = Column(String(10), nullable=False)
+    role = Column(String(10))      # CHECK only
+    family = Column(String(20))    # CHECK only
+    theme = Column(String(50))     # LESSON only
+    content = Column(JSON, nullable=False)
+    status = Column(String(10), nullable=False, default="draft")
+    previewed_at = Column(DateTime(timezone=True))
+    revoked_reason = Column(String(20))
+    revoked_at = Column(DateTime(timezone=True))
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class LearningApproval(Base):
+    __tablename__ = "kls_approval"
+    __table_args__ = (UniqueConstraint("package_code", "role", name="uq_kls_approval_package_role"),)
+
+    id = Column(Integer, primary_key=True)
+    package_code = Column(String(64), ForeignKey("kls_package.code"), nullable=False)
+    role = Column(String(10), nullable=False)  # educator | parent
+    name = Column(String(200), nullable=False)
+    qualification = Column(String(300))
+    approved_on = Column(Date, nullable=False)
+    reply = Column(Text)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)

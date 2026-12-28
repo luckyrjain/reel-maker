@@ -22,6 +22,16 @@ CUT_TRANSITIONS: dict[str, set[str]] = {
 }
 
 
+# Learning content (engine/learning/packages.py). "revoked" is final. released -> approved exists
+# only for a restore from backup, after which every package must be released again (BAK-5).
+PACKAGE_TRANSITIONS: dict[str, set[str]] = {
+    "draft": {"approved", "revoked"},
+    "approved": {"released", "revoked"},
+    "released": {"approved", "revoked"},
+    "revoked": set(),
+}
+
+
 # The owner state each job type is responsible for while it is in flight, as
 # (owner_kind, status). Deliberately explicit rather than derived from the maps
 # above: "guide_ready" also has a "failed" edge but is not in flight (and a cut

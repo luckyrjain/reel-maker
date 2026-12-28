@@ -35,6 +35,8 @@ imageio==2.39.0
 imageio-ffmpeg==0.8.2
 iniconfig==2.3.1
 jinja2==3.1.6
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
 kombu==5.7.0
 mako==1.4.3
 markupsafe==3.0.4
@@ -62,6 +64,9 @@ python-dotenv==1.2.5
 python-multipart==0.0.37
 pyyaml==6.0.5
 redis==8.2.1
+referencing==0.37.0
+rpds-py==2026.9.1 ; python_full_version < '3.12'
+rpds-py==2026.12.2 ; python_full_version >= '3.12'
 ruff==0.16.10
 six==1.17.0
 soundfile==0.14.0
