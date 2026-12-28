@@ -86,7 +86,12 @@ parent = Site(lambda: http.client.HTTPConnection("127.0.0.1", 8000, timeout=30),
 
 def tablet():
     """Trusts only the proxy's own certificate, as a tablet does, and checks the name on it."""
-    compose("cp", "proxy:/data/caddy/pki/authorities/local/root.crt", "data/root.crt", quiet=True)
+    for _ in range(30):  # the proxy makes its certificate a moment after it starts
+        if compose("cp", "proxy:/data/caddy/pki/authorities/local/root.crt", "data/root.crt", check=False, quiet=True).returncode == 0:
+            break
+        time.sleep(1)
+    else:
+        sys.exit("the proxy made no certificate")
     trust = ssl.create_default_context(cafile="data/root.crt")
 
     class Connection(http.client.HTTPSConnection):
@@ -130,11 +135,13 @@ def new_system():
 
 
 def start():
-    if compose("up", "-d", check=False, quiet=True).returncode:
-        # Seen once in 23 starts on GitHub: port 443 "already in use", with nothing found that held it.
-        subprocess.run(["sudo", "-n", "ss", "-tanp", "( sport = :443 )"])
-        time.sleep(5)
-        compose("up", "-d", quiet=True)
+    # GitHub's machines sometimes run a program of their own ("outbound-proxy") on 127.0.0.2:443, which
+    # keeps Docker from opening port 443. Show who holds the port, and wait for it.
+    for attempt in range(6):
+        if compose("up", "-d", check=attempt == 5, quiet=True).returncode == 0:
+            break
+        subprocess.run(["sudo", "-n", "ss", "-ltnp", "( sport = :443 )"])
+        time.sleep(10)
     wait(parent, "/api/learning/packages", 200)
     t = tablet()
     wait(t, "/home", 401)
