@@ -15,7 +15,7 @@ For the parent running it. The rules behind it are in [the build spec](specs/202
 3. When the teacher replies, record the approval there. Use the reply exactly as it was written.
 4. Choose **Check and approve the items one by one**. Listen to each recording. After each approval the next item opens.
 5. Press **Release the … approved items**.
-6. Connect the tablet: follow "Connecting a tablet" in section 3 of the spec. If Docker says that port 443 is already in use, run the command again; if it still says so, another program on this computer uses that port.
+6. Connect the tablet: follow "Connecting a tablet" in section 3 of the spec. If Docker says that port 443 is already in use, another program on this computer holds it. Close that program, then run `docker compose --profile learning up -d --force-recreate proxy`. A plain second `up` can say "Started" and still leave the port closed.
 7. On **Backups and spare keys**, download the child's key and store it away from this computer.
 8. Open **Ready for the trial?** and work through what it lists.
 

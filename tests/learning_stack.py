@@ -72,12 +72,14 @@ class Site:
 def wait(site, path, status):
     for _ in range(60):
         try:
-            if site("GET", path)[0] == status:
+            last = site("GET", path)[0]
+            if last == status:
                 return
-        except OSError:
-            pass
+        except (OSError, http.client.HTTPException) as e:
+            last = repr(e)
         time.sleep(1)
-    sys.exit(f"{path} did not answer")
+    subprocess.run("docker ps; sudo -n ss -ltnp", shell=True)
+    sys.exit(f"{path} did not answer {status}, last: {last}")
 
 
 parent = Site(lambda: http.client.HTTPConnection("127.0.0.1", 8000, timeout=30),
@@ -125,16 +127,18 @@ def upload(data):
     return parent("POST", "/api/learning/packages", body=body, kind=f"multipart/form-data; boundary={edge}")
 
 
+def port_is_taken():
+    """GitHub's machines sometimes run a program of their own ("outbound-proxy") on 127.0.0.2:443. Docker then
+    cannot open port 443 for every address, and a second `up` starts the proxy with the port silently closed."""
+    return bool(subprocess.run(["ss", "-ltnH", "( sport = :443 )"], capture_output=True, text=True, check=True).stdout.strip())
+
+
 def new_system():
     compose("run", "--rm", "api", "alembic", "upgrade", "head", quiet=True)
 
 
 def start():
-    if compose("up", "-d", check=False, quiet=True).returncode:
-        # Seen once in 23 starts on GitHub: port 443 "already in use", with nothing found that held it.
-        subprocess.run(["sudo", "-n", "ss", "-tanp", "( sport = :443 )"])
-        time.sleep(5)
-        compose("up", "-d", quiet=True)
+    compose("up", "-d", quiet=True)
     wait(parent, "/api/learning/packages", 200)
     t = tablet()
     wait(t, "/home", 401)
@@ -160,6 +164,12 @@ def main():
         new_system()
         Path("data/learning").mkdir(exist_ok=True)
         os.chmod("data/learning", 0o777)
+        expected = {"443"}
+        if port_is_taken():
+            print("Port 443 is taken on this machine: using it on 127.0.0.1 only", flush=True)
+            Path("../only-here.yml").write_text('services:\n  proxy:\n    ports: !override ["127.0.0.1:443:443"]\n')
+            os.environ["COMPOSE_FILE"] = f"docker-compose.yml{os.pathsep}../only-here.yml"
+            expected = set()  # tests/test_learning_ready.py checks the ports written in docker-compose.yml
         t = start()
 
         ok("Imported 2" in upload(bundle())[1], "a bundle is imported")
@@ -196,7 +206,7 @@ def main():
         ok(compose("exec", "-T", "child", "sh", "-c", 'test -z "$APP_PASSWORD$NVIDIA_API_KEY"', check=False).returncode == 0,
            "the child app holds no password or key")
         ports = subprocess.run(["docker", "ps", "--format", "{{.Ports}}"], capture_output=True, text=True, check=True).stdout
-        ok(set(re.findall(r"(?:0\.0\.0\.0|\[::\]):(\d+)->", ports)) == {"443"}, "only port 443 is open to the network")
+        ok(set(re.findall(r"(?:0\.0\.0\.0|\[::\]):(\d+)->", ports)) == expected, f"open to the network: {expected or 'nothing'}")
 
         compose("exec", "-T", "api", "python", "-c",
                 "from worker.tasks.learning_backup import back_up_learning as b; b.delay()")
