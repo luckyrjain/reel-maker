@@ -12,6 +12,7 @@ celery_app = Celery(
         "worker.tasks.publish",
         "worker.tasks.maintenance",
         "worker.tasks.metrics",
+        "worker.tasks.learning_backup",
     ],
 )
 
@@ -50,6 +51,7 @@ celery_app.conf.update(
         # Beat publishes this by name; without a route it lands on the default
         # "celery" queue, which neither documented worker consumes.
         "worker.tasks.maintenance.reap_stuck_jobs":         {"queue": "generation"},
+        "worker.tasks.learning_backup.back_up_learning":    {"queue": "generation"},
     },
 
     # Celery beat schedule for periodic maintenance.
@@ -64,6 +66,11 @@ celery_app.conf.update(
         "pull-publish-metrics": {
             "task": "worker.tasks.metrics.pull_publish_metrics",
             "schedule": 6 * 60 * 60.0,  # every 6 h — engagement doesn't need finer granularity
+        },
+        "back-up-learning": {
+            "task": "worker.tasks.learning_backup.back_up_learning",
+            "schedule": 60 * 60.0,  # every hour, but it makes one backup per household day
+            "options": {"expires": 55 * 60},
         },
     },
 )

@@ -1,20 +1,21 @@
 """Parent screens for learning: content packages, children and their paired devices.
 
-Thin HTTP glue over engine/learning/packages.py and children.py. Nothing here serves a child: the child app is a
+Thin HTTP glue over engine/learning/packages.py, children.py, play.py and backup.py. Nothing here serves a child: the child app is a
 separate process (docs/specs/2026-12-learning-p0-build-spec.md, section 2).
 """
 import base64
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from api.config import settings
 from api.db import get_db
 from api.models import LearningChild, LearningPackage
-from engine.learning import children, clock, evidence, packages, play
+from engine.learning import backup, children, clock, evidence, packages, play
 
 router = APIRouter(prefix="/learning")
 templates = Jinja2Templates(directory="ui/templates")
@@ -159,6 +160,7 @@ def _children_page(request: Request, db: Session, *, error: str = "", code_for: 
     return templates.TemplateResponse(request, "learning_children.html", {
         "children": [(c, children.devices(db, c.id), children.band_needs_confirming(c)) for c in rows],
         "error": error, "code_for": code_for, "code": code,
+        "backup_late": bool(rows) and (_backup_late() or any(c.key_saved_at is None for c in rows)),
     }, status_code=status_code, headers={"Cache-Control": "no-store"})  # the page can hold a pairing code
 
 
@@ -167,9 +169,9 @@ def _change_children(request: Request, db: Session, action):
         action()
     except LookupError:
         raise HTTPException(status_code=404, detail="Not found")
-    except (children.ChildError, IntegrityError) as e:
+    except (children.ChildError, backup.BackupError, IntegrityError) as e:
         db.rollback()
-        message = str(e) if isinstance(e, children.ChildError) else "This changed in another tab: check and retry."
+        message = "This changed in another tab: check and retry." if isinstance(e, IntegrityError) else str(e)
         return _children_page(request, db, error=message, status_code=409)
     return RedirectResponse("/api/learning/children", status_code=303)
 
@@ -181,7 +183,11 @@ def list_children(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/children", response_class=HTMLResponse)
 def add_child(request: Request, alias: str = Form(""), confirmed: bool = Form(False), db: Session = Depends(get_db)):
-    return _change_children(request, db, lambda: children.add_child(db, alias, confirmed_age_band=confirmed))
+    def add():
+        child = children.add_child(db, alias, confirmed_age_band=confirmed)
+        backup.spare_key(db, child.id)  # so that the parent can save it from the start
+
+    return _change_children(request, db, add)
 
 
 @router.post("/children/{child_id}/status", response_class=HTMLResponse)
@@ -247,3 +253,100 @@ def pick_next(child_id: int, code: str = Form(""), db: Session = Depends(get_db)
     except LookupError:
         raise HTTPException(status_code=404, detail="That activity is no longer available. Go back and reload.")
     return RedirectResponse(f"/api/learning/children/{child_id}/progress", status_code=303)
+
+
+# --- export, delete and backups ------------------------------------------------------------------
+
+_PRIVATE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+
+
+def _backup_late() -> bool:
+    last = backup.last_day()
+    return last is None or clock.today() - last > timedelta(days=1)
+
+
+def _child_or_404(db: Session, child_id: int) -> LearningChild:
+    try:
+        return children.get_child(db, child_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+@router.get("/children/{child_id}/export")
+def export_child(child_id: int, db: Session = Depends(get_db)):
+    _child_or_404(db, child_id)
+    return JSONResponse(backup.export_child(db, child_id), headers={
+        **_PRIVATE, "Content-Disposition": f'attachment; filename="learning-data-{child_id}-{clock.today().isoformat()}.json"'})
+
+
+def _delete_page(request: Request, db: Session, child_id: int, *, error: str = "", status_code: int = 200):
+    return templates.TemplateResponse(request, "learning_child_delete.html", {
+        "child": _child_or_404(db, child_id), "key_name": backup.key_name, "error": error}, status_code=status_code)
+
+
+@router.get("/children/{child_id}/delete", response_class=HTMLResponse)
+def confirm_delete_child(child_id: int, request: Request, db: Session = Depends(get_db)):
+    return _delete_page(request, db, child_id)
+
+
+@router.post("/children/{child_id}/delete", response_class=HTMLResponse)
+def delete_child(child_id: int, request: Request, alias: str = Form(""), spare_removed: bool = Form(False),
+                 db: Session = Depends(get_db)):
+    try:
+        backup.delete_child(db, child_id, alias=alias, spare_removed=spare_removed)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Not found")
+    except (children.ChildError, backup.BackupError, IntegrityError) as e:
+        db.rollback()
+        message = "This changed at the same moment: try again." if isinstance(e, IntegrityError) else str(e)
+        return _delete_page(request, db, child_id, error=message, status_code=409)
+    return RedirectResponse("/api/learning/children", status_code=303)
+
+
+def _backups_page(request: Request, db: Session, *, error: str = "", status_code: int = 200):
+    return templates.TemplateResponse(request, "learning_backups.html", {
+        "children": db.query(LearningChild).order_by(LearningChild.id).all(), "backups": [p.name for p in backup.finished()],
+        "last": backup.last_day(), "late": _backup_late(), "folder": settings.learning_backup_dir,
+        "keep_days": backup.KEEP_DAYS, "key_name": backup.key_name, "day": clock.learning_day,
+        "error": error}, status_code=status_code)
+
+
+@router.get("/backups", response_class=HTMLResponse)
+def list_backups(request: Request, db: Session = Depends(get_db)):
+    return _backups_page(request, db)
+
+
+@router.post("/backups", response_class=HTMLResponse)
+def back_up_now(request: Request, db: Session = Depends(get_db)):
+    try:
+        backup.back_up(db)
+    except (backup.BackupError, OSError) as e:
+        message = str(e) if isinstance(e, backup.BackupError) else "The folder could not be written."
+        return _backups_page(request, db, error=f"No backup was made. {message}", status_code=409)
+    return RedirectResponse("/api/learning/backups", status_code=303)
+
+
+@router.post("/children/{child_id}/backup-key")
+def download_backup_key(child_id: int, request: Request, db: Session = Depends(get_db)):
+    """BAK-2. A POST, because it makes the key if there is none yet."""
+    try:
+        name, key = backup.spare_key(db, child_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Not found")
+    except backup.BackupError as e:
+        db.rollback()
+        return _backups_page(request, db, error=str(e), status_code=409)
+    return Response(key, media_type="application/octet-stream", headers={
+        **_PRIVATE, "Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/children/{child_id}/backup-key/saved", response_class=HTMLResponse)
+def confirm_key_saved(child_id: int, request: Request, code: str = Form(""), db: Session = Depends(get_db)):
+    try:
+        backup.confirm_key_saved(db, child_id, code)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Not found")
+    except children.ChildError as e:
+        db.rollback()
+        return _backups_page(request, db, error=str(e), status_code=409)
+    return RedirectResponse("/api/learning/backups", status_code=303)

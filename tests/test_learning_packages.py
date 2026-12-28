@@ -55,7 +55,8 @@ def bundle(*contents, media=(SVG,), extra=None):
 
 @pytest.fixture(autouse=True)
 def _media_dir(tmp_path, monkeypatch):
-    monkeypatch.setattr("api.config.settings.learning_media_dir", str(tmp_path / "media"))
+    for name in ("media", "backup", "keys"):
+        monkeypatch.setattr(f"api.config.settings.learning_{name}_dir", str(tmp_path / name))
     return tmp_path / "media"
 
 

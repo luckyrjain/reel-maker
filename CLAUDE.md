@@ -368,6 +368,11 @@ engine/
                       public: never commit real questions, answers or family data (tests use invented content)
     children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;
                       child_for_token() is the only way child-facing code learns which child is asking
+    backup.py         Export, delete, backup, restore (ticket B6, spec section 11). Each child's rows are encrypted with that
+                      child's own key, kept in LEARNING_KEYS_DIR, apart from LEARNING_BACKUP_DIR; deleting a child deletes
+                      the key, which makes every copy of their old backups unreadable. Tables come from the models: a new
+                      kls_ table with a child_id is backed up and deleted without a change here. The child app must never
+                      import it. Restore is command line only: `python -m engine.learning.backup restore <folder>`
     clock.py          now(), today(), learning_day(): the household's day, never the server's UTC day. Tests patch clock.now
     evidence.py       Stages (ticket B5, spec section 7): replay() folds a child's events, in order, into one Skill per
                       skill. Pure: no database, no clock, nothing stored. Change a rule here and in the test file's
@@ -889,6 +894,7 @@ migrations/
     0016_learning_packages.py  kls_package + kls_approval tables
     0017_learning_children.py  kls_child, kls_pairing_code, kls_device, kls_shown, kls_event tables
     0018_learning_next_pick.py  kls_child.next_code (the parent's pick of the next activity)
+    0019_learning_backup_keys.py  kls_child.key_code + key_saved_at
 
 tests/
   test_evaluator.py           47 tests (3 added in Phase 7w: clip-availability credits a short-particle name, throughline sees the player in an interrogative hook, and its callback is case-insensitive — each mutation-tested at its call site) — all 17 evaluator axes + helpers, multi-platform dedupe,
