@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from api.db import get_db
 from api.models import LearningChild, LearningPackage
-from engine.learning import children, packages
+from engine.learning import children, clock, packages
 
 router = APIRouter(prefix="/learning")
 templates = Jinja2Templates(directory="ui/templates")
@@ -28,7 +28,7 @@ def _list_page(request: Request, db: Session, *, message: str = "", error: str =
         LearningPackage.skill, LearningPackage.type.desc(), LearningPackage.family, LearningPackage.created_at).all()
     return templates.TemplateResponse(request, "learning_packages.html", {
         "packages": [(p, packages.approvals(db, p.code)) for p in rows],
-        "message": message, "error": error, "today": date.today().isoformat(),
+        "message": message, "error": error, "today": clock.today().isoformat(),
     }, status_code=status_code)
 
 
@@ -134,11 +134,11 @@ def export_review_pack(request: Request, codes: list[str] = Form(default=[]), db
     try:
         page = templates.get_template("learning_review_pack.html").render(
             packages=chosen, pack_code=packages.pack_code([p.code for p in chosen]),
-            data_uri=data_uri, today=date.today().isoformat())
+            data_uri=data_uri, today=clock.today().isoformat())
     except packages.PackageError as e:
         return _list_page(request, db, error=str(e), status_code=409)
     return Response(page, media_type="text/html", headers={
-        "Content-Disposition": f'attachment; filename="review-pack-{date.today().isoformat()}.html"'})
+        "Content-Disposition": f'attachment; filename="review-pack-{clock.today().isoformat()}.html"'})
 
 
 @router.get("/media/{sha256}")

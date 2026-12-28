@@ -368,6 +368,7 @@ engine/
                       public: never commit real questions, answers or family data (tests use invented content)
     children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;
                       child_for_token() is the only way child-facing code learns which child is asking
+    clock.py          now(), today(), learning_day(): the household's day, never the server's UTC day. Tests patch clock.now
     play.py           What a child is offered and how answers are scored (ticket B4). kls_event is append-only; every
                       write locks the child row first. view() is the one place that decides what a page may contain,
                       so the hint, answer and explanation never leave it before they are due (SES-6). Serves only

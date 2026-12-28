@@ -9,7 +9,7 @@ import io
 import json
 import re
 import zipfile
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,10 +17,11 @@ from fastapi.testclient import TestClient
 from api.db import get_db
 from api.main import app
 from api.models import LearningApproval, LearningPackage
+from engine.learning import clock
 from engine.learning import packages as P
 
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>'
-TEACHER = dict(name="A. Teacher", qualification="B.Ed.", approved_on=date.today())
+TEACHER = dict(name="A. Teacher", qualification="B.Ed.", approved_on=clock.today())
 
 
 def image(data=SVG, alt="A shape"):
@@ -247,7 +248,7 @@ def test_the_pack_code_approves_exactly_that_set(db_session):
 
 @pytest.mark.parametrize("change,message", [
     ({"name": " "}, "name"), ({"qualification": ""}, "Qualification"), ({"reply": ""}, "reply"),
-    ({"approved_on": date.today() + timedelta(days=1)}, "future"),
+    ({"approved_on": clock.today() + timedelta(days=1)}, "future"),
 ])
 def test_educator_approval_needs_a_full_record(db_session, change, message):
     code = add(db_session)
@@ -329,7 +330,7 @@ def test_the_whole_flow_through_the_screens(client, db_session):
     assert client.post(f"{page}/approvals", data={"name": "A. Parent"}).status_code == 303
     assert client.post(f"{page}/release").status_code == 409
     form = {"codes": [code], "name": "A. Teacher", "qualification": "B.Ed.",
-            "approved_on": date.today().isoformat(), "reply": P.pack_code([code])}
+            "approved_on": clock.today().isoformat(), "reply": P.pack_code([code])}
     assert client.post("/api/learning/educator-approvals", data=form | {"approved_on": "soon"}).status_code == 409
     assert "Recorded" in client.post("/api/learning/educator-approvals", data=form).text
     assert client.post(f"{page}/release").status_code == 303

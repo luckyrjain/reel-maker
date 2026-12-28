@@ -9,20 +9,20 @@ prerequisites, their lesson, then ACQUIRE questions.
 """
 import re
 import secrets
-from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import date, timedelta
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from api.config import settings
 from api.models import LearningChild, LearningEvent, LearningPackage, LearningShown
-from engine.learning import packages
-from engine.learning.children import aware, get_child, now
+from engine.learning import clock, packages
+from engine.learning.children import get_child
+from engine.learning.clock import aware, learning_day
 
 SKILL_NAMES = {
     "G01": "Wheels, axles and ramps", "L02": "Match words and pictures", "L04": "Put a story in order",
-    "M01": "Count to 20", "M03": "Add within 100", "M04": "Subtract within 100",
+    "M01": "Count to 20", "M03": "Add within 100, without carrying",
+    "M04": "Subtract within 100, without borrowing",
 }
 OPEN_SKILLS = ("G01", "L02", "M01")  # the ones with no prerequisites (EV-6)
 SITTING_GAP = timedelta(minutes=30)
@@ -35,10 +35,6 @@ class Conflict(Exception):
     """This question already has its one answer or skip."""
 
 
-def learning_day(at: datetime) -> date:
-    return aware(at).astimezone(ZoneInfo(settings.household_timezone)).date()
-
-
 # --- reading ---------------------------------------------------------------------------------
 
 def _events(db: Session, child_id: int) -> list[LearningEvent]:
@@ -47,7 +43,7 @@ def _events(db: Session, child_id: int) -> list[LearningEvent]:
 
 def sitting(events: list[LearningEvent]) -> set[int]:
     """The activities used since the last break of SITTING_GAP or more."""
-    ids, later = set(), now()
+    ids, later = set(), clock.now()
     for event in reversed(events):
         if later - aware(event.at) >= SITTING_GAP:
             break
@@ -79,8 +75,14 @@ def next_activity(db: Session, child: LearningChild) -> LearningPackage | None:
         if package.type == "CHECK" and row and row.id not in ended and fits(package):
             return package
 
+    # So does a lesson left half way, even if the child has since chosen other pictures.
+    for package in released:
+        row = shown.get(package.code)
+        if package.type == "LESSON" and row and row.id in current and row.id not in ended:
+            return package
+
     seen_families = {row.family for row in shown.values() if row.family}
-    today = learning_day(now())
+    today = clock.today()
     for skill in OPEN_SKILLS:
         mine = [p for p in released if p.skill == skill]
         taught = any(sent[code].skill == skill and sent[code].type == "LESSON" and row.id in ended
@@ -168,7 +170,7 @@ def journal(db: Session, child: LearningChild) -> list[tuple[date, list[str]]]:
 def _record(db: Session, row: LearningShown, kind: str, **fields) -> None:
     last = db.query(func.max(LearningEvent.seq)).filter(LearningEvent.child_id == row.child_id).scalar() or 0
     db.add(LearningEvent(child_id=row.child_id, seq=last + 1, type=kind, shown_id=row.id,
-                         package_code=row.package_code, at=now(), **fields))
+                         package_code=row.package_code, at=clock.now(), **fields))
     db.flush()
 
 
@@ -201,7 +203,7 @@ def open_activity(db: Session, child: LearningChild, code: str) -> None:
             order = [o["option_id"] for o in offered.content["options"]]
             secrets.SystemRandom().shuffle(order)
         row = LearningShown(child_id=child.id, package_code=code, family=offered.family,
-                            option_order=order, shown_at=now())
+                            option_order=order, shown_at=clock.now())
         db.add(row)
         db.flush()
     _record(db, row, "open")

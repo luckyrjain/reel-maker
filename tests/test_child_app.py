@@ -4,7 +4,7 @@ import re
 import subprocess
 import sys
 import threading
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,9 +17,10 @@ from api.db import get_db
 from api.main import app as operator_app
 from api.models import LearningChild, LearningDevice, LearningEvent, LearningPairingCode, LearningShown
 from engine.learning import children as C
+from engine.learning import clock as K
 from engine.learning import packages as P
 from engine.learning import play
-from test_learning_packages import SVG, _media_dir, check, image, lesson, released  # noqa: F401
+from test_learning_packages import SVG, _media_dir, add, check, image, lesson, released  # noqa: F401
 
 KEY = "k" * 22
 ORDER = ["o3", "o1", "o2"]  # the correct one, o2, is on screen third
@@ -27,7 +28,7 @@ ORDER = ["o3", "o1", "o2"]  # the correct one, o2, is on screen third
 
 class Clock:
     def __init__(self):
-        self.at = C.now()
+        self.at = datetime.now(timezone.utc)
 
     def __call__(self):
         return self.at
@@ -40,9 +41,8 @@ class Clock:
 def clock(monkeypatch):
     # Noon in the household, so a few hours either way stay on one learning day.
     clock = Clock()
-    clock.at = clock.at.replace(hour=6, minute=30, second=0, microsecond=0)
-    monkeypatch.setattr(C, "now", clock)
-    monkeypatch.setattr(play, "now", clock)
+    clock.at = datetime.combine(K.today(), time(6, 30), timezone.utc)
+    monkeypatch.setattr("engine.learning.clock.now", clock)
     monkeypatch.setattr(C, "pairing_lock", C.PairingLock())
     monkeypatch.setattr(play.secrets.SystemRandom, "shuffle", lambda self, x: x.sort(key=ORDER.index))
     return clock
@@ -203,13 +203,13 @@ def test_the_database_refuses_another_childs_event_and_a_second_outcome(tmp_path
     with sessionmaker(engine)() as db:
         code = released(db, check())
         a, b = (C.add_child(db, n, confirmed_age_band=True).id for n in ("Asha", "Ravi"))
-        db.add(LearningShown(child_id=a, package_code=code, family="M03-F01", option_order=ORDER, shown_at=C.now()))
+        db.add(LearningShown(child_id=a, package_code=code, family="M03-F01", option_order=ORDER, shown_at=K.now()))
         db.commit()
         shown = db.query(LearningShown).one().id
         for fields in (dict(child_id=b, seq=1, type="open"), dict(child_id=a, seq=2, type="skip")):
-            db.add(LearningEvent(shown_id=shown, package_code=code, at=C.now(), **fields))
+            db.add(LearningEvent(shown_id=shown, package_code=code, at=K.now(), **fields))
             if fields["child_id"] == a:
-                db.add(LearningEvent(child_id=a, seq=1, type="answer", shown_id=shown, package_code=code, at=C.now()))
+                db.add(LearningEvent(child_id=a, seq=1, type="answer", shown_id=shown, package_code=code, at=K.now()))
             with pytest.raises(IntegrityError):
                 db.commit()
             db.rollback()
@@ -411,6 +411,36 @@ def test_only_the_offered_activity_opens_and_later_stages_wait_for_b5(device, db
 def test_a_learning_day_follows_the_household_clock(clock):
     evening = clock.at.replace(hour=18, minute=29)  # 23:59 in India
     assert play.learning_day(evening) != play.learning_day(evening + timedelta(minutes=1))
+
+
+def test_the_households_date_is_used_even_when_the_server_is_a_day_behind(clock, db_session):
+    clock.at = datetime(2026, 12, 27, 19, 30, tzinfo=timezone.utc)  # 01:00 on the 28th in India
+    code = add(db_session)
+    P.approve_as_educator(db_session, [code], name="A. Teacher", qualification="B.Ed.",
+                          approved_on=date(2026, 12, 28), reply=code)
+    with pytest.raises(P.PackageError, match="future"):
+        P.approve_as_educator(db_session, [code], name="A. Teacher", qualification="B.Ed.",
+                              approved_on=date(2026, 12, 29), reply=code)
+    assert C.add_child(db_session, "Asha", confirmed_age_band=True).band_confirmed_on == date(2026, 12, 28)
+
+
+def test_changing_the_pictures_does_not_lose_a_half_done_lesson(device, db_session):
+    content(db_session)
+    released(db_session, lesson("G01-F90", theme="railway"))
+    client = device("Asha")
+    code = start(client)
+    client.post("/theme", data={"theme": "railway"})
+    assert offered(client) == code
+
+
+def test_a_malformed_request_gets_a_page_not_an_error_dump(asha):
+    for r in (asha.get(f"/activities/{asha.code}?screen=x"),
+              asha.post(f"/activities/{asha.code}/answer", data={"choice": "x", "key": KEY})):
+        assert r.status_code == 422 and r.headers["content-type"].startswith("text/html") and "/home" in r.text
+
+
+def test_skills_are_labelled_by_what_was_tested():
+    assert play.SKILL_NAMES["M03"].endswith("without carrying") and play.SKILL_NAMES["M04"].endswith("without borrowing")
 
 
 def test_the_child_sees_no_scores_and_can_choose_a_released_theme(asha, db_session):

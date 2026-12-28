@@ -9,7 +9,7 @@ import io
 import json
 import re
 import zipfile
-from datetime import date, datetime, timezone
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from api.config import settings
 from api.models import LearningApproval, LearningPackage
 from api.state import PACKAGE_TRANSITIONS, transition
+from engine.learning import clock
 
 MAX_BUNDLE_BYTES = 50 * 1024 * 1024
 MAX_UNPACKED_BYTES = 100 * 1024 * 1024
@@ -227,7 +228,7 @@ def approvals(db: Session, code: str) -> dict[str, LearningApproval]:
 def record_preview(db: Session, code: str) -> None:
     package = get_package(db, code, lock=True)
     if package.previewed_at is None:
-        package.previewed_at = datetime.now(timezone.utc)
+        package.previewed_at = clock.now()
     db.commit()
 
 
@@ -262,7 +263,7 @@ def approve_as_educator(db: Session, codes: list[str], *, name: str, qualificati
     codes = sorted(set(codes))
     if not codes:
         raise PackageError("select at least one package")
-    if approved_on > date.today():
+    if approved_on > clock.today():
         raise PackageError("the approval date is in the future")
     quoted = set(re.findall(r"[0-9a-f]{12,64}", reply.lower()))
     if pack_code(codes) not in quoted:
@@ -280,7 +281,7 @@ def approve_as_parent(db: Session, code: str, *, name: str) -> None:
     package = get_package(db, code, lock=True)
     if package.previewed_at is None:
         raise PackageError("open the preview before approving")  # APP-3
-    _approve(db, package, role="parent", name=_clean(name, "Your name", 200), approved_on=date.today())
+    _approve(db, package, role="parent", name=_clean(name, "Your name", 200), approved_on=clock.today())
     db.commit()
 
 
@@ -309,7 +310,7 @@ def revoke(db: Session, code: str, *, reason: str) -> None:
     if package.status == "revoked":
         raise PackageError("this package is already revoked")
     transition(package, "revoked", PACKAGE_TRANSITIONS)
-    package.revoked_reason, package.revoked_at = reason, datetime.now(timezone.utc)
+    package.revoked_reason, package.revoked_at = reason, clock.now()
     db.commit()
 
 

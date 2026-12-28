@@ -9,6 +9,7 @@ Plain HTML forms and no JavaScript, so nothing here can call out to another serv
 import secrets
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -97,6 +98,11 @@ def http_error(request: Request, exc: StarletteHTTPException):
 def not_found(request: Request, exc: Exception):
     """Unknown, revoked, not offered and another child's all look the same."""
     return _page(request, "gone.html", 404)
+
+
+@app.exception_handler(RequestValidationError)
+def malformed(request: Request, exc: RequestValidationError):
+    return _page(request, "gone.html", 422)
 
 
 @app.get("/")

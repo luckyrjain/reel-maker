@@ -8,12 +8,13 @@ import re
 import secrets
 import threading
 from collections import deque
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
 from api.models import LearningChild, LearningDevice, LearningPairingCode
 from api.state import CHILD_TRANSITIONS, transition
+from engine.learning import clock
 
 AGE_BAND = "7-9"
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no I, O, 0 or 1
@@ -26,14 +27,6 @@ LOCK_TIME = timedelta(minutes=10)
 
 class ChildError(ValueError):
     """A refusal whose message is safe to show."""
-
-
-def now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def aware(value: datetime) -> datetime:
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)  # SQLite drops the zone
 
 
 def _hash(value: str) -> str:
@@ -61,7 +54,7 @@ def add_child(db: Session, alias: str, *, confirmed_age_band: bool) -> LearningC
     if any(alias.casefold() == other.casefold() for (other,) in db.query(LearningChild.alias)):
         raise ChildError("Another child already has this nickname.")
     child = LearningChild(alias=alias, age_band=AGE_BAND, theme="neutral", status="active",
-                          band_confirmed_on=date.today())
+                          band_confirmed_on=clock.today())
     db.add(child)
     db.commit()
     return child
@@ -88,10 +81,10 @@ class PairingLock:
         self._until: datetime | None = None
 
     def is_locked(self) -> bool:
-        return self._until is not None and now() < self._until
+        return self._until is not None and clock.now() < self._until
 
     def record_wrong(self) -> None:
-        at = now()
+        at = clock.now()
         self._wrong.append(at)
         while self._wrong[0] <= at - LOCK_TIME:
             self._wrong.popleft()
@@ -111,7 +104,7 @@ def create_pairing_code(db: Session, child_id: int) -> str:
     db.query(LearningPairingCode).filter(
         LearningPairingCode.child_id == child_id, LearningPairingCode.used_at.is_(None)).delete()
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
-    db.add(LearningPairingCode(child_id=child_id, code_hash=_hash(code), expires_at=now() + CODE_TTL))
+    db.add(LearningPairingCode(child_id=child_id, code_hash=_hash(code), expires_at=clock.now() + CODE_TTL))
     db.commit()
     return f"{code[:4]}-{code[4:]}"
 
@@ -124,13 +117,13 @@ def pair(db: Session, code: str) -> str:
             raise ChildError("Too many tries. Wait 10 minutes, then ask for a new code.")
         row = db.query(LearningPairingCode).filter(
             LearningPairingCode.code_hash == _hash(normalised)).with_for_update().one_or_none()
-        if row is None or row.used_at is not None or aware(row.expires_at) <= now():
+        if row is None or row.used_at is not None or clock.aware(row.expires_at) <= clock.now():
             db.rollback()
             pairing_lock.record_wrong()
             raise ChildError("That code did not work. Ask for a new one.")
-        row.used_at = now()
+        row.used_at = clock.now()
         token = secrets.token_urlsafe(32)
-        db.add(LearningDevice(child_id=row.child_id, token_hash=_hash(token), expires_at=now() + TOKEN_TTL))
+        db.add(LearningDevice(child_id=row.child_id, token_hash=_hash(token), expires_at=clock.now() + TOKEN_TTL))
         db.commit()
     return token
 
@@ -141,7 +134,7 @@ def child_for_token(db: Session, token: str) -> LearningChild:
     if token:
         child = db.query(LearningChild).join(LearningDevice, LearningDevice.child_id == LearningChild.id).filter(
             LearningDevice.token_hash == _hash(token), LearningDevice.revoked_at.is_(None),
-            LearningDevice.expires_at > now(), LearningChild.status == "active",
+            LearningDevice.expires_at > clock.now(), LearningChild.status == "active",
             LearningChild.age_band == AGE_BAND).one_or_none()
     if child is None:
         raise LookupError("no such device")
@@ -151,12 +144,12 @@ def child_for_token(db: Session, token: str) -> LearningChild:
 def devices(db: Session, child_id: int) -> list[LearningDevice]:
     return db.query(LearningDevice).filter(
         LearningDevice.child_id == child_id, LearningDevice.revoked_at.is_(None),
-        LearningDevice.expires_at > now()).order_by(LearningDevice.id).all()
+        LearningDevice.expires_at > clock.now()).order_by(LearningDevice.id).all()
 
 
 def revoke_device(db: Session, device_id: int) -> None:
     device = db.query(LearningDevice).filter(LearningDevice.id == device_id).with_for_update().one_or_none()
     if device is None:
         raise LookupError("device not found")
-    device.revoked_at = device.revoked_at or now()
+    device.revoked_at = device.revoked_at or clock.now()
     db.commit()
