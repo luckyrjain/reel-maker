@@ -107,6 +107,11 @@ def test_own_pages_and_curl_can_make_changes(client, headers):
 
 
 def test_compose_publishes_ports_to_this_machine_only():
-    compose = yaml.safe_load((Path(__file__).parent.parent / "docker-compose.yml").read_text())
-    ports = [p for s in compose["services"].values() for p in s.get("ports", [])]
-    assert len(ports) == 3 and all(str(p).startswith("127.0.0.1:") for p in ports), ports
+    """The one exception is the child app's HTTPS proxy, which starts only when asked for (NET-1)."""
+    services = yaml.safe_load((Path(__file__).parent.parent / "docker-compose.yml").read_text())["services"]
+    open_ports = {name: s["ports"] for name, s in services.items()
+                  if not all(str(p).startswith("127.0.0.1:") for p in s.get("ports", []))}
+    assert open_ports == {"proxy": ["443:443"]} and services["proxy"]["profiles"] == ["learning"]
+    assert "env_file" not in services["child"]  # the child app never holds the operator's secrets
+    proxy = (Path(__file__).parent.parent / "Caddyfile").read_text()
+    assert proxy.count("reverse_proxy") == 1 and "child:8100" in proxy

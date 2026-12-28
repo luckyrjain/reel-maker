@@ -107,5 +107,39 @@ services:
       redis:
         condition: service_healthy
 
+  # The child's app and its HTTPS proxy start only when asked for, because the proxy opens
+  # port 443 to the home network:
+  #   docker compose --profile learning up -d
+  child:
+    build: .
+    profiles: ["learning"]
+    command: uvicorn api.child_app:app --host 0.0.0.0 --port 8100 --no-access-log
+    ports:
+      - "127.0.0.1:8100:8100"
+    # No env_file: this process must not hold the operator's password or API keys.
+    environment:
+      DATABASE_URL: postgresql+psycopg2://reelmaker:reelmaker@postgres:5432/reelmaker
+      LEARNING_CHILD_HOST: ${LEARNING_CHILD_HOST:-localhost}
+      HOUSEHOLD_TIMEZONE: ${HOUSEHOLD_TIMEZONE:-Asia/Kolkata}
+    volumes:
+      - ./data/learning:/app/data/learning:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  proxy:
+    image: caddy:2.10-alpine
+    profiles: ["learning"]
+    ports:
+      - "443:443"
+    environment:
+      LEARNING_CHILD_HOST: ${LEARNING_CHILD_HOST:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - child
+
 volumes:
   postgres_data:
+  caddy_data:

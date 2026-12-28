@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "media.html" as m %}
+{% block title %}{{ activity.skill|skill_name }}{% endblock %}
+{% block main %}
+<p class="kind">{{ activity.skill|skill_name }}</p>
+{% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
+{% if activity.outcome %}
+<section class="card" role="status">
+    <h1>{% if activity.correct %}Yes, that is right.{% elif activity.outcome == "skip" %}Here is the answer.{% else %}Not this time.{% endif %}</h1>
+    <p>The answer is <strong>{{ activity.answer }}</strong></p>
+    <p>{{ activity.explanation }}</p>
+</section>
+<h2>{{ activity.prompt }}</h2>
+{{ m.media(activity.media) }}
+<ul class="options">{% for o in activity.options %}<li>{{ o.text }}{{ m.media(o.media) }}</li>{% endfor %}</ul>
+<p><a class="button" href="/home">Carry on</a></p>
+{% else %}
+<h1 class="scene" id="prompt">{{ activity.prompt }}</h1>
+{{ m.media(activity.media) }}
+{% if activity.hint %}<p class="card" role="status"><strong>Hint:</strong> {{ activity.hint }}</p>{% endif %}
+<form method="post" action="/activities/{{ activity.code }}/answer">
+    <input type="hidden" name="key" value="{{ key }}">
+    <div class="options" role="radiogroup" aria-labelledby="prompt">
+        {% for o in activity.options %}
+        <label><input type="radio" name="choice" value="{{ loop.index }}" required> <span>{{ o.text }}{{ m.media(o.media) }}</span></label>
+        {% endfor %}
+    </div>
+    <button type="submit">Check my answer</button>
+</form>
+<div class="actions">
+    {% if not activity.hint %}<form method="post" action="/activities/{{ activity.code }}/hint"><button type="submit" class="quiet">Give me a hint</button></form>{% endif %}
+    <form method="post" action="/activities/{{ activity.code }}/skip"><button type="submit" class="quiet">I don't know</button></form>
+    <a href="/home">Stop</a>
+</div>
+{% endif %}
+{% endblock %}

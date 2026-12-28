@@ -1,0 +1,485 @@
+"""Child app, pairing, player and scoring: P0-04 to P0-10 and P0-17 to P0-23 of
+docs/specs/2026-12-learning-p0-build-spec.md. Content is invented (see test_learning_packages.py)."""
+import re
+import subprocess
+import sys
+import threading
+from datetime import date, datetime, time, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
+
+from api import child_app, models
+from api.db import get_db
+from api.main import app as operator_app
+from api.models import LearningChild, LearningDevice, LearningEvent, LearningPairingCode, LearningShown
+from engine.learning import children as C
+from engine.learning import clock as K
+from engine.learning import packages as P
+from engine.learning import play
+from test_learning_packages import SVG, _media_dir, add, check, image, lesson, released  # noqa: F401
+
+KEY = "k" * 22
+ORDER = ["o3", "o1", "o2"]  # the correct one, o2, is on screen third
+
+
+class Clock:
+    def __init__(self):
+        self.at = datetime.now(timezone.utc)
+
+    def __call__(self):
+        return self.at
+
+    def tick(self, **delta):
+        self.at += timedelta(**delta)
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    # Noon in the household, so a few hours either way stay on one learning day.
+    clock = Clock()
+    clock.at = datetime.combine(K.today(), time(6, 30), timezone.utc)
+    monkeypatch.setattr("engine.learning.clock.now", clock)
+    monkeypatch.setattr(C, "pairing_lock", C.PairingLock())
+    monkeypatch.setattr(play.secrets.SystemRandom, "shuffle", lambda self, x: x.sort(key=ORDER.index))
+    return clock
+
+
+@pytest.fixture()
+def device(db_session):
+    """Returns a function giving a client paired to a child (or an unpaired one)."""
+    child_app.app.dependency_overrides[get_db] = lambda: db_session
+
+    def connect(alias=None):
+        c = TestClient(child_app.app, base_url="https://localhost", follow_redirects=False)
+        if alias:
+            child = C.add_child(db_session, alias, confirmed_age_band=True)
+            assert c.post("/pair", data={"code": C.create_pairing_code(db_session, child.id)}).status_code == 303
+        return c
+
+    yield connect
+    child_app.app.dependency_overrides.clear()
+
+
+def offered(client):
+    match = re.search(r"/activities/(\w+)/open", client.get("/home").text)
+    return match and match[1]
+
+
+def start(client):
+    code = offered(client)
+    assert client.post(f"/activities/{code}/open").status_code == 303
+    return code
+
+
+def learn(client):
+    code = start(client)
+    assert client.post(f"/activities/{code}/finish").headers["location"] == "/home"
+
+
+def content(db, n=3, skill="G01"):
+    """A released lesson and n released questions."""
+    extra = {"covers": ["wheel"]} if skill == "G01" else {}
+    released(db, lesson(f"{skill}-F90", scenes=[
+        {"scene_id": f"s{i}", "kind": "teach", "text": f"{skill} screen {i}.", "narration": "Spoken.", "media": []}
+        for i in (1, 2)]))
+    return [released(db, check(f"{skill}-F0{i}", prompt=f"{skill} question {i}?", hint="A helpful clue.",
+                               explanation="Because of this.", **extra)) for i in range(1, n + 1)]
+
+
+def answers(db):
+    return db.query(LearningEvent).filter(LearningEvent.type == "answer").all()
+
+
+@pytest.fixture()
+def asha(device, db_session):
+    """A child who has finished the lesson and opened the first question."""
+    codes = content(db_session)
+    client = device("Asha")
+    learn(client)
+    client.code = start(client)
+    assert client.code == codes[0]
+    return client
+
+
+# --- P0-04, P0-05: a separate app ---------------------------------------------------------
+
+def test_the_child_app_has_only_its_own_routes():
+    routes = {(m, r.path) for r in child_app.app.routes for m in (getattr(r, "methods", None) or {"MOUNT"})} - {("HEAD", "/")}
+    assert routes == {
+        ("MOUNT", "/static"), ("GET", "/"), ("POST", "/pair"), ("GET", "/home"), ("POST", "/theme"), ("GET", "/journal"),
+        ("GET", "/media/{sha256}"), ("GET", "/activities/{code}"),
+        *(("POST", f"/activities/{{code}}/{a}") for a in ("open", "finish", "hint", "answer", "skip"))}
+
+
+def test_the_child_app_loads_no_operator_code():
+    code = ("import sys, api.child_app; print([m for m in sys.modules if m.startswith("
+            "('api.routers', 'api.main', 'api.oauth', 'api.platform_http', 'worker', 'engine.publish', 'engine.render', 'engine.generation'))])")
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "[]"
+
+
+def test_a_wrong_host_and_a_cross_site_post_are_refused(asha):
+    assert asha.get("/home", headers={"host": "evil.example"}).status_code == 400
+    assert asha.get("/home", headers={"host": "localhost:8100"}).status_code == 200
+    for headers in ({"origin": "https://evil.example"}, {"origin": "null"}, {"sec-fetch-site": "cross-site"}):
+        assert asha.post(f"/activities/{asha.code}/skip", headers=headers).status_code == 403
+
+
+def test_every_page_needs_a_paired_device_and_carries_the_security_headers(device):
+    client = device()
+    for method, path in [("GET", "/home"), ("GET", "/journal"), ("GET", f"/media/{'0' * 64}"), ("POST", "/theme"),
+                         ("GET", "/activities/x"), *(("POST", f"/activities/x/{a}") for a in ("open", "finish", "hint", "answer", "skip"))]:
+        r = client.request(method, path)
+        assert r.status_code == 401 and 'action="/pair"' in r.text, path
+        assert "default-src 'none'" in r.headers["content-security-policy"] and "no-store" in r.headers["cache-control"]
+
+
+# --- P0-06 to P0-10: pairing --------------------------------------------------------------
+
+def test_a_code_works_once_and_expires(device, db_session, clock):
+    child = C.add_child(db_session, "Asha", confirmed_age_band=True)
+    code = C.create_pairing_code(db_session, child.id)
+    assert device().post("/pair", data={"code": code.lower().replace("-", " ")}).status_code == 303
+    assert device().post("/pair", data={"code": code}).status_code == 403
+    late = C.create_pairing_code(db_session, child.id)
+    clock.tick(minutes=10)
+    assert device().post("/pair", data={"code": late}).status_code == 403
+    old, new = C.create_pairing_code(db_session, child.id), C.create_pairing_code(db_session, child.id)
+    assert device().post("/pair", data={"code": old}).status_code == 403
+    assert device().post("/pair", data={"code": new}).status_code == 303
+
+
+def test_five_wrong_codes_lock_pairing_for_ten_minutes(device, db_session, clock):
+    child = C.add_child(db_session, "Asha", confirmed_age_band=True)
+    client = device()
+    for _ in range(5):
+        assert "did not work" in client.post("/pair", data={"code": "WRONG"}).text
+    good = C.create_pairing_code(db_session, child.id)
+    assert "Too many tries" in client.post("/pair", data={"code": good}).text
+    clock.tick(minutes=10)
+    good = C.create_pairing_code(db_session, child.id)
+    assert client.post("/pair", data={"code": good}).status_code == 303
+
+
+def test_wrong_codes_spread_out_do_not_lock(device, db_session, clock):
+    client = device()
+    for _ in range(8):
+        assert "did not work" in client.post("/pair", data={"code": "WRONG"}).text
+        clock.tick(minutes=3)
+
+
+def test_only_hashes_are_stored_and_the_cookie_is_locked_down(device, db_session):
+    child = C.add_child(db_session, "Asha", confirmed_age_band=True)
+    code = C.create_pairing_code(db_session, child.id)
+    r = device().post("/pair", data={"code": code})
+    cookie = r.headers["set-cookie"]
+    token = re.match(r"kls_device=([^;]+)", cookie)[1]
+    assert all(flag in cookie for flag in ("HttpOnly", "Secure", "SameSite=strict", "Path=/"))
+    stored = [db_session.query(LearningPairingCode).one().code_hash, db_session.query(LearningDevice).one().token_hash]
+    assert code.replace("-", "") not in stored and token not in stored and all(len(h) == 64 for h in stored)
+
+
+def test_one_child_cannot_reach_another_childs_activity(asha, device, db_session):
+    ravi = device("Ravi")
+    # The same released question exists for both, but only Asha has been sent it.
+    assert ravi.get(f"/activities/{asha.code}").status_code == 404
+    for action in ("open", "hint", "skip", "answer", "finish"):
+        r = ravi.post(f"/activities/{asha.code}/{action}", data={"choice": 1, "key": KEY})
+        assert r.status_code == 404, action
+    sha = image()["sha256"]
+    assert asha.get(f"/media/{sha}").content == SVG and ravi.get(f"/media/{sha}").status_code == 404
+    assert "Wheels" in asha.get("/journal").text and "Nothing yet" in ravi.get("/journal").text
+    assert not answers(db_session)
+
+
+def test_the_database_refuses_another_childs_event_and_a_second_outcome(tmp_path):
+    from sqlalchemy import event
+    engine = create_engine(f"sqlite:///{tmp_path}/fk.db")
+    event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys=ON"))
+    models.Base.metadata.create_all(engine)
+    with sessionmaker(engine)() as db:
+        code = released(db, check())
+        a, b = (C.add_child(db, n, confirmed_age_band=True).id for n in ("Asha", "Ravi"))
+        db.add(LearningShown(child_id=a, package_code=code, family="M03-F01", option_order=ORDER, shown_at=K.now()))
+        db.commit()
+        shown = db.query(LearningShown).one().id
+        for fields in (dict(child_id=b, seq=1, type="open"), dict(child_id=a, seq=2, type="skip")):
+            db.add(LearningEvent(shown_id=shown, package_code=code, at=K.now(), **fields))
+            if fields["child_id"] == a:
+                db.add(LearningEvent(child_id=a, seq=1, type="answer", shown_id=shown, package_code=code, at=K.now()))
+            with pytest.raises(IntegrityError):
+                db.commit()
+            db.rollback()
+
+
+def test_disconnect_pause_expiry_and_age_band_all_take_effect_on_the_next_request(asha, db_session, clock):
+    child = db_session.query(LearningChild).one()
+    assert asha.get("/home").status_code == 200
+    C.set_status(db_session, child.id, "paused")
+    assert asha.get("/home").status_code == 401
+    C.set_status(db_session, child.id, "active")
+    child.age_band = "10-12"
+    db_session.commit()
+    assert asha.get("/home").status_code == 401
+    child.age_band = C.AGE_BAND
+    db_session.commit()
+    assert asha.get("/home").status_code == 200
+    clock.tick(days=90)
+    assert asha.get("/home").status_code == 401
+    clock.tick(days=-90)
+    C.revoke_device(db_session, C.devices(db_session, child.id)[0].id)
+    assert asha.post(f"/activities/{asha.code}/skip").status_code == 401
+
+
+# --- P0-16, P0-17: only released content, and never the answer early ------------------------
+
+def test_a_revoked_question_cannot_be_opened_answered_or_streamed(asha, db_session):
+    P.revoke(db_session, asha.code, reason="content_error")
+    assert asha.get(f"/activities/{asha.code}").status_code == 404
+    for action in ("open", "hint", "skip", "answer"):
+        assert asha.post(f"/activities/{asha.code}/{action}", data={"choice": 1, "key": KEY}).status_code == 404
+    assert asha.get(f"/media/{image()['sha256']}").status_code == 404
+    assert not answers(db_session) and offered(asha) not in (None, asha.code)
+
+
+def test_nothing_sent_before_answering_gives_the_answer_away(asha, db_session):
+    page = f"/activities/{asha.code}"
+    before = asha.get(page).text + asha.get("/home").text + asha.get("/journal").text
+    for secret in ("A helpful clue.", "Because of this.", "correct", "o1", "o2", "o3", "The answer", "Test drawing"):
+        assert secret not in before, secret
+    assert asha.post(f"{page}/answer", data={"choice": 9, "key": KEY}).status_code == 422
+    asha.post(f"{page}/hint")
+    hinted = asha.get(page).text
+    assert "A helpful clue." in hinted and "Because of this." not in hinted and "The answer" not in hinted
+    asha.post(f"{page}/answer", data={"choice": 1, "key": KEY})
+    after = asha.get(page).text
+    assert "Because of this." in after and "<strong>word 2</strong>" in after
+
+
+# --- P0-18 to P0-23: scoring ----------------------------------------------------------------
+
+def test_the_same_key_gives_one_answer_and_another_key_is_refused(asha, db_session):
+    url = f"/activities/{asha.code}/answer"
+    for choice in (3, 3, 1):
+        assert asha.post(url, data={"choice": choice, "key": KEY}).status_code == 303
+    r = asha.post(url, data={"choice": 1, "key": "z" * 22})
+    assert r.status_code == 409 and "already answered" in r.text
+    assert asha.post(f"/activities/{asha.code}/skip").status_code == 409
+    (event,) = answers(db_session)
+    assert (event.option_id, event.correct, event.assisted) == ("o2", True, False)
+
+
+def test_a_key_cannot_be_reused_on_another_question(asha, db_session):
+    asha.post(f"/activities/{asha.code}/answer", data={"choice": 3, "key": KEY})
+    second = start(asha)
+    assert second != asha.code
+    assert asha.post(f"/activities/{second}/answer", data={"choice": 3, "key": KEY}).status_code == 409
+    assert len(answers(db_session)) == 1
+
+
+def test_two_answers_at_once_give_one_result(tmp_path):
+    """Without the row lock (SQLite has none), the database key still allows one answer."""
+    engine = create_engine(f"sqlite:///{tmp_path}/race.db", connect_args={"timeout": 20})
+    models.Base.metadata.create_all(engine)
+    Session = sessionmaker(engine, autoflush=False)
+    with Session() as db:
+        code = content(db, 1)[0]
+        child = C.add_child(db, "Asha", confirmed_age_band=True)
+        first = play.next_activity(db, child).code
+        play.open_activity(db, child, first)
+        play.finish_lesson(db, child, first)
+        play.open_activity(db, child, code)
+        child_id = child.id
+    barrier, results = threading.Barrier(2), []
+
+    def send(choice):
+        with Session() as db:
+            child = C.get_child(db, child_id)
+            barrier.wait()
+            try:
+                play.answer(db, child, code, choice=choice, key=str(choice) * 22)
+                results.append("ok")
+            except (play.Conflict, IntegrityError):
+                results.append("conflict")
+
+    threads = [threading.Thread(target=send, args=(n,)) for n in (1, 3)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(results) == ["conflict", "ok"]
+    with Session() as db:
+        assert len(answers(db)) == 1
+
+
+def test_reloading_changes_nothing(asha, db_session):
+    def state():
+        return db_session.query(LearningShown).count(), db_session.query(LearningEvent).count()
+    before, page = state(), asha.get(f"/activities/{asha.code}").text
+    asha.post(f"/activities/{asha.code}/open")
+    again = asha.get(f"/activities/{asha.code}").text
+    options = re.compile(r"word \d")
+    assert options.findall(page) == options.findall(again) == ["word 3", "word 1", "word 2"]
+    assert state() == before and offered(asha) == asha.code
+
+
+def test_a_hint_marks_the_answer_as_assisted(asha, db_session):
+    for _ in range(2):
+        asha.post(f"/activities/{asha.code}/hint")
+    asha.post(f"/activities/{asha.code}/answer", data={"choice": 3, "key": KEY})
+    asha.post(f"/activities/{asha.code}/hint")
+    (event,) = answers(db_session)
+    assert event.correct and event.assisted
+    assert db_session.query(LearningEvent).filter(LearningEvent.type == "hint").count() == 1
+
+
+def test_a_skip_is_not_a_wrong_answer_and_the_family_is_seen(asha, db_session):
+    for _ in range(2):
+        assert asha.post(f"/activities/{asha.code}/skip").status_code == 303
+    assert "Because of this." in asha.get(f"/activities/{asha.code}").text
+    assert asha.post(f"/activities/{asha.code}/answer", data={"choice": 3, "key": KEY}).status_code == 409
+    assert not answers(db_session)
+    assert db_session.query(LearningEvent).filter(LearningEvent.type == "skip").one().correct is None
+    assert offered(asha) not in (None, asha.code)
+
+
+def test_one_lesson_per_sitting_and_two_new_questions_per_skill_per_day(device, db_session, clock):
+    content(db_session, skill="G01")
+    content(db_session, skill="L02")
+    client = device("Asha")
+    for _ in range(2):  # G01, then L02 once a new sitting allows its lesson
+        learn(client)
+        for _ in range(2):
+            client.post(f"/activities/{start(client)}/skip")
+        assert "That is all for now" in client.get("/home").text
+        clock.tick(minutes=30)
+    assert offered(client) is None
+    clock.tick(days=1)
+    client.post(f"/activities/{start(client)}/skip")
+    assert offered(client)
+
+
+def test_the_fourth_question_in_a_sitting_is_not_offered(device, db_session, clock):
+    content(db_session, 5, skill="G01")
+    second = content(db_session, 5, skill="L02")
+    client = device("Asha")
+    learn(client)
+    clock.tick(minutes=30)
+    client.post(f"/activities/{start(client)}/skip")
+    clock.tick(minutes=1)
+    client.post(f"/activities/{start(client)}/skip")
+    clock.tick(minutes=1)
+    learn(client)
+    client.post(f"/activities/{start(client)}/skip")
+    assert offered(client) is None
+    assert client.post(f"/activities/{second[1]}/open").status_code == 404
+    clock.tick(minutes=30)
+    assert offered(client) == second[1]
+
+
+def test_a_question_left_open_can_still_be_answered_and_a_left_lesson_comes_back(device, db_session, clock):
+    content(db_session)
+    client = device("Asha")
+    code = start(client)
+    assert "G01 screen 1." in client.get(f"/activities/{code}").text
+    assert "G01 screen 2." in client.get(f"/activities/{code}?screen=2").text
+    assert client.get(f"/activities/{code}?screen=3").status_code == 404
+    clock.tick(hours=2)
+    assert client.get(f"/activities/{code}").status_code == 404 and offered(client) == code
+    learn(client)
+    question = start(client)
+    clock.tick(hours=2)
+    assert client.post(f"/activities/{question}/answer", data={"choice": 3, "key": KEY}).status_code == 303
+    assert "that is right" in client.get(f"/activities/{question}").text
+
+
+def test_only_the_offered_activity_opens_and_later_stages_wait_for_b5(device, db_session):
+    codes = content(db_session, 2)
+    later = released(db_session, check("G01-F08", role="TRANSFER", covers=["wheel"]))
+    locked = released(db_session, lesson("M03-F90"))  # M03 needs M01
+    client = device("Asha")
+    for code in (codes[0], later, locked):
+        assert client.post(f"/activities/{code}/open").status_code == 404
+    learn(client)
+    assert client.post(f"/activities/{codes[1]}/open").status_code == 404
+    for _ in codes:
+        client.post(f"/activities/{start(client)}/skip")
+    assert offered(client) is None
+
+
+def test_a_learning_day_follows_the_household_clock(clock):
+    evening = clock.at.replace(hour=18, minute=29)  # 23:59 in India
+    assert play.learning_day(evening) != play.learning_day(evening + timedelta(minutes=1))
+
+
+def test_the_households_date_is_used_even_when_the_server_is_a_day_behind(clock, db_session):
+    clock.at = datetime(2026, 12, 27, 19, 30, tzinfo=timezone.utc)  # 01:00 on the 28th in India
+    code = add(db_session)
+    P.approve_as_educator(db_session, [code], name="A. Teacher", qualification="B.Ed.",
+                          approved_on=date(2026, 12, 28), reply=code)
+    with pytest.raises(P.PackageError, match="future"):
+        P.approve_as_educator(db_session, [code], name="A. Teacher", qualification="B.Ed.",
+                              approved_on=date(2026, 12, 29), reply=code)
+    assert C.add_child(db_session, "Asha", confirmed_age_band=True).band_confirmed_on == date(2026, 12, 28)
+
+
+def test_changing_the_pictures_does_not_lose_a_half_done_lesson(device, db_session):
+    content(db_session)
+    released(db_session, lesson("G01-F90", theme="railway"))
+    client = device("Asha")
+    code = start(client)
+    client.post("/theme", data={"theme": "railway"})
+    assert offered(client) == code
+
+
+def test_a_malformed_request_gets_a_page_not_an_error_dump(asha):
+    for r in (asha.get(f"/activities/{asha.code}?screen=x"),
+              asha.post(f"/activities/{asha.code}/answer", data={"choice": "x", "key": KEY})):
+        assert r.status_code == 422 and r.headers["content-type"].startswith("text/html") and "/home" in r.text
+
+
+def test_skills_are_labelled_by_what_was_tested():
+    assert play.SKILL_NAMES["M03"].endswith("without carrying") and play.SKILL_NAMES["M04"].endswith("without borrowing")
+
+
+def test_the_child_sees_no_scores_and_can_choose_a_released_theme(asha, db_session):
+    asha.post(f"/activities/{asha.code}/answer", data={"choice": 1, "key": KEY})
+    text = asha.get("/journal").text + asha.get("/home").text
+    assert not re.search(r"wrong|score|streak|%|correct", text, re.I) and "Pictures" not in text
+    assert asha.post("/theme", data={"theme": "railway"}).status_code == 404
+    released(db_session, lesson("G01-F90", theme="railway"))
+    assert "Railway" in asha.get("/home").text
+    assert asha.post("/theme", data={"theme": "railway"}).status_code == 303
+    assert db_session.query(LearningChild).one().theme == "railway"
+
+
+# --- parent screens -------------------------------------------------------------------------
+
+def test_the_parent_adds_a_child_pairs_and_disconnects_a_device(device, db_session):
+    operator_app.dependency_overrides[get_db] = lambda: db_session
+    url = "/api/learning/children"
+    try:
+        with TestClient(operator_app, follow_redirects=False) as parent:
+            for bad in ({"alias": "Asha Rao", "confirmed": "true"}, {"alias": "Asha"}, {"alias": "", "confirmed": "true"}):
+                assert parent.post(url, data=bad).status_code == 409
+            assert parent.post(url, data={"alias": "Asha", "confirmed": "true"}).status_code == 303
+            assert parent.post(url, data={"alias": "asha", "confirmed": "true"}).status_code == 409
+            child = db_session.query(LearningChild).one()
+            r = parent.post(f"{url}/{child.id}/pairing-code")
+            code = re.search(r"[A-Z2-9]{4}-[A-Z2-9]{4}", r.text)[0]
+            assert r.headers["cache-control"] == "no-store" and code not in parent.get(url).text
+            tablet = device()
+            assert tablet.post("/pair", data={"code": code}).status_code == 303
+            assert "Hello, Asha" in tablet.get("/home").text
+            shown = db_session.query(LearningDevice).one()
+            assert parent.post(f"/api/learning/devices/{shown.id}/revoke").status_code == 303
+            assert tablet.get("/home").status_code == 401
+            assert "No connected device" in parent.get(url).text
+            assert parent.post(f"{url}/{child.id}/status", data={"status": "paused"}).status_code == 303
+            assert parent.post(f"{url}/{child.id}/pairing-code").status_code == 409
+            assert parent.post(f"{url}/{child.id}/status", data={"status": "gone"}).status_code == 409
+            for path in (f"{url}/99/pairing-code", f"{url}/99/status", "/api/learning/devices/99/revoke"):
+                assert parent.post(path, data={"status": "paused"}).status_code == 404
+    finally:
+        operator_app.dependency_overrides.clear()

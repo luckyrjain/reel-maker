@@ -1,0 +1,12 @@
+# HTTPS for family tablets. This is the only thing that listens on the home network, and it
+# forwards to the child app alone (docs/specs/2026-12-learning-p0-build-spec.md, section 2).
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+https://{$LEARNING_CHILD_HOST} {
+	tls internal
+	reverse_proxy {$LEARNING_CHILD_UPSTREAM:child:8100}
+}

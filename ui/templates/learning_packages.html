@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Learning content — Reel Maker</title>
+    <link rel="stylesheet" href="/static/main.css">
+</head>
+<body>
+<main style="max-width:900px;">
+    <div class="page-nav"><a href="/" class="back" style="margin-bottom:0;">← New reel</a> · <a href="/api/learning/children">Children and devices</a></div>
+    <h1>Learning content</h1>
+    {% if message %}<p role="status" style="background:#dcfce7;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ message }}</p>{% endif %}
+    {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ error }}</p>{% endif %}
+
+    <form method="post" action="/api/learning/packages" enctype="multipart/form-data" style="margin-bottom:28px;">
+        <label>Import a content bundle (.zip) <input type="file" name="bundle" accept=".zip" required></label>
+        <button type="submit">Import</button>
+    </form>
+
+    {% if packages %}
+    <form method="post" action="/api/learning/review-packs">
+        <table class="reel-list">
+            <thead><tr><th>Pick</th><th>Code</th><th>Skill</th><th>What</th><th>Status</th><th>Teacher</th><th>Parent</th></tr></thead>
+            <tbody>
+            {% for p, approved in packages %}
+            <tr>
+                <td><input type="checkbox" name="codes" value="{{ p.code }}" aria-label="Pick {{ p.code|short_code }}" style="width:auto;"{% if p.status == "draft" and "educator" not in approved %} checked{% endif %}></td>
+                <td class="mono"><a href="/api/learning/packages/{{ p.code }}">{{ p.code|short_code }}</a></td>
+                <td>{{ p.skill }}</td>
+                <td>{% if p.type == "LESSON" %}Lesson, {{ p.theme }}{% else %}{{ p.family }}, {{ p.role|lower }}: {{ p.content.prompt|truncate(60) }}{% endif %}</td>
+                <td>{{ p.status }}</td>
+                <td>{{ "yes" if "educator" in approved else "no" }}</td>
+                <td>{{ "yes" if "parent" in approved else "no" }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <button type="submit">Download a review pack of the picked items</button>
+
+        <h2 style="font-size:1.1rem;margin-top:20px;">Record a teacher's approval of the picked items</h2>
+        <p class="form-hint">The reply must quote the pack code, or the code of every picked item. The app cannot check who wrote it: that part is up to you.</p>
+        <label>Teacher's name <input name="name" maxlength="200"></label>
+        <label>Teaching qualification <input name="qualification" maxlength="300"></label>
+        <label>Date of the reply <input type="date" name="approved_on" value="{{ today }}" max="{{ today }}"></label>
+        <label>The reply, pasted in full <textarea name="reply" rows="5" maxlength="5000"></textarea></label>
+        <button type="submit" formaction="/api/learning/educator-approvals">Record the approval</button>
+    </form>
+    {% else %}
+    <p class="empty-state">No learning content yet. Import a bundle to start.</p>
+    {% endif %}
+</main>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+{% block main %}
+<h1>Hello, {{ child.alias }}</h1>
+{% if activity %}
+<section class="card">
+    <p class="kind">{{ "Lesson" if activity.type == "LESSON" else "Question" }}</p>
+    <h2>{{ activity.skill|skill_name }}</h2>
+    <form method="post" action="/activities/{{ activity.code }}/open"><button type="submit">Start</button></form>
+</section>
+<p>You can stop whenever you like.</p>
+{% else %}
+<section class="card"><h2>That is all for now</h2><p>Come back another time for more.</p></section>
+{% endif %}
+{% if themes|length > 1 %}
+<form method="post" action="/theme" class="inline">
+    <label for="theme">Pictures</label>
+    <select id="theme" name="theme">{% for t in themes %}<option value="{{ t }}"{% if t == child.theme %} selected{% endif %}>{{ t|replace("_", " ")|capitalize }}</option>{% endfor %}</select>
+    <button type="submit" class="quiet">Change</button>
+</form>
+{% endif %}
+<p><a href="/journal">What I practised</a></p>
+{% endblock %}

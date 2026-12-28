@@ -1,0 +1,379 @@
+"""Learning content packages: P0-11 to P0-16 of docs/specs/2026-12-learning-p0-build-spec.md.
+
+All content here is invented for the tests. Real questions and answers must not be committed:
+this repository is public.
+"""
+import copy
+import hashlib
+import io
+import json
+import re
+import zipfile
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.db import get_db
+from api.main import app
+from api.models import LearningApproval, LearningPackage
+from engine.learning import clock
+from engine.learning import packages as P
+
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>'
+TEACHER = dict(name="A. Teacher", qualification="B.Ed.", approved_on=clock.today())
+
+
+def image(data=SVG, alt="A shape"):
+    return {"kind": "image", "sha256": hashlib.sha256(data).hexdigest(), "alt": alt, "rights": "Test drawing"}
+
+
+def check(family="M03-F01", **changes):
+    return {"type": "CHECK", "schema_version": 1, "skill": family[:3], "role": "ACQUIRE", "family": family,
+            "prompt": "Pick the test word.", "narration": "Pick the test word.", "media": [image()],
+            "options": [{"option_id": f"o{i}", "text": f"word {i}", "media": []} for i in (1, 2, 3)],
+            "correct_option_id": "o2", "hint": "A hint.", "explanation": "An explanation."} | changes
+
+
+def lesson(family="M03-F09", **changes):
+    scene = {"kind": "teach", "text": "Text.", "narration": "Text.", "media": []}
+    return {"type": "LESSON", "schema_version": 1, "skill": family[:3], "theme": "neutral", "scenes": [
+        scene | {"scene_id": "s1"}, scene | {"scene_id": "s2", "kind": "worked_example", "family": family}]} | changes
+
+
+def bundle(*contents, media=(SVG,), extra=None):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for i, c in enumerate(contents):
+            z.writestr(f"packages/{i}.json", c if isinstance(c, str) else json.dumps(c))
+        for i, m in enumerate(media):
+            z.writestr(f"media/{i}", m)
+        for name, body in (extra or {}).items():
+            z.writestr(name, body)
+    return out.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def _media_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr("api.config.settings.learning_media_dir", str(tmp_path / "media"))
+    return tmp_path / "media"
+
+
+@pytest.fixture()
+def client(db_session):
+    app.dependency_overrides[get_db] = lambda: db_session
+    with TestClient(app, follow_redirects=False) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+def add(db, content=None):
+    content = content or check()
+    P.import_bundle(db, bundle(content))
+    return P.version_code(content)
+
+
+def approve(db, code, teacher=True, parent=True):
+    if teacher:
+        P.approve_as_educator(db, [code], reply=f"Approved {P.short_code(code)}", **TEACHER)
+    if parent:
+        P.record_preview(db, code)
+        P.approve_as_parent(db, code, name="A. Parent")
+
+
+def released(db, content=None):
+    code = add(db, content)
+    approve(db, code)
+    P.release(db, code)
+    return code
+
+
+# --- P0-11: shape ------------------------------------------------------------------------
+
+def without(content, key):
+    return {k: v for k, v in content.items() if k != key}
+
+
+def same_options(key, value):
+    c = copy.deepcopy(check())
+    c["options"][0][key] = value
+    return c
+
+
+@pytest.mark.parametrize("content", [
+    check(surprise=1), without(check(), "correct_option_id"), without(check(), "hint"),
+    check(options=check()["options"][:2]), check(correct_option_id="o4"), check(role="PRACTICE"),
+    check(prompt=""), check(skill="M04"), check(skill="Z99", family="Z99-F01"), check(schema_version=2),
+    same_options("option_id", "o2"), same_options("text", " WORD 2"), check("G01-F01"),
+    lesson(surprise=1), lesson(scenes=[]), lesson(skill="M04"),
+    lesson(scenes=[lesson()["scenes"][0], lesson()["scenes"][0]]),
+    lesson(scenes=[without(lesson()["scenes"][1], "family")]),
+    {"type": "OTHER"}, [], "text", None,
+])
+def test_a_malformed_package_is_rejected_and_nothing_is_imported(db_session, _media_dir, content):
+    with pytest.raises(P.PackageError):
+        P.import_bundle(db_session, bundle(check("M03-F05"), content))
+    assert db_session.query(LearningPackage).count() == 0
+    assert not _media_dir.exists()
+
+
+def test_g01_checks_say_which_parts_they_prove(db_session):
+    add(db_session, check("G01-F01", covers=["wheel"]))
+
+
+def test_a_valid_bundle_imports_once(db_session):
+    data = bundle(check(), lesson())
+    assert P.import_bundle(db_session, data) == (2, 0)
+    assert P.import_bundle(db_session, data) == (0, 2)
+    assert {p.status for p in db_session.query(LearningPackage)} == {"draft"}
+
+
+# --- P0-12: version code -------------------------------------------------------------------
+
+def test_version_code_ignores_key_order_and_changes_with_any_content():
+    c = check()
+    assert P.version_code(dict(reversed(c.items()))) == P.version_code(c)
+    assert P.version_code(check(hint="A hint!")) != P.version_code(c)
+
+
+def test_changing_one_media_byte_changes_the_version_code():
+    other = SVG.replace(b'r="4"', b'r="5"')
+    assert P.version_code(check(media=[image(other)])) != P.version_code(check())
+
+
+def test_media_must_be_present_and_match_its_hash(db_session):
+    with pytest.raises(P.PackageError, match="missing or damaged"):
+        P.import_bundle(db_session, bundle(check(), media=[SVG + b" "]))
+
+
+def test_a_new_version_starts_without_approvals(db_session):
+    approve(db_session, add(db_session))
+    new = add(db_session, check(hint="Better hint."))
+    assert P.approvals(db_session, new) == {} and P.get_package(db_session, new).status == "draft"
+
+
+# --- P0-13: families -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("first,second", [(lesson("M03-F01"), check("M03-F01")), (check("M03-F01"), lesson("M03-F01"))])
+def test_a_family_cannot_be_in_a_lesson_and_a_check(db_session, first, second):
+    with pytest.raises(P.PackageError, match="M03-F01"):
+        P.import_bundle(db_session, bundle(first, second))
+    add(db_session, first)
+    with pytest.raises(P.PackageError, match="M03-F01"):
+        add(db_session, second)
+    assert db_session.query(LearningPackage).count() == 1
+
+
+# --- bundles and media files are untrusted ---------------------------------------------------
+
+@pytest.mark.parametrize("data", [
+    b"", b"not a zip", bundle(), bundle("{"), bundle("\ud800".encode("utf-8", "surrogatepass").decode("latin-1")),
+    bundle("[" * 200_000), bundle(check(), extra={"notes.txt": "x"}), bundle(check(), extra={"../../evil": "x"}),
+])
+def test_an_unreadable_bundle_is_a_clean_refusal(db_session, data):
+    with pytest.raises(P.PackageError):
+        P.import_bundle(db_session, data)
+
+
+def test_bundle_limits_count_real_bytes(db_session, monkeypatch):
+    monkeypatch.setattr(P, "MAX_UNPACKED_BYTES", 5000)
+    with pytest.raises(P.PackageError, match="too large when unpacked"):
+        P.import_bundle(db_session, bundle(check(), media=[SVG, b"\0" * 6000]))
+    monkeypatch.setattr(P, "MAX_BUNDLE_FILES", 1)
+    with pytest.raises(P.PackageError, match="too many files"):
+        P.import_bundle(db_session, bundle(check()))
+
+
+@pytest.mark.parametrize("body", [
+    b"<html>", b"GIF89a", SVG.replace(b"<circle", b"<script>x</script><circle"),
+    SVG.replace(b"<circle", b"<circle onload = 'x'"), SVG.replace(b"<circle", b"<a href='x'/><circle"),
+    b"<!DOCTYPE x>" + SVG, b'<?xml version="1.0"?><!DOCTYPE x>' + SVG,
+])
+def test_unsupported_or_active_media_is_refused(db_session, body):
+    with pytest.raises(P.PackageError):
+        P.import_bundle(db_session, bundle(check(media=[image(body)]), media=[body]))
+
+
+def test_a_picture_cannot_be_passed_off_as_audio(db_session):
+    with pytest.raises(P.PackageError, match="not audio"):
+        P.import_bundle(db_session, bundle(check(media=[image() | {"kind": "audio"}])))
+
+
+# --- P0-14: approvals and release -------------------------------------------------------------
+
+@pytest.mark.parametrize("teacher,parent", [(False, False), (True, False), (False, True)])
+def test_release_needs_both_approvals(db_session, teacher, parent):
+    code = add(db_session)
+    approve(db_session, code, teacher, parent)
+    with pytest.raises(P.PackageError, match="both"):
+        P.release(db_session, code)
+    assert P.get_package(db_session, code).status == "draft"
+
+
+def test_release_needs_approvals_even_if_the_status_says_approved(db_session):
+    code = add(db_session)
+    P.get_package(db_session, code).status = "approved"
+    db_session.commit()
+    with pytest.raises(P.PackageError, match="both"):
+        P.release(db_session, code)
+
+
+def test_approval_of_another_version_does_not_count(db_session):
+    old, new = add(db_session), add(db_session, check(hint="Better hint."))
+    with pytest.raises(P.PackageError, match=P.short_code(new)):
+        P.approve_as_educator(db_session, [new], reply=f"Approved {P.short_code(old)}", **TEACHER)
+    assert db_session.query(LearningApproval).count() == 0
+
+
+def test_both_approvals_allow_release_in_either_order(db_session):
+    a, b = add(db_session), add(db_session, check("M03-F02"))
+    approve(db_session, a)
+    approve(db_session, b, teacher=False)
+    approve(db_session, b, parent=False)
+    for code in (a, b):
+        P.release(db_session, code)
+        assert P.servable_package(db_session, code).code == code
+
+
+def test_the_pack_code_approves_exactly_that_set(db_session):
+    a, b, c = (add(db_session, check(f"M03-F0{i}")) for i in (1, 2, 3))
+    reply = f"All good: {P.pack_code([b, a]).upper()}"
+    with pytest.raises(P.PackageError, match="does not quote"):
+        P.approve_as_educator(db_session, [a, b, c], reply=reply, **TEACHER)
+    db_session.rollback()
+    assert db_session.query(LearningApproval).count() == 0
+    P.approve_as_educator(db_session, [a, b], reply=reply, **TEACHER)
+    assert "educator" in P.approvals(db_session, a) and "educator" not in P.approvals(db_session, c)
+
+
+@pytest.mark.parametrize("change,message", [
+    ({"name": " "}, "name"), ({"qualification": ""}, "Qualification"), ({"reply": ""}, "reply"),
+    ({"approved_on": clock.today() + timedelta(days=1)}, "future"),
+])
+def test_educator_approval_needs_a_full_record(db_session, change, message):
+    code = add(db_session)
+    with pytest.raises(P.PackageError, match=message):
+        P.approve_as_educator(db_session, [code], **({"reply": code} | TEACHER | change))
+
+
+def test_educator_and_parent_must_differ_and_parent_must_preview(db_session):
+    code = add(db_session)
+    with pytest.raises(P.PackageError, match="preview"):
+        P.approve_as_parent(db_session, code, name="A. Parent")
+    approve(db_session, code, parent=False)
+    P.record_preview(db_session, code)
+    with pytest.raises(P.PackageError, match="different people"):
+        P.approve_as_parent(db_session, code, name=" a.  TEACHER ")
+
+
+def test_only_one_version_of_a_question_can_be_released(db_session):
+    old = released(db_session)
+    new = add(db_session, check(hint="Better hint."))
+    approve(db_session, new)
+    with pytest.raises(P.PackageError, match="already released"):
+        P.release(db_session, new)
+    P.revoke(db_session, old, reason="content_error")
+    P.release(db_session, new)
+
+
+def test_release_refuses_media_changed_on_disk(db_session, _media_dir):
+    code = add(db_session)
+    approve(db_session, code)
+    (_media_dir / image()["sha256"]).write_bytes(b"changed")
+    with pytest.raises(P.PackageError, match="damaged"):
+        P.release(db_session, code)
+
+
+# --- P0-16: only released content can be served -------------------------------------------------
+
+def test_only_released_content_is_servable(db_session):
+    code, sha = add(db_session), image()["sha256"]
+    for step in (lambda: None, lambda: approve(db_session, code)):
+        step()
+        with pytest.raises(LookupError):
+            P.servable_package(db_session, code)
+    P.release(db_session, code)
+    assert P.servable_media(db_session, code, sha) == SVG
+    with pytest.raises(LookupError):
+        P.servable_media(db_session, code, "0" * 64)
+    P.revoke(db_session, code, reason="rights")
+    for lookup in (lambda: P.servable_package(db_session, code), lambda: P.servable_media(db_session, code, sha)):
+        with pytest.raises(LookupError):
+            lookup()
+
+
+def test_revoked_is_final(db_session):
+    code = released(db_session)
+    with pytest.raises(P.PackageError, match="reason"):
+        P.revoke(db_session, code, reason="because")
+    P.revoke(db_session, code, reason="rights")
+    for action in (lambda: P.release(db_session, code), lambda: P.revoke(db_session, code, reason="other")):
+        with pytest.raises(P.PackageError):
+            action()
+    assert add(db_session) == code and P.get_package(db_session, code).status == "revoked"
+
+
+# --- screens --------------------------------------------------------------------------------------
+
+URL = "/api/learning/packages"
+
+
+def test_the_whole_flow_through_the_screens(client, db_session):
+    assert "No learning content yet" in client.get(URL).text
+    r = client.post(URL, files={"bundle": ("b.zip", bundle(check()))})
+    assert r.status_code == 200 and "Imported 1" in r.text
+    code = P.version_code(check())
+    page = f"{URL}/{code}"
+    assert client.post(f"{page}/approvals", data={"name": "A. Parent"}).status_code == 409
+    r = client.get(page)
+    assert r.status_code == 200 and "no recorded narration" in r.text and code in r.text
+    assert client.post(f"{page}/approvals", data={"name": "A. Parent"}).status_code == 303
+    assert client.post(f"{page}/release").status_code == 409
+    form = {"codes": [code], "name": "A. Teacher", "qualification": "B.Ed.",
+            "approved_on": clock.today().isoformat(), "reply": P.pack_code([code])}
+    assert client.post("/api/learning/educator-approvals", data=form | {"approved_on": "soon"}).status_code == 409
+    assert "Recorded" in client.post("/api/learning/educator-approvals", data=form).text
+    assert client.post(f"{page}/release").status_code == 303
+    assert "released" in client.get(page).text
+    assert client.post(f"{page}/revoke", data={"reason": "rights"}).status_code == 303
+    assert P.get_package(db_session, code).status == "revoked"
+
+
+def test_a_bad_upload_and_unknown_ids_are_clean_errors(client):
+    r = client.post(URL, files={"bundle": ("b.zip", b"nope")})
+    assert r.status_code == 422 and "Nothing was imported" in r.text
+    for path in (f"{URL}/nope", "/api/learning/media/nope", f"/api/learning/media/{'0' * 64}"):
+        assert client.get(path).status_code == 404
+    assert client.post(f"{URL}/nope/release").status_code == 404
+
+
+def test_content_is_escaped(client, db_session):
+    code = add(db_session, check(prompt="<script>alert(1)</script>"))
+    for text in (client.get(URL).text, client.get(f"{URL}/{code}").text,
+                 client.post("/api/learning/review-packs", data={"codes": [code]}).text):
+        assert "<script>alert" not in text and "&lt;script&gt;alert" in text
+
+
+def test_media_is_served_locked_down(client, db_session):
+    add(db_session)
+    r = client.get(f"/api/learning/media/{image()['sha256']}")
+    assert r.content == SVG and r.headers["content-type"].startswith("image/svg+xml")
+    assert "sandbox" in r.headers["content-security-policy"] and r.headers["x-content-type-options"] == "nosniff"
+
+
+# --- P0-15: the review pack -------------------------------------------------------------------------
+
+def test_the_review_pack_is_complete_and_self_contained(client, db_session):
+    contents = [check(), check("M03-F02", prompt="Another question."), lesson()]
+    codes = [add(db_session, c) for c in contents]
+    r = client.post("/api/learning/review-packs", data={"codes": codes})
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    assert P.pack_code(codes) in r.text
+    for c, code in zip(contents, codes):
+        assert P.short_code(code) in r.text
+        texts = ([s["text"] for s in c["scenes"]] if c["type"] == "LESSON" else
+                 [c["prompt"], c["hint"], c["explanation"], *(o["text"] for o in c["options"]), "word 2 ✓ correct"])
+        assert all(t in r.text for t in texts)
+    assert "data:image/svg+xml;base64," in r.text
+    assert not re.findall(r'(?:src|href)="(?!data:)', r.text)
+    assert client.post("/api/learning/review-packs").status_code == 422
