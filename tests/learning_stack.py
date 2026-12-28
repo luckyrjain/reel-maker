@@ -72,12 +72,15 @@ class Site:
 def wait(site, path, status):
     for _ in range(60):
         try:
-            if site("GET", path)[0] == status:
+            last = site("GET", path)[0]
+            if last == status:
                 return
-        except OSError:
-            pass
+        except (OSError, http.client.HTTPException) as e:
+            last = repr(e)
         time.sleep(1)
-    sys.exit(f"{path} did not answer")
+    subprocess.run("docker ps; sudo -n ss -ltnp; sudo -n iptables -t nat -S; sudo -n nft list ruleset | grep -n 443; "
+                   "curl -kvsm5 --resolve family.test:443:127.0.0.1 https://family.test/ 2>&1 | head -40", shell=True)
+    sys.exit(f"{path} did not answer {status}, last: {last}")
 
 
 parent = Site(lambda: http.client.HTTPConnection("127.0.0.1", 8000, timeout=30),
