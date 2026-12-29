@@ -121,6 +121,17 @@ def test_the_child_app_loads_no_operator_code():
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "[]"
 
 
+def test_from_cut_imports_metered_llm_at_module_level():
+    # engine.learning.from_cut.py must import engine.generation.metered_llm/llm at MODULE
+    # level (not inside from_cut()'s body) -- that's what makes the test above catch an
+    # accidental future wiring of from_cut.py into child_app.py automatically, since
+    # "engine.generation" is already in that test's forbidden-prefix tuple. A lazy,
+    # function-body import would defeat that safety net silently.
+    code = "import sys, engine.learning.from_cut; print('engine.generation' in sys.modules)"
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert r.stdout.strip() == "True"
+
+
 def test_a_wrong_host_and_a_cross_site_post_are_refused(asha):
     assert asha.get("/home", headers={"host": "evil.example"}).status_code == 400
     assert asha.get("/home", headers={"host": "localhost:8100"}).status_code == 200
