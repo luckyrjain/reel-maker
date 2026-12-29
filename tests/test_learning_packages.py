@@ -28,6 +28,10 @@ def image(data=SVG, alt="A shape"):
     return {"kind": "image", "sha256": hashlib.sha256(data).hexdigest(), "alt": alt, "rights": "Test drawing"}
 
 
+def video(data=SVG, alt="A test video"):
+    return {"kind": "video", "sha256": hashlib.sha256(data).hexdigest(), "alt": alt, "rights": "Test video"}
+
+
 def check(family="M03-F01", **changes):
     return {"type": "CHECK", "schema_version": 1, "skill": family[:3], "role": "ACQUIRE", "family": family,
             "prompt": "Pick the test word.", "narration": "Pick the test word.", "media": [image()],
@@ -198,6 +202,16 @@ def test_unsupported_or_active_media_is_refused(db_session, body):
 def test_a_picture_cannot_be_passed_off_as_audio(db_session):
     with pytest.raises(P.PackageError, match="not audio"):
         P.import_bundle(db_session, bundle(check(media=[image() | {"kind": "audio"}])))
+
+
+def test_video_media_kind_is_accepted_by_schema():
+    # Schema validation should accept video without raising
+    P.validate_content(check(media=[video()]))
+
+
+def test_an_unknown_media_kind_is_rejected_by_schema():
+    with pytest.raises(P.PackageError):
+        P.validate_content(check(media=[image() | {"kind": "film"}]))
 
 
 # --- P0-14: approvals and release -------------------------------------------------------------
