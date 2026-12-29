@@ -10,6 +10,7 @@ a { color: #0b5394; }
 .notice { background: #fff3cd; border: 2px solid #8a6d00; border-radius: 10px; padding: 12px 16px; }
 img { display: block; max-width: 100%; max-height: 45vh; margin: 0 auto 20px; background: #fff; border-radius: 10px; }
 audio { display: block; width: 100%; margin: 0 0 20px; }
+video { display: block; width: 100%; max-width: 100%; margin: 0 0 20px; border-radius: 10px; background: #000; }
 button, .button { display: inline-block; min-height: 52px; padding: 12px 28px; border: 2px solid #0b5394; border-radius: 12px;
     background: #0b5394; color: #fff; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
 .quiet { background: #fff; color: #0b5394; }
