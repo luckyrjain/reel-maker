@@ -21,6 +21,7 @@ from engine.learning import clock
 from engine.learning import packages as P
 
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>'
+MP4_BYTES = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00" + b"x" * 10
 TEACHER = dict(name="A. Teacher", qualification="B.Ed.", approved_on=clock.today())
 
 
@@ -212,6 +213,39 @@ def test_video_media_kind_is_accepted_by_schema():
 def test_an_unknown_media_kind_is_rejected_by_schema():
     with pytest.raises(P.PackageError):
         P.validate_content(check(media=[image() | {"kind": "film"}]))
+
+
+def test_media_type_sniffs_mp4_files(db_session):
+    assert P.media_type(MP4_BYTES) == "video/mp4"
+
+
+@pytest.mark.parametrize("bad_bytes", [
+    b"ftyp" + b"\x00" * 20,  # ftyp at offset 0, not 4
+    b"\x00\x00\x00",  # too short to contain a box type
+])
+def test_media_type_rejects_near_miss_sequences(db_session, bad_bytes):
+    with pytest.raises(P.PackageError, match="unsupported media file"):
+        P.media_type(bad_bytes)
+
+
+def test_every_part_has_audio_accepts_video():
+    c = check(media=[video()])
+    assert P.every_part_has_audio(c) is True
+
+    l = lesson()
+    l["scenes"][0]["media"] = [video()]
+    l["scenes"][1]["media"] = [video()]
+    assert P.every_part_has_audio(l) is True
+
+
+def test_every_part_has_audio_still_rejects_no_audio_or_video():
+    c = check(media=[image()])
+    assert P.every_part_has_audio(c) is False
+
+    l = lesson()
+    l["scenes"][0]["media"] = [image()]
+    l["scenes"][1]["media"] = [image()]
+    assert P.every_part_has_audio(l) is False
 
 
 # --- P0-14: approvals and release -------------------------------------------------------------
