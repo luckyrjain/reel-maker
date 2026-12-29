@@ -20,7 +20,7 @@ from engine.learning import children as C
 from engine.learning import clock as K
 from engine.learning import packages as P
 from engine.learning import play
-from test_learning_packages import SVG, _media_dir, add, check, image, lesson, released  # noqa: F401
+from test_learning_packages import SVG, _media_dir, add, check, image, lesson, released, video  # noqa: F401
 
 KEY = "k" * 22
 ORDER = ["o3", "o1", "o2"]  # the correct one, o2, is on screen third
@@ -119,6 +119,17 @@ def test_the_child_app_loads_no_operator_code():
     code = ("import sys, api.child_app; print([m for m in sys.modules if m.startswith("
             "('api.routers', 'api.main', 'api.oauth', 'api.platform_http', 'worker', 'engine.publish', 'engine.render', 'engine.generation'))])")
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "[]"
+
+
+def test_from_cut_imports_metered_llm_at_module_level():
+    # engine.learning.from_cut.py must import engine.generation.metered_llm/llm at MODULE
+    # level (not inside from_cut()'s body) -- that's what makes the test above catch an
+    # accidental future wiring of from_cut.py into child_app.py automatically, since
+    # "engine.generation" is already in that test's forbidden-prefix tuple. A lazy,
+    # function-body import would defeat that safety net silently.
+    code = "import sys, engine.learning.from_cut; print('engine.generation' in sys.modules)"
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert r.stdout.strip() == "True"
 
 
 def test_a_wrong_host_and_a_cross_site_post_are_refused(asha):
@@ -485,3 +496,25 @@ def test_the_parent_adds_a_child_pairs_and_disconnects_a_device(device, db_sessi
                 assert parent.post(path, data={"status": "paused"}).status_code == 404
     finally:
         operator_app.dependency_overrides.clear()
+
+
+MP4_BYTES = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00" + b"x" * 10
+
+
+def test_a_video_lesson_scene_renders_a_video_tag(device, db_session):
+    from test_learning_packages import approve, bundle
+    v = video(data=MP4_BYTES)
+    content = lesson("M01-F90", scenes=[
+        {"scene_id": "s1", "kind": "teach", "text": "Watch this.", "narration": "Watch this.",
+         "media": [v]},
+        {"scene_id": "s2", "kind": "teach", "text": "All done.", "narration": "All done.", "media": []},
+    ])
+    P.import_bundle(db_session, bundle(content, media=(MP4_BYTES,)))
+    code = P.version_code(content)
+    approve(db_session, code)
+    P.release(db_session, code)
+
+    tablet = device("Priya")
+    assert tablet.post(f"/activities/{code}/open").status_code == 303
+    page = tablet.get(f"/activities/{code}").text
+    assert f'<video controls preload="metadata" src="/media/{v["sha256"]}">' in page

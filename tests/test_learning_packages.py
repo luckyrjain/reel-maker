@@ -21,11 +21,16 @@ from engine.learning import clock
 from engine.learning import packages as P
 
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>'
+MP4_BYTES = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00" + b"x" * 10
 TEACHER = dict(name="A. Teacher", qualification="B.Ed.", approved_on=clock.today())
 
 
 def image(data=SVG, alt="A shape"):
     return {"kind": "image", "sha256": hashlib.sha256(data).hexdigest(), "alt": alt, "rights": "Test drawing"}
+
+
+def video(data=SVG, alt="A test video"):
+    return {"kind": "video", "sha256": hashlib.sha256(data).hexdigest(), "alt": alt, "rights": "Test video"}
 
 
 def check(family="M03-F01", **changes):
@@ -200,6 +205,49 @@ def test_a_picture_cannot_be_passed_off_as_audio(db_session):
         P.import_bundle(db_session, bundle(check(media=[image() | {"kind": "audio"}])))
 
 
+def test_video_media_kind_is_accepted_by_schema():
+    # Schema validation should accept video without raising
+    P.validate_content(check(media=[video()]))
+
+
+def test_an_unknown_media_kind_is_rejected_by_schema():
+    with pytest.raises(P.PackageError):
+        P.validate_content(check(media=[image() | {"kind": "film"}]))
+
+
+def test_media_type_sniffs_mp4_files(db_session):
+    assert P.media_type(MP4_BYTES) == "video/mp4"
+
+
+@pytest.mark.parametrize("bad_bytes", [
+    b"ftyp" + b"\x00" * 20,  # ftyp at offset 0, not 4
+    b"\x00\x00\x00",  # too short to contain a box type
+])
+def test_media_type_rejects_near_miss_sequences(db_session, bad_bytes):
+    with pytest.raises(P.PackageError, match="unsupported media file"):
+        P.media_type(bad_bytes)
+
+
+def test_every_part_has_audio_accepts_video():
+    c = check(media=[video()])
+    assert P.every_part_has_audio(c) is True
+
+    l = lesson()
+    l["scenes"][0]["media"] = [video()]
+    l["scenes"][1]["media"] = [video()]
+    assert P.every_part_has_audio(l) is True
+
+
+def test_every_part_has_audio_still_rejects_no_audio_or_video():
+    c = check(media=[image()])
+    assert P.every_part_has_audio(c) is False
+
+    l = lesson()
+    l["scenes"][0]["media"] = [image()]
+    l["scenes"][1]["media"] = [image()]
+    assert P.every_part_has_audio(l) is False
+
+
 # --- P0-14: approvals and release -------------------------------------------------------------
 
 @pytest.mark.parametrize("teacher,parent", [(False, False), (True, False), (False, True)])
@@ -346,6 +394,28 @@ def test_a_bad_upload_and_unknown_ids_are_clean_errors(client):
     for path in (f"{URL}/nope", "/api/learning/media/nope", f"/api/learning/media/{'0' * 64}"):
         assert client.get(path).status_code == 404
     assert client.post(f"{URL}/nope/release").status_code == 404
+
+
+def test_make_a_lesson_from_cut_succeeds_and_shows_on_the_list_page(client, db_session, tmp_path):
+    from unittest.mock import patch
+
+    from test_from_cut import FakeLLM, _good_reply, _reel_and_cut
+
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    cuts_page = client.get(URL).text
+    assert f"#{cut.id}" in cuts_page
+
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=FakeLLM([_good_reply()])):
+        r = client.post(f"{URL}/from-cut/{cut.id}")
+    assert r.status_code == 200 and "Imported 4" in r.text
+
+
+def test_make_a_lesson_from_cut_on_a_draft_cut_is_a_clean_error(client, db_session, tmp_path):
+    from test_from_cut import CutStatus, _reel_and_cut
+
+    _, cut = _reel_and_cut(db_session, tmp_path, status=CutStatus.draft)
+    r = client.post(f"{URL}/from-cut/{cut.id}")
+    assert r.status_code == 422 and "Nothing was imported" in r.text and "not approved or published" in r.text
 
 
 def test_content_is_escaped(client, db_session):

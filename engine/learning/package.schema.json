@@ -42,7 +42,8 @@
     "kind": {
      "enum": [
       "image",
-      "audio"
+      "audio",
+      "video"
      ]
     },
     "sha256": {

@@ -67,7 +67,10 @@ def media_items(content: dict) -> list[dict]:
 
 def every_part_has_audio(content: dict) -> bool:
     parts = content["scenes"] if content["type"] == "LESSON" else [content]
-    return all(any(m["kind"] == "audio" for m in part["media"]) for part in parts)
+    return all(
+        any(m["kind"] in ("audio", "video") for m in part["media"])
+        for part in parts
+    )
 
 
 def families(content: dict) -> set[str]:
@@ -105,6 +108,7 @@ _SIGNATURES = {
     "image/jpeg": lambda b: b.startswith(b"\xff\xd8\xff"),
     "audio/mpeg": lambda b: b.startswith(b"ID3") or (len(b) > 1 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0),
     "image/svg+xml": lambda b: b.lstrip().startswith((b"<svg", b"<?xml")),
+    "video/mp4": lambda b: len(b) >= 8 and b[4:8] == b"ftyp",
 }
 _SVG_ACTIVE = re.compile(rb"<\s*(?:script|foreignObject|image|use|a|iframe|style)\b|\bon\w+\s*=|href|<!DOCTYPE|<!ENTITY|url\(", re.I)
 
@@ -112,7 +116,7 @@ _SVG_ACTIVE = re.compile(rb"<\s*(?:script|foreignObject|image|use|a|iframe|style
 def media_type(data: bytes) -> str:
     kind = next((name for name, matches in _SIGNATURES.items() if matches(data)), None)
     if kind is None:
-        raise PackageError("unsupported media file: use SVG, PNG, JPEG or MP3")
+        raise PackageError("unsupported media file: use SVG, PNG, JPEG, MP3 or MP4")
     if kind == "image/svg+xml" and _SVG_ACTIVE.search(data):
         raise PackageError("an SVG may contain only plain shapes and text")
     return kind
