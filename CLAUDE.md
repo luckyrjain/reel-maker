@@ -243,7 +243,10 @@ api/
                       Jinja filter is registered here for niche, hook line and note text (Phase 8b)
     learning.py       /api/learning/*: parent screens for learning packages (import, preview, approvals, release,
                       revoke, review pack, media preview), children, pairing codes and devices. Thin glue over
-                      engine/learning/packages.py and children.py; serves no child
+                      engine/learning/packages.py and children.py; serves no child. POST
+                      /api/learning/packages/from-cut/{cut_id} (make_lesson_from_cut) turns an approved/published
+                      Cut into a lesson via engine/learning/from_cut.py, same error-handling shape as the manual
+                      zip-upload route; the packages list page shows a picker of eligible Cuts
   child_app.py        The child's app: a SEPARATE FastAPI process on port 8100 (`uvicorn api.child_app:app --port 8100
                       --no-access-log`, or `docker compose --profile learning up -d` with the HTTPS proxy in Caddyfile).
                       It must never import an operator, reel, credential or publishing module, and its container has no way out to the internet (docker-compose.yml, `child_only`; a test checks the
@@ -365,7 +368,30 @@ engine/
                       import_bundle() is all-or-nothing over an untrusted zip; release() needs an educator and a
                       parent approval of that exact code; servable_package()/servable_media() are the ONLY lookups
                       child-facing code may use. Status moves go through state.py::PACKAGE_TRANSITIONS. This repo is
-                      public: never commit real questions, answers or family data (tests use invented content)
+                      public: never commit real questions, answers or family data (tests use invented content).
+                      media.kind also accepts "video" (docs/specs/2026-12-29-learning-from-cut-video-design.md) —
+                      media_type() sniffs an MP4 ftyp box, every_part_has_audio() treats a video item's baked-in
+                      narration as satisfying the audio requirement
+    from_cut.py       Builds a learning package bundle (one LESSON + 3 CHECKs) from an already-approved/published
+                      Cut's own rendered video, with the check questions LLM-drafted from the Cut's vo_script
+                      (docs/specs/2026-12-29-learning-from-cut-video-design.md). from_cut(db, cut_id) -> bytes feeds
+                      the result through the existing, unmodified import_bundle() — same schema, same size caps,
+                      same two-approval gate. Gates on cut.status in {approved, published}; enforces the per-reel
+                      paid-LLM budget (metered_llm.enforce_budget(), rewrapping its bare ValueError as a
+                      PackageError); a validate_content() failure (most plausibly duplicate option text from a
+                      cheap model) triggers exactly one full redraft, which re-runs the skill-membership check and
+                      re-derives the shared skill/family fresh from the retry's own reply — never reusing anything
+                      from the rejected first attempt. Must import engine.generation.metered_llm/llm at MODULE
+                      level, never inside from_cut()'s body — tests/test_child_app.py pins this directly, since
+                      it's what lets the existing child-app isolation test (its forbidden-prefix tuple already
+                      includes "engine.generation") catch an accidental future wiring of this module into
+                      child_app.py. Never import this from packages.py/play.py/children.py. Known, accepted
+                      limitation: a LESSON package has no `family` field in the schema at all (only a
+                      worked_example scene does), so release()'s (type, skill, family, theme) dedup key means at
+                      most one from_cut()-built lesson can be released per skill at a time — a second one on the
+                      same skill blocks with the existing "another version is already released" message. Triggered
+                      from api/routers/learning.py::make_lesson_from_cut (POST
+                      /api/learning/packages/from-cut/{cut_id}), never from the child app
     ready.py          What is still missing before a child can start (ticket B9, spec section 18): report() behind GET
                       /api/learning/ready. It only reads; the checks by hand are in docs/learning-trial.md
     children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;
