@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 
 from api.config import settings
 from api.db import get_db
-from api.models import LearningApproval, LearningChild, LearningPackage
+from api.models import Cut, CutStatus, LearningApproval, LearningChild, LearningPackage
 from engine.learning import backup, children, clock, evidence, packages, play, ready
+from engine.learning import from_cut as from_cut_module
 
 router = APIRouter(prefix="/learning")
 templates = Jinja2Templates(directory="ui/templates")
@@ -26,10 +27,11 @@ _LIST = "/api/learning/packages"
 
 def _list_page(request: Request, db: Session, *, message: str = "", error: str = "", status_code: int = 200):
     rows = [(p, packages.approvals(db, p.code)) for p in packages.in_order(db)]
+    cuts = db.query(Cut).filter(Cut.status.in_((CutStatus.approved, CutStatus.published))).order_by(Cut.id).all()
     return templates.TemplateResponse(request, "learning_packages.html", {
         "packages": rows, "approved": sum(p.status == "approved" for p, _ in rows),
         "to_check": next(iter(packages.waiting_for_parent(db)), None),
-        "message": message, "error": error, "today": clock.today().isoformat(),
+        "cuts": cuts, "message": message, "error": error, "today": clock.today().isoformat(),
     }, status_code=status_code)
 
 
@@ -77,6 +79,18 @@ def list_packages(request: Request, db: Session = Depends(get_db)):
 def import_packages(request: Request, bundle: UploadFile = File(...), db: Session = Depends(get_db)):
     try:
         added, present = packages.import_bundle(db, bundle.file.read(packages.MAX_BUNDLE_BYTES + 1))
+    except (packages.PackageError, IntegrityError) as e:
+        db.rollback()
+        message = str(e) if isinstance(e, packages.PackageError) else "another import ran at the same time: retry"
+        return _list_page(request, db, error=f"Nothing was imported. {message}", status_code=422)
+    return _list_page(request, db, message=f"Imported {added}. Already present: {present}.")
+
+
+@router.post("/packages/from-cut/{cut_id}", response_class=HTMLResponse)
+def make_lesson_from_cut(cut_id: int, request: Request, db: Session = Depends(get_db)):
+    try:
+        data = from_cut_module.from_cut(db, cut_id)
+        added, present = packages.import_bundle(db, data)
     except (packages.PackageError, IntegrityError) as e:
         db.rollback()
         message = str(e) if isinstance(e, packages.PackageError) else "another import ran at the same time: retry"

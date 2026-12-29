@@ -396,6 +396,28 @@ def test_a_bad_upload_and_unknown_ids_are_clean_errors(client):
     assert client.post(f"{URL}/nope/release").status_code == 404
 
 
+def test_make_a_lesson_from_cut_succeeds_and_shows_on_the_list_page(client, db_session, tmp_path):
+    from unittest.mock import patch
+
+    from test_from_cut import FakeLLM, _good_reply, _reel_and_cut
+
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    cuts_page = client.get(URL).text
+    assert f"#{cut.id}" in cuts_page
+
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=FakeLLM([_good_reply()])):
+        r = client.post(f"{URL}/from-cut/{cut.id}")
+    assert r.status_code == 200 and "Imported 4" in r.text
+
+
+def test_make_a_lesson_from_cut_on_a_draft_cut_is_a_clean_error(client, db_session, tmp_path):
+    from test_from_cut import CutStatus, _reel_and_cut
+
+    _, cut = _reel_and_cut(db_session, tmp_path, status=CutStatus.draft)
+    r = client.post(f"{URL}/from-cut/{cut.id}")
+    assert r.status_code == 422 and "Nothing was imported" in r.text and "not approved or published" in r.text
+
+
 def test_content_is_escaped(client, db_session):
     code = add(db_session, check(prompt="<script>alert(1)</script>"))
     for text in (client.get(URL).text, client.get(f"{URL}/{code}").text,

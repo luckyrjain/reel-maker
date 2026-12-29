@@ -18,6 +18,26 @@
         <button type="submit">Import</button>
     </form>
 
+    {% if cuts %}
+    <table class="reel-list" style="margin-bottom:28px;">
+        <thead><tr><th>Cut</th><th>Platform</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+        {% for cut in cuts %}
+        <tr>
+            <td class="mono">#{{ cut.id }} (reel #{{ cut.reel_id }})</td>
+            <td>{{ cut.platform.value }}</td>
+            <td>{{ cut.status.value }}</td>
+            <td>
+                <form method="post" action="/api/learning/packages/from-cut/{{ cut.id }}" style="margin:0;">
+                    <button type="submit">Make a lesson from this</button>
+                </form>
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+
     {% if to_check %}<p style="margin-bottom:16px;"><a href="/api/learning/packages/{{ to_check }}">Check and approve the items one by one</a></p>{% endif %}
     {% if approved %}
     <form method="post" action="/api/learning/releases" style="margin-bottom:28px;">
