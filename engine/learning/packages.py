@@ -116,7 +116,7 @@ _SVG_ACTIVE = re.compile(rb"<\s*(?:script|foreignObject|image|use|a|iframe|style
 def media_type(data: bytes) -> str:
     kind = next((name for name, matches in _SIGNATURES.items() if matches(data)), None)
     if kind is None:
-        raise PackageError("unsupported media file: use SVG, PNG, JPEG or MP3")
+        raise PackageError("unsupported media file: use SVG, PNG, JPEG, MP3 or MP4")
     if kind == "image/svg+xml" and _SVG_ACTIVE.search(data):
         raise PackageError("an SVG may contain only plain shapes and text")
     return kind

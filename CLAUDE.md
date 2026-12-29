@@ -391,7 +391,17 @@ engine/
                       most one from_cut()-built lesson can be released per skill at a time — a second one on the
                       same skill blocks with the existing "another version is already released" message. Triggered
                       from api/routers/learning.py::make_lesson_from_cut (POST
-                      /api/learning/packages/from-cut/{cut_id}), never from the child app
+                      /api/learning/packages/from-cut/{cut_id}), never from the child app. `_assemble()` validates
+                      a drafted check's `correct_index` is `0`/`1`/`2` (not a bool — `True in (0,1,2)` is `True`)
+                      before building `correct_option_id` from it — found by this feature's final whole-branch
+                      review: an untyped `correct_index` let a malformed reply escape as a raw `TypeError`/500
+                      instead of the `PackageError` every other malformed-reply case produces. The empty-caption
+                      guard (next to the vo_script blank guard, step 3) closes the same class of gap for
+                      `cut.caption` — both checked before any paid LLM call, not after. **Known, documented, not
+                      fixed here**: `GET /media/{sha256}` (api/child_app.py) has no byte-range support, so a
+                      multi-MB lesson video may not play or seek on some browsers (Safari notably) — see this
+                      feature's design doc's Out-of-scope section for the full account and what to check before
+                      the family trial relies on it
     ready.py          What is still missing before a child can start (ticket B9, spec section 18): report() behind GET
                       /api/learning/ready. It only reads; the checks by hand are in docs/learning-trial.md
     children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;

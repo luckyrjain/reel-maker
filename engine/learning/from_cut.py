@@ -55,6 +55,8 @@ def from_cut(db: Session, cut_id: int) -> bytes:
     vo_script = " ".join(b.vo_script for b in guide.beats if b.vo_script).strip()
     if not vo_script:
         raise packages.PackageError("this video has no narration to write questions from")
+    if not (cut.caption or "").strip():
+        raise packages.PackageError("this cut has no caption to use as the lesson's scene text")
 
     # Step 4: budget gate -- ValueError, not PackageError, must be rewrapped.
     try:
@@ -158,6 +160,8 @@ def _assemble(raw_checks, lesson: dict, cut_id: int) -> tuple[list[dict], dict]:
             raise packages.PackageError("malformed LLM reply: a question is missing a required field")
         if not isinstance(raw["options"], list) or len(raw["options"]) != 3:
             raise packages.PackageError("malformed LLM reply: a question does not have exactly 3 options")
+        if isinstance(raw["correct_index"], bool) or raw["correct_index"] not in (0, 1, 2):
+            raise packages.PackageError("malformed LLM reply: correct_index must be 0, 1 or 2")
 
     # Step 8: skill membership, before assembly.
     for raw in raw_checks:

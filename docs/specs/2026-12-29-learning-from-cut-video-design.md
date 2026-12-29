@@ -88,7 +88,11 @@ This was chosen over two alternatives:
   neither of which belongs in this spec.
 - Out of scope: transcoding/resizing the source video, multiple lessons per
   video, editing an already-imported package (packages are immutable by
-  design, PKG-2), any change to the child-facing app.
+  design, PKG-2), any change to the child-facing app's routes, auth, or
+  state machine. (This does NOT exclude the one narrow display change
+  Components §5 specifies — a new `<video>` branch in the existing media
+  macro — which is the one deliberate, pre-planned exception to this
+  bullet, not a contradiction of it.)
 
 ## Components
 
@@ -479,3 +483,19 @@ Mirrors existing `engine/learning` test conventions, not a generic list:
   step 9) and has no concept of "narration baked into a sibling lesson's
   video." Cosmetic only — that function feeds a display line, never a
   release/import gate — not worth special-casing for a first version.
+- **No HTTP byte-range support on `GET /media/{sha256}`** (`api/child_app.py`),
+  found by the implementation's final whole-branch review, not addressed
+  here: the route is a plain full-body `Response`, re-reading and
+  re-hashing the whole file (`packages.read_media()`) on every request,
+  with no `Accept-Ranges`/206 handling and `Cache-Control: private,
+  no-store` stamped on every response by `ChildGuard`. A video lesson's
+  mp4 can be tens of MB — some browsers (notably Safari, the likely
+  platform for a household iPad) refuse to play a `<video>` whose server
+  won't answer a range request at all, and even where it does play,
+  seeking won't work and every view re-reads/re-hashes the full file.
+  Before relying on this for the actual family trial: play one real
+  lesson's video on the real target device first. If it doesn't play or
+  seek, the fix is a range-aware `FileResponse`-style handler for the
+  stored path, scoped to this one route — not attempted here, since it's
+  a change to existing child-app serving behavior well outside this
+  feature's 8-task scope, not a one-line addition.

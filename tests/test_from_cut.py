@@ -267,3 +267,26 @@ def test_malformed_json_raises_with_no_zip_bytes_produced(db_session, tmp_path):
         with pytest.raises(packages.PackageError, match="malformed"):
             FC.from_cut(db_session, cut.id)
     assert len(llm.seen) == 1
+
+
+@pytest.mark.parametrize("bad_correct_index", ["1", 5, -1, True, None])
+def test_a_wrong_typed_or_out_of_range_correct_index_is_a_clean_error_not_a_500(
+    db_session, tmp_path, bad_correct_index
+):
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    reply = json.loads(_good_reply())
+    reply[0]["correct_index"] = bad_correct_index
+    llm = FakeLLM([json.dumps(reply)])
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        with pytest.raises(packages.PackageError, match="correct_index"):
+            FC.from_cut(db_session, cut.id)
+    assert len(llm.seen) == 1
+
+
+def test_empty_caption_is_rejected_before_any_llm_call(db_session, tmp_path):
+    _, cut = _reel_and_cut(db_session, tmp_path, caption="   ")
+    llm = FakeLLM([])
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        with pytest.raises(packages.PackageError, match="no caption"):
+            FC.from_cut(db_session, cut.id)
+    assert len(llm.seen) == 0
