@@ -3,7 +3,6 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    {% if busy %}<meta http-equiv="refresh" content="15">{% endif %}
     <title>Lessons — Reel Maker</title>
     <link rel="stylesheet" href="/static/main.css">
 </head>
@@ -14,7 +13,6 @@
     {% if message %}<p role="status" style="background:#dcfce7;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ message }}</p>{% endif %}
     {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ error }}</p>{% endif %}
 
-    {% if not busy %}
     <form method="post" action="/api/learning/lessons" style="margin-bottom:32px;">
         <h2 style="font-size:1.1rem;">Make a lesson</h2>
         <label>Topic <input name="topic" maxlength="60" value="{{ form.topic }}" placeholder="How a butterfly grows" required></label>
@@ -24,7 +22,6 @@
         <p class="form-hint">What you write here goes to the AI service set in .env, and the lesson's words go to the voice service. Do not write anything about your child.</p>
         <button type="submit">Make the lesson</button>
     </form>
-    {% else %}<p class="form-hint" style="margin-bottom:24px;">A lesson is being made. You can ask for the next one when it is done.</p>{% endif %}
 
     {% if subjects %}
     <table class="reel-list">
@@ -33,7 +30,7 @@
         {% for s in subjects %}
         <tr><td><a href="/api/learning/lessons/{{ s.skill }}">{{ s.name }}</a></td>
             <td>{% if s.lesson and s.lesson.status in ("queued", "working") %}{{ "Stopped half way" if s.stuck else s.lesson.step ~ "…" }}
-                {% elif s.lesson and s.lesson.status == "failed" %}Could not be made{% if s.waiting %}. The version before is still there{% endif %}
+                {% elif s.lesson and s.lesson.status == "failed" and not s.in_use %}Could not be made{% if s.waiting %}. The version before is still there{% endif %}
                 {% elif s.waiting %}<strong>Waiting for you</strong>{% if s.in_use %}, partly in use{% endif %}
                 {% else %}In use{% endif %}</td></tr>
         {% endfor %}

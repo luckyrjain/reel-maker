@@ -18,7 +18,7 @@ from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
 
 from api.config import settings
-from api.models import LearningApproval, LearningPackage
+from api.models import LearningApproval, LearningLesson, LearningPackage
 from api.state import PACKAGE_TRANSITIONS, transition
 from engine.learning import clock
 
@@ -209,6 +209,17 @@ def _save(db: Session, commit: bool) -> None:
     db.commit() if commit else db.flush()
 
 
+def _names_being_made(db: Session, topics: dict, wanted: dict) -> None:
+    """A lesson that is being made keeps its number too (TOP-2). One that never came to anything gives it up."""
+    for row in db.query(LearningLesson).order_by(LearningLesson.id):
+        if row.skill in topics or wanted.get(row.skill, row.topic) == row.topic:
+            continue
+        if row.status in ("queued", "working"):
+            topics[row.skill] = row.topic
+        else:
+            db.delete(row)
+
+
 def import_bundle(db: Session, data: bytes, *, commit: bool = True) -> tuple[int, int]:
     """Import every package in the bundle, or none. Returns (added, already present)."""
     contents, media = _read_bundle(data)
@@ -218,6 +229,7 @@ def import_bundle(db: Session, data: bytes, *, commit: bool = True) -> tuple[int
         known.add(row.code)
         topics[row.skill] = row.content.get("topic")
         used_in[row.type] |= families(row.content)
+    _names_being_made(db, topics, {c.get("skill"): c.get("topic") for _, c in contents if isinstance(c, dict)})
 
     new: dict[str, dict] = {}
     for name, content in contents:
@@ -275,8 +287,13 @@ def record_preview(db: Session, code: str) -> None:
     db.commit()
 
 
+def printable(text: str) -> str:
+    """Without control characters and halves of characters: PostgreSQL refuses them and no screen shows them."""
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]", "", text)
+
+
 def _clean(value: str, name: str, limit: int) -> str:
-    value = value.strip()
+    value = printable(value).strip()
     if not value or len(value) > limit:
         raise PackageError(f"{name} is required (up to {limit} characters)")
     return value

@@ -4,7 +4,8 @@ Thin HTTP glue over engine/learning/packages.py, children.py, play.py and backup
 separate process (docs/specs/2026-12-learning-p0-build-spec.md, section 2).
 """
 import base64
-from datetime import date
+import re
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -149,12 +150,18 @@ def release_everything_approved(request: Request, db: Session = Depends(get_db))
 
 # --- making lessons, and one page to approve each --------------------------------------------------
 
+def _skill(skill: str) -> str:
+    if not re.fullmatch(r"[A-Z][0-9]{2}", skill):
+        raise HTTPException(status_code=404, detail="Lesson not found")
+    return skill
+
+
 def _lessons_page(request: Request, db: Session, *, message: str = "", error: str = "", form: dict | None = None, status_code: int = 200):
     rows, names = packages.in_order(db), play.skill_names(db)
     older = packages.older_versions(rows)
-    live = [p for p in rows if p.status != "revoked" and p.code not in older]
+    live = [p for p in rows if p.status == "released" or (p.status != "revoked" and p.code not in older)]  # as packages.of_skill
     made = {row.skill: row for row in db.query(LearningLesson).order_by(LearningLesson.id)}  # the last one of each
-    subjects = [{"skill": s, "name": made[s].topic if s in made else names[s], "lesson": made.get(s),
+    subjects = [{"skill": s, "name": names.get(s) or made[s].topic, "lesson": made.get(s),
                  "stuck": s in made and make_lesson.is_stuck(made[s]),
                  "waiting": sum(p.skill == s and p.status != "released" for p in live),
                  "in_use": sum(p.skill == s and p.status == "released" for p in live)}
@@ -162,11 +169,10 @@ def _lessons_page(request: Request, db: Session, *, message: str = "", error: st
     subjects.sort(key=lambda s: -(made[s["skill"]].id if s["skill"] in made else 0))  # the newest work first
     return templates.TemplateResponse(request, "learning_lessons.html", {
         "subjects": subjects, "kinds": make_lesson.KINDS, "form": form or {}, "message": message, "error": error,
-        "busy": any(s["lesson"] and s["lesson"].status in ("queued", "working") and not s["stuck"] for s in subjects),
     }, status_code=status_code)
 
 
-def _lesson_page(request: Request, db: Session, skill: str, *, error: str = "", status_code: int = 200, message: str = ""):
+def _lesson_page(request: Request, db: Session, skill: str, *, error: str = "", status_code: int = 200, message: str = "", note: str = ""):
     rows, lesson = packages.of_skill(db, skill), make_lesson.latest(db, skill)
     if not rows and lesson is None:
         raise HTTPException(status_code=404, detail="Lesson not found")
@@ -181,7 +187,9 @@ def _lesson_page(request: Request, db: Session, skill: str, *, error: str = "", 
         "stuck": lesson is not None and make_lesson.is_stuck(lesson), "waiting": len(waiting),
         "shown": packages.pack_code([p.code for p in rows]), "parent_name": _last_parent_name(db),
         "ask_who_checked": any(packages.needs_someone_who_knows(db, p) for p in waiting),
-        "can_change": lesson is not None and not busy and len(waiting) == len(rows) and bool(rows),
+        "in_use": len(waiting) < len(rows), "note": note, "waits_long": busy and lesson.status == "queued" and (
+            clock.now() - clock.aware(lesson.updated_at) > timedelta(minutes=2)),
+        "can_change": lesson is not None and not busy and not make_lesson.is_stuck(lesson) and len(waiting) == len(rows) and bool(rows),
         "message": message, "error": error}, status_code=status_code)
 
 
@@ -212,11 +220,11 @@ def request_lesson(request: Request, topic: str = Form(""), kind: str = Form("")
 
 
 @router.get("/lessons/{skill}", response_class=HTMLResponse)
-def show_lesson(skill: str, request: Request, db: Session = Depends(get_db)):
+def show_lesson(request: Request, skill: str = Depends(_skill), db: Session = Depends(get_db)):
     return _lesson_page(request, db, skill)
 
 
-def _on_lesson(request: Request, db: Session, skill: str, action):
+def _on_lesson(request: Request, db: Session, skill: str, action, note: str = ""):
     """Runs `action`; a refusal is shown on the lesson's page. Returns its result, or the page."""
     try:
         return action(), None
@@ -225,12 +233,12 @@ def _on_lesson(request: Request, db: Session, skill: str, action):
     except (packages.PackageError, IntegrityError) as e:
         db.rollback()
         text = str(e) if isinstance(e, packages.PackageError) else "this changed in another tab"
-        return None, _lesson_page(request, db, skill, error=f"{text[0].upper()}{text[1:].rstrip('.')}.", status_code=409)
+        return None, _lesson_page(request, db, skill, error=f"{text[0].upper()}{text[1:].rstrip('.')}.", status_code=409, note=note)
 
 
 @router.post("/lessons/{skill}/change", response_class=HTMLResponse)
-def change_lesson(skill: str, request: Request, note: str = Form(""), db: Session = Depends(get_db)):
-    lesson, page = _on_lesson(request, db, skill, lambda: make_lesson.change(db, skill, note))
+def change_lesson(request: Request, skill: str = Depends(_skill), note: str = Form(""), db: Session = Depends(get_db)):
+    lesson, page = _on_lesson(request, db, skill, lambda: make_lesson.change(db, skill, note), note)
     if page:
         return page
     _start(db, lesson)
@@ -238,7 +246,7 @@ def change_lesson(skill: str, request: Request, note: str = Form(""), db: Sessio
 
 
 @router.post("/lessons/{skill}/retry", response_class=HTMLResponse)
-def retry_lesson(skill: str, request: Request, db: Session = Depends(get_db)):
+def retry_lesson(request: Request, skill: str = Depends(_skill), db: Session = Depends(get_db)):
     lesson, page = _on_lesson(request, db, skill, lambda: make_lesson.retry(db, skill))
     if page:
         return page
@@ -247,7 +255,7 @@ def retry_lesson(skill: str, request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/lessons/{skill}/approve", response_class=HTMLResponse)
-def approve_lesson(skill: str, request: Request, shown: str = Form(""), name: str = Form(""), checked_by: str = Form(""),
+def approve_lesson(request: Request, skill: str = Depends(_skill), shown: str = Form(""), name: str = Form(""), checked_by: str = Form(""),
                    first: bool = Form(False), db: Session = Depends(get_db)):
     lesson = make_lesson.latest(db, skill)
     if lesson is not None and lesson.status in ("queued", "working") and not make_lesson.is_stuck(lesson):

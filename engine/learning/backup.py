@@ -341,6 +341,7 @@ def restore(db: Session, folder: Path) -> tuple[int, list[str]]:
         raise BackupError("This database already holds learning data. Restore only into an empty one.")
     unread, restored = [], 0
     try:
+        db.execute(delete(LearningLesson))  # requests made here have nothing to do with what comes back
         with zipfile.ZipFile(folder / SHARED) as shared:
             tables = _payload(shared.read("shared.json"))
             for row in tables[LearningPackage.__tablename__]:

@@ -15,6 +15,7 @@ from engine.render.spoken_captions import load_words
 from engine.render.tts import audio_duration
 
 W, H, FPS = 1280, 720, 24
+CAPTION = 125  # characters at a time
 LEAD, TAIL, POP = 0.4, 0.9, 0.3   # seconds: before the voice, after it, and for a thing to appear
 PAPER, INK, MUTED, CARD = "#fdfaf3", "#22313f", "#6b7280", "#ffffff"
 ACCENTS = ("#7fb2d9", "#f2c879", "#f0a58f", "#9ccfa8")
@@ -22,18 +23,29 @@ SHOWS = ("points", "steps", "big", "count", "tens")
 _FONTS = Path("/usr/share/fonts/truetype")
 _EMOJI = _FONTS / "noto/NotoColorEmoji.ttf"
 _EMOJI_PX = 109  # the one size this font has
-# A hyphen between numbers is a minus in "12 - 5" and "12-5 = 7", and "to" in "aged 7-9".
-_SPOKEN = ((r"(?<=\d)\s*−\s*(?=\d)|(?<=\d) - (?=\d)|\s−\s", " minus "),
-           (r"(?<=\d)\s*[-–]\s*(?=\d+(?:\s*[-–+×÷]\s*\d+)*\s*[=?])", " minus "), (r"(?<=\d)\s*[-–]\s*(?=\d)", " to "), (r"\s*\+\s*", " plus "), (r"\s*×\s*", " times "),
-           (r"\s*÷\s*", " divided by "), (r"\s*=\s*", " equals "))
+_SPOKEN = ((r"\s*−\s*(?=\d)|\s−\s", " minus "), (r"\s*\+\s*", " plus "), (r"\s*×\s*", " times "), (r"\s*÷\s*", " divided by "),
+           (r"\s*=\s*", " equals "))
 
 
 class FontMissing(RuntimeError):
     pass
 
 
+def operators(text: str) -> str:
+    """3 x 4, 3 * 4 and 10 / 2 with the proper signs. 1/2 stays a fraction."""
+    return re.sub(r"(?<=\d)\s+/\s+(?=\d)", " ÷ ", re.sub(r"(?<=\d)\s*[xX*]\s*(?=\d)", " × ", text))
+
+
+def _hyphen(m: re.Match) -> str:
+    """12-5 and 12 - 5 are sums, 7-9 is a range: it goes up, and nothing says that it is a sum."""
+    numbers = re.findall(r"\d+", m[2])
+    a_sum = m[1] or m[3] or " - " in m[2] or len(numbers) > 2 or int(numbers[0][:9]) >= int(numbers[1][:9])
+    return (m[1] or "") + (" − " if a_sum else " to ").join(numbers)
+
+
 def spoken(text: str) -> str:
     """The words the voice should say for sums."""
+    text = re.sub(r"(\b(?:what|how much) is\s+)?(?<![\d.,])(\d+(?:\s*[-–]\s*\d+)+)(?=(\s*=)?)", _hyphen, operators(text), flags=re.I)
     for pattern, word in _SPOKEN:
         text = re.sub(pattern, word, text)
     return text.strip()
@@ -230,7 +242,13 @@ def appear_at(show: dict, words: list[tuple[str, float]], length: float) -> list
 
 def captions(say: str, words: list[tuple[str, float]], length: float) -> list[tuple[float, str]]:
     """(start, sentence). By the word times when they line up with the text, else by length."""
-    sentences = [s for s in re.split(r"(?<=[.!?])\s+", say.strip()) if s]
+    sentences = [""]
+    for word in say.split():  # a long sentence comes in parts, so that the letters stay large
+        ends = re.search(r"[.!?]$", sentences[-1]) and not re.search(r"\b(?:Dr|Mr|Mrs|Ms|St)\.$", sentences[-1])
+        if sentences[-1] and (ends or len(sentences[-1]) + len(word) >= CAPTION):
+            sentences.append(word)
+        else:
+            sentences[-1] = f"{sentences[-1]} {word}".strip()
     counts = [len(spoken(s).split()) for s in sentences]
     out, before = [], 0
     for sentence, count in zip(sentences, counts):
@@ -248,7 +266,10 @@ def make(scenes: list[dict], title: str, voice, out: Path) -> Path:
     clips, starts, total = [], [], 0.0
     for scene in scenes:
         clip = voice(spoken(scene["say"]))
-        clips.append((clip, audio_duration(clip) or 1.0))
+        length = audio_duration(clip)
+        if not length:
+            raise RuntimeError("a recording could not be read")
+        clips.append((clip, length))
         starts.append(total)
         total += round((LEAD + clips[-1][1] + TAIL) * FPS) / FPS
     inputs = [arg for clip, _ in clips for arg in ("-i", str(clip))]

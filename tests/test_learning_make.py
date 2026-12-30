@@ -179,7 +179,7 @@ def broken(**changes):
 @pytest.mark.parametrize("bad", [
     {}, {"scenes": draft()["scenes"][:3]}, draft(scenes=draft()["scenes"] * 2), draft(scenes="x"), draft(scenes=[1, 2, 3, 4]),
     draft(remember=""), draft(activity=None), draft(questions=draft()["questions"][:4]), draft(questions=None), draft(questions=[7] * 8),
-    broken(correct=0), broken(correct=4), broken(correct=True), broken(correct="1"), broken(role="OTHER"), broken(options=["a", "b"]),
+    broken(correct=0), broken(correct=4), broken(correct=True), broken(correct="one"), broken(hint="h" * 21), broken(role="OTHER"), broken(options=["a", "b"]),
     broken(options=["a", "A", "b"]), broken(options="abc"), broken(prompt="Which is kite 2?"), broken(hint="क"), broken(hint="h" * 301),
     broken(options=[True, "a", "b"]), broken(prompt={"a": 1}),
     *(draft(scenes=draft()["scenes"][:3] + [{"say": "Hello.", "show": show}]) for show in (
@@ -229,6 +229,8 @@ def test_text_that_cannot_be_read_aloud_in_one_go_is_rejected_before_any_recordi
     ("20 − 5 − 5 = 10", 0), ("7 ÷ 0 = 0", 1), ("2.5 + 1 = 3.5", 0), ("3 + 4 = 4 + 3", 0), ("3 + 4 = 7.", 0), ("10 + 2 = 1", 1), ("no sums", 0),
     ("1,000 + 1 = 1,001", 0), ("3 x 4 = 13", 1), ("3x4=12", 0), ("10 / 2 = 4", 1), ("1/2 = 2/4", 0), ("9 = 4 + 4", 1), ("8 = 4 + 4", 0),
     ("7 ÷ 2 = 3 remainder 1", 0), ("7 ÷ 2 = 3", 1), ("0.5 + 0.5 + 1 + 1 = 3", 0), ("1" * 400 + " + 1 = 2", 0), ("3 + 4 = 5 + 1", 1),
+    ("3 + 4 + 5 = 7 + 5 = 13", 1), ("2 × 3 = 3 + 3 = 7", 1), ("2 × 3 = 3 + 3 = 6", 0), ("7 ÷ 2 = 3 r1", 0), ("7 ÷ 2 = 3 R 1", 0),
+    ("7 ÷ 2 = 3, remainder 1", 0), ("7 ÷ 2 = 3 and 1 left", 0), ("5 = 5", 0), ("2 = 2 = 1 + 2", 1),
 ])
 def test_sums_are_worked_out_by_code(text, wrong):
     assert len(M.wrong_sums(text)) == wrong
@@ -238,6 +240,52 @@ def test_a_wrong_key_for_a_sum_is_found_even_if_the_model_agrees(db_session, mod
     bad = question(1, prompt="What is 3 + 4?", options=["7", "8", "6"], correct=2)
     found = M.check(Model(draft(questions=[bad] + draft()["questions"][1:])), draft(questions=[bad] + draft()["questions"][1:]))
     assert "the key says 8" in found.questions[1][0] and list(found.questions) == [1]
+
+
+@pytest.mark.parametrize("place", ["say", "slide", "hint", "explanation"])
+def test_a_wrong_sum_is_found_wherever_it_is_written(place):
+    d, bad = draft(), "So 3 + 4 = 8."
+    if place == "say":
+        d["scenes"][0]["say"] = bad
+    elif place == "slide":
+        d["scenes"][0]["show"]["text"] = bad
+    else:
+        d["questions"][0][place] = bad
+    found = M.check(Model(d), d)
+    assert found.words() == [f"{'The lesson' if place in ('say', 'slide') else 'Question 1'}: this sum is wrong: 3 + 4 = 8."]
+
+
+class Replies(Model):
+    """The solver and the reviewer say exactly this."""
+    def __init__(self, solver, reviewer):
+        super().__init__()
+        self.replies = {"A child": solver, "You che": reviewer}
+
+    def complete(self, messages, json_mode=True):
+        self.asked.append(messages)
+        return json.dumps(self.replies[messages[0]["content"][:7]])
+
+
+def test_what_the_checker_says_is_read_with_care():
+    d = draft()
+    answers = [{"question": str(n), "answer": str(q["correct"])} for n, q in enumerate(d["questions"], 1)]
+    fake = Replies({"answers": answers}, {"problems": [{"question": "3", "problem": "Three."}]})
+    assert M.check(fake, d).words() == ["Question 3: Three."]  # numbers may come as text
+    assert "Look again." not in str(fake.asked[0]) and "Look again." in str(fake.asked[1])  # no hint for the one who answers
+    answers[0]["problem"] = "Two are right."
+    assert M.check(Replies({"answers": answers}, {"problems": []}), d).words() == ["Question 1: Two are right."]
+    assert len(M.check(Replies({"answers": []}, {"problems": []}), d).questions) == 8
+    with pytest.raises(M.Rejected, match="no list"):
+        M.check(Replies({"answers": answers}, {}), d)
+
+
+def test_the_best_of_three_drafts_is_kept(monkeypatch):
+    drafts = [draft(remember=f"Draft {n}.") for n in (1, 2, 3)]
+    answers = {n: 1 for n in range(1, 9)}
+    found = [M.Findings(["a", "b"], {}, answers), M.Findings(["a"], {}, answers), M.Findings(questions={n: ["x"] for n in range(1, 9)})]
+    monkeypatch.setattr(M, "check", lambda llm, d: found.pop(0))
+    kept, _ = M.write(Model(*drafts), LearningLesson(skill="S01", topic="Kites", version=0))
+    assert kept["remember"] == "Draft 2."
 
 
 def test_a_question_the_checker_answers_differently_is_left_out(db_session, model):
@@ -306,7 +354,9 @@ def test_a_change_makes_a_new_version_and_removes_the_old_one(client, db_session
     assert "Waiting to start" in page and "Approve and release" not in page and "refresh" in page
     r = client.post(f"{URL}/S01/approve", data={"shown": P.pack_code(sorted(old)), "name": "A. Parent"})
     assert r.status_code == 409 and "new version is being made" in r.text
-    assert client.post(f"{URL}/S01/change", data={"note": "Again"}).status_code == 409
+    r = client.post(f"{URL}/S01/change", data={"note": "Again"})
+    assert r.status_code == 409 and "http-equiv" not in r.text and f'href="{URL}/S01"' in r.text
+    assert f'content="5;url={URL}/S01"' in page  # a refused form must not be reloaded as a page
     assert {p.code for p in live(db_session)} == old
     fake = model()  # the same words again: still a new version, with codes of its own
     M.run(db_session, M.latest(db_session, "S01").id)
@@ -329,13 +379,14 @@ def test_a_failed_change_leaves_the_version_before_ready_to_approve(client, db_s
     assert "could not be reached" in page and "Approve and release" in page
     assert approve(client).status_code == 200
     assert client.post(f"{URL}/S01/retry").status_code == 409  # in use now
+    assert "Could not be made" not in client.get(URL).text and "Try again" not in client.get(f"{URL}/S01").text
 
 
 def test_only_a_lesson_made_here_can_be_changed(client, db_session):
     add(db_session, check("T01-F01", topic="Boats"))
     assert "Make it again" not in client.get(f"{URL}/T01").text
     assert client.post(f"{URL}/T01/change", data={"note": "x"}).status_code == 409
-    assert client.get(f"{URL}/T09").status_code == client.get(f"{URL}/nonsense").status_code == 404
+    assert client.get(f"{URL}/T09").status_code == client.get(f"{URL}/nonsense").status_code == client.get(f"{URL}/%00").status_code == 404
 
 
 # --- MAKE-6: one approval ---------------------------------------------------------------------------------------------------
@@ -357,6 +408,31 @@ def test_a_late_note_on_one_item_stops_the_whole_approval(client, db_session, mo
     db_session.commit()
     r = client.post(f"{URL}/S01/approve", data={"shown": shown, "name": "A. Parent"})
     assert r.status_code == 409 and not any("parent" in P.approvals(db_session, p.code) for p in live(db_session))
+
+
+def test_an_item_seen_only_in_another_tab_is_not_approved_from_this_one(client, db_session, model):
+    made(db_session)
+    shown = re.search(r'name="shown" value="(\w+)"', client.get(f"{URL}/S01").text)[1]
+    P.record_preview(db_session, add(db_session, check("S01-F77", topic="Kites")))
+    assert client.post(f"{URL}/S01/approve", data={"shown": shown, "name": "A. Parent"}).status_code == 409
+    assert {p.status for p in live(db_session)} == {"draft"}
+
+
+def test_a_failure_half_way_through_the_approval_saves_nothing(client, db_session, model, monkeypatch):
+    made(db_session)
+    P.media_path(live(db_session)[5].content["media"][0]["sha256"]).unlink()
+    r = approve(client)
+    assert r.status_code == 409 and "missing or damaged" in r.text
+    assert {p.status for p in live(db_session)} == {"draft"} and not any(P.approvals(db_session, p.code).get("parent") for p in live(db_session))
+
+
+def test_what_children_use_is_never_hidden_by_a_later_version(client, db_session, model):
+    made(db_session)
+    assert approve(client).status_code == 200
+    old = live(db_session)[1]
+    late = add(db_session, old.content | {"hint": "Another hint."})
+    assert {old.code, late} <= {p.code for p in live(db_session)}
+    assert "partly in use" in client.get(URL).text
 
 
 def failed(db, *places):
@@ -399,6 +475,17 @@ def test_an_imported_lesson_uses_the_same_page(client, db_session):
 
 # --- when things stop --------------------------------------------------------------------------------------------------------
 
+def test_a_number_that_came_to_nothing_can_be_used_by_an_import(db_session, model):
+    row = M.request(db_session, topic="Boats", kind="T")
+    with pytest.raises(P.PackageError, match="T01 is already called \"Boats\""):
+        add(db_session, check("T01-F01", topic="Kites"))
+    db_session.rollback()
+    row.status = "failed"
+    db_session.commit()
+    add(db_session, check("T01-F01", topic="Kites"))
+    assert db_session.query(LearningLesson).count() == 0
+
+
 def test_a_message_delivered_twice_makes_one_lesson(db_session, model):
     row = made(db_session)
     fake = model()
@@ -422,19 +509,27 @@ def test_a_run_that_was_cut_off_can_be_started_again(client, db_session, model, 
 
 def test_a_run_that_was_replaced_writes_nothing_more(db_session, model, clock, monkeypatch):
     row = M.request(db_session, topic="Kites", kind="S")
-    first = iter([True])
+    real = M.bundle
 
-    def slow(*args):  # while the first run films, the parent starts it again and that run finishes
-        if next(first, False):
-            clock.at += M.STALE + timedelta(seconds=1)
-            M.retry(db_session, "S01")
-            M.run(db_session, row.id)
+    def slow(*args):  # while the first run films, the parent starts it again, and that run is still working
+        clock.at += M.STALE + timedelta(seconds=1)
+        M.retry(db_session, "S01")
+        db_session.query(LearningLesson).update({"status": "working", "run": 2})
+        db_session.commit()
         return real(*args)
 
-    real = M.bundle
     monkeypatch.setattr(M, "bundle", slow)
     M.run(db_session, row.id)
-    assert (row.status, row.run) == ("ready", 2) and len(db_session.query(LearningPackage).all()) == 9
+    assert (row.status, row.run) == ("working", 2) and db_session.query(LearningPackage).count() == 0
+
+
+def test_a_lesson_is_not_changed_for_ever(db_session, model):
+    made(db_session)
+    for n in range(1, M.MAX_VERSIONS + 1):
+        M.run(db_session, M.change(db_session, "S01", "Again").id)
+        assert live(db_session)[1].family == f"S01-F{n}1"
+    with pytest.raises(P.PackageError, match="changed many times"):
+        M.change(db_session, "S01", "Again")
 
 
 @pytest.mark.parametrize("step", ["record_ai_check", "revoke"])
@@ -505,7 +600,7 @@ def test_a_time_limit_ends_the_run_and_is_not_swallowed(db_session, model):
     (httpx.HTTPStatusError("x", request=httpx.Request("POST", "https://x"), response=httpx.Response(401)), "refused the key"),
     (httpx.HTTPStatusError("x", request=httpx.Request("POST", "https://x"), response=httpx.Response(404)), "does not have this model"),
     (httpx.HTTPStatusError("x", request=httpx.Request("POST", "https://x"), response=httpx.Response(500)), "error 500"),
-    (httpx.ConnectError("x"), "start Ollama"), (KeyError("secret-detail"), "unexpected"), (V.FontMissing("Rebuild the app"), "Rebuild the app"),
+    (httpx.ConnectError("x"), "start Ollama"), (httpx.ReadTimeout("x"), "too long to answer"), (KeyError("secret-detail"), "unexpected"), (V.FontMissing("Rebuild the app"), "Rebuild the app"),
 ])
 def test_errors_are_told_in_plain_words(error, words):
     assert words in M.explain(error) and "secret-detail" not in M.explain(error)
@@ -529,8 +624,26 @@ def test_things_appear_when_the_voice_names_them():
     assert V.appear_at(show, words, 6.0) == [0.0, 2.0, 4.0]  # the last is never named: evenly spread
     assert V.captions("One two. Three!", [("One", 0.0), ("two", 0.4), ("Three", 1.0)], 2.0) == [(0.0, "One two."), (1.0, "Three!")]
     assert V.spoken("12 - 5 = 7, a well-known sum: 2 × 3") == "12 minus 5 equals 7, a well-known sum: 2 times 3"
+    for text, said in {"Can you count 1-10?": "Can you count 1 to 10?", "In 1939-1945?": "In 1939 to 1945?", "10-5 is 5": "10 minus 5 is 5",
+                       "9-4": "9 minus 4", "What is 5-7?": "What is 5 minus 7?", "3 - 5 = 0": "3 minus 5 equals 0", "3 x 4": "3 times 4",
+                       "10 / 2": "10 divided by 2", "1/2": "1/2", "well-known": "well-known", "1-2 = 0": "1 minus 2 equals 0"}.items():
+        assert V.spoken(text) == said
     assert V.spoken("For ages 7-9, in 7–10 days") == "For ages 7 to 9, in 7 to 10 days"
     assert V.spoken("What is 12-5? 9-2-1 = 6") == "What is 12 minus 5? 9 minus 2 minus 1 equals 6" and V.spoken("9 − 2") == "9 minus 2"
+
+
+def test_captions_stay_short_and_keep_every_word():
+    say = "Dr. Rao says " + "that kites go up and down " * 12 + "today. Really!"
+    parts = [text for _, text in V.captions(say, [], 10.0)]
+    assert " ".join(parts) == say and max(map(len, parts)) <= V.CAPTION and parts[0].startswith("Dr. Rao says") and parts[-1] == "Really!"
+
+
+def test_every_accepted_letter_can_be_drawn():
+    from PIL import ImageFont
+    font = ImageFont.truetype(str(V._FONTS / "andika/Andika-Bold.ttf"), 40)
+    box = bytes(font.getmask("\uffff"))
+    accepted = [chr(c) for c in range(33, 0x2100) if M._READABLE.fullmatch(chr(c))]
+    assert len(accepted) > 200 and [c for c in accepted if bytes(font.getmask(c)) == box] == []
 
 
 @pytest.mark.parametrize("value, drawn", [("🦋", "🦋"), ("☀️", "☀"), ("A", None), ("🦋🦋", None), ("", None), (None, None), (7, None)])
@@ -550,7 +663,7 @@ def test_a_film_with_every_kind_of_slide_is_really_made(tmp_path, monkeypatch):
                                       capture_output=True, check=True).stdout)
     assert [s["codec_name"] for s in probe["streams"]] == ["h264", "aac"] and 8 < float(probe["format"]["duration"]) < 10
     assert P.media_type(out.read_bytes()) == "video/mp4" and [f.name for f in tmp_path.glob("*.part.mp4")] == []
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="could not be read"):
         V.make([{"say": "x", "show": shows[0]}], "K", lambda text: tmp_path / "missing.mp3", tmp_path / "bad.mp4")
     assert not (tmp_path / "bad.mp4").exists()
 

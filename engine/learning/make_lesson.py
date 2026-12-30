@@ -34,21 +34,20 @@ WANTED = {"ACQUIRE": 4, "TRANSFER": 2, "DELAYED": 2}   # asked for
 PER_VERSION = 10                 # question numbers kept for each version of a lesson
 MAX_VERSIONS = 9
 ATTEMPTS = 3
+LONGEST_WORD = 20
 SPOKEN = 400                     # the schema's limit for what is read aloud on one screen
 MAX_RUNTIME_S = 60 * 60          # three attempts of three calls of up to six minutes, and the video
 STALE = timedelta(seconds=MAX_RUNTIME_S + 300)
 SCENES = (4, 7)
 # What the voice and the slides can show. A model sometimes slips in other scripts or symbols.
-_READABLE = re.compile(r"[A-Za-z0-9À-ž .,;:!?'\"“”‘’()&%/+=×÷−–—…°½¼¾₹$<>-]+")
+_READABLE = re.compile(r"[A-Za-z0-9À-ňŊ-ž .,;:!?'\"“”‘’()&%/+=×÷−–—…°½¼¾₹$<>-]+")
 _CHAIN = r"\d{1,9}(?:\s*[+\-−–×÷]\s*\d{1,9})"
-# Two sides of whole numbers: not a part of a longer sum or of 2.5, and not a division with a remainder.
-_SUM = re.compile(rf"(?<![\d.,/])(?<![+\-−–×÷])(?<![+\-−–×÷]\s)({_CHAIN}*)\s*=\s*({_CHAIN}*)"
-                  r"(?!\d|[.,/]\d|\s*[+\-−–×÷]\s*\d|\s*(?:remainder|rem|r)\b)", re.I)
+# Sides of whole numbers joined by =: not a part of a longer sum or of 2.5, and not a division with something left over.
+_SUM = re.compile(rf"(?<![\d.,/])(?<![+\-−–×÷=])(?<![+\-−–×÷=]\s){_CHAIN}*(?:\s*=\s*{_CHAIN}*)+(?!\d|[.,/]\d|\s*[+\-−–×÷=]\s*\d"
+                  r"|,?\s*(?:(?:and|with|leaving)\s+)?(?:an?\s+)?(?:remainder|rem\b|r\s*\d|\d+\s+left))", re.I)
 _ASKED_SUM = re.compile(rf"(?:what is|how much is)?\s*({_CHAIN}+)\s*(?:=\s*)?\??", re.I)
 
 
-# What PostgreSQL cannot store or a screen cannot show: control characters and halves of characters.
-_UNPRINTABLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
 # For a family topic only these drawings are used (hexadecimal, ends included): weather, plants, food, animals, buildings, things.
 _NO_PEOPLE = [tuple(int(x, 16) for x in span.split("-")) for span in (
     "2600-2604 2614-2615 2618-2618 2693-2693 26A1-26A1 26C4-26C4 26C5-26C5 26EA-26EA 26F0-26F2 26F5-26F5 2705-2705 2728-2728 2744-2744 2764-2764 "
@@ -68,7 +67,7 @@ class Replaced(Exception):
 # --- asking for a lesson ----------------------------------------------------------------------
 
 def _line(value: str, name: str, limit: int, *, required: bool = True) -> str:
-    value = _UNPRINTABLE.sub("", strip_tag_chars(value)).strip()
+    value = packages.printable(strip_tag_chars(value)).strip()
     if (required and not value) or len(value) > limit:
         raise PackageError(f"{name} is required (up to {limit} characters)" if required else f"{name} may have up to {limit} characters")
     return value
@@ -113,6 +112,15 @@ def latest(db: Session, skill: str) -> LearningLesson | None:
     return db.query(LearningLesson).filter(LearningLesson.skill == skill).order_by(LearningLesson.id.desc()).first()
 
 
+def _newest_locked(db: Session, skill: str) -> LearningLesson | None:
+    """So that of two decisions about a lesson the second one sees the first."""
+    while (row := latest(db, skill)) is not None:
+        db.query(LearningLesson).filter(LearningLesson.id == row.id).with_for_update().populate_existing().one_or_none()
+        if latest(db, skill) is row:
+            break
+    return row
+
+
 def _not_in_use(db: Session, skill: str) -> None:
     if db.query(LearningPackage).filter(LearningPackage.skill == skill, LearningPackage.status == "released").first():
         raise PackageError("this lesson is in use: make a new one with another name instead")
@@ -123,7 +131,7 @@ def change(db: Session, skill: str, note: str) -> LearningLesson:
     note = _line(note, "What to change", 2000)
     last = db.query(LearningLesson).filter(
         LearningLesson.skill == skill, LearningLesson.draft.isnot(None)).order_by(LearningLesson.id.desc()).first()
-    newest = latest(db, skill)
+    newest = _newest_locked(db, skill)
     if last is None:
         raise PackageError("only a lesson that was made here can be changed here")
     if newest.status in ("queued", "working"):
@@ -144,8 +152,7 @@ def is_stuck(row: LearningLesson) -> bool:
 
 
 def retry(db: Session, skill: str) -> LearningLesson:
-    row = db.query(LearningLesson).filter(LearningLesson.skill == skill).order_by(
-        LearningLesson.id.desc()).limit(1).with_for_update().populate_existing().one_or_none()
+    row = _newest_locked(db, skill)
     if row is None:
         raise LookupError("lesson not found")
     if not (row.status == "failed" or is_stuck(row)):
@@ -214,7 +221,7 @@ def _ask(llm, *messages: str) -> dict:
 
 def _tidy(value):
     if isinstance(value, str):
-        return _UNPRINTABLE.sub("", value)
+        return packages.printable(value)
     if isinstance(value, list):
         return [_tidy(v) for v in value]
     return {_tidy(k): _tidy(v) for k, v in value.items()} if isinstance(value, dict) else value
@@ -226,6 +233,8 @@ def _string(value, where: str, limit: int) -> str:
     value = " ".join(value.split())
     if len(value) > limit:
         raise Rejected(f"{where} is too long: {len(value)} characters, the limit is {limit}.")
+    if max(map(len, value.split())) > LONGEST_WORD:
+        raise Rejected(f"{where} has a word that is too long for the slides.")
     odd = _READABLE.sub("", value)
     if odd:
         raise Rejected(f"{where} has characters that cannot be read aloud: {odd[:10]}")
@@ -236,6 +245,11 @@ def _emoji(value, family: bool) -> str | None:
     """A drawing that is missing from the font or not allowed is left out, never a reason to refuse the draft."""
     emoji = lesson_video.one_emoji(value)
     return None if emoji is None or (family and not any(a <= ord(emoji) <= b for a, b in _NO_PEOPLE)) else emoji
+
+
+def _number(value):
+    """Models write 2 and "2"."""
+    return int(value) if isinstance(value, str) and re.fullmatch("[0-9]{1,3}", value.strip()) else value
 
 
 def _whole(values, where: str, most: int, low: int, high: int) -> list[int]:
@@ -288,7 +302,7 @@ def clean(data: dict, *, family: bool) -> dict:
         raw = []
     for n, q in enumerate(raw[:PER_VERSION - 1], 1):
         where, options = f"Question {n}", q.get("options")
-        role, correct = str(q.get("role")).upper(), q.get("correct")
+        role, correct = str(q.get("role")).upper(), _number(q.get("correct"))
         if role not in WANTED:
             problems.append(f"{where}: role must be ACQUIRE, TRANSFER or DELAYED.")
         if not isinstance(options, list) or len(options) != 3:
@@ -344,14 +358,14 @@ def _value(expression: str) -> Fraction | None:
     return total + sign * (term or 0)
 
 
-def _operators(text: str) -> str:
-    """3 x 4, 3 * 4 and 10 / 2 with the signs that the rest of this file reads. 1/2 stays a fraction."""
-    return re.sub(r"(?<=\d)\s+/\s+(?=\d)", " ÷ ", re.sub(r"(?<=\d)\s*[xX*]\s*(?=\d)", " × ", text))
-
-
 def wrong_sums(text: str) -> list[str]:
-    return [m[0] for m in _SUM.finditer(_operators(text)) if re.search(r"[+\-−–×÷]", m[0]) and (
-        _value(m[1]) is None or _value(m[1]) != _value(m[2]))]
+    wrong = []
+    for m in _SUM.finditer(lesson_video.operators(text)):
+        sides = m[0].split("=")
+        values = [_value(side) for side in sides]
+        if any(re.search(r"\d\s*[+\-−–×÷]", side) for side in sides) and (None in values or len(set(values)) > 1):
+            wrong.append(m[0])
+    return wrong
 
 
 @dataclass
@@ -386,16 +400,17 @@ def check(llm, draft: dict) -> Findings:
         right = q["options"][q["correct"] - 1]
         for bad in wrong_sums(f"{q['explanation']} \n {q['hint']}"):
             found.add(n, f"this sum is wrong: {bad}.")
-        asked = _ASKED_SUM.fullmatch(_operators(q["prompt"]).strip())
+        asked = _ASKED_SUM.fullmatch(lesson_video.operators(q["prompt"]).strip())
         if asked and re.fullmatch("[0-9]+", right) and _value(asked[1]) != int(right):
             found.add(n, f"the key says {right}, which is not the answer to {asked[1]}.")
 
     blind = [{"question": n, "prompt": q["prompt"], "options": dict(enumerate(q["options"], 1))} for n, q in enumerate(questions, 1)]
     reply = _ask(llm, _SOLVER, f"The lesson:\n{_lesson_text(draft)}", json.dumps(blind, ensure_ascii=False))
     for row in reply.get("answers") if isinstance(reply.get("answers"), list) else []:
-        n = row.get("question") if isinstance(row, dict) else None
+        n = _number(row.get("question")) if isinstance(row, dict) else None
         if type(n) is int and 1 <= n <= len(questions) and n not in found.answers:
-            found.answers[n] = row["answer"] if type(row.get("answer")) is int and row["answer"] in (1, 2, 3) else None
+            answer = _number(row.get("answer"))
+            found.answers[n] = answer if type(answer) is int and answer in (1, 2, 3) else None
             if isinstance(row.get("problem"), str) and row["problem"].strip():
                 found.add(n, row["problem"].strip()[:300])
     for n, q in enumerate(questions, 1):
@@ -410,7 +425,7 @@ def check(llm, draft: dict) -> Findings:
     for row in reply["problems"]:
         text = row.get("problem") if isinstance(row, dict) else None
         if isinstance(text, str) and text.strip():
-            n = row.get("question")
+            n = _number(row.get("question"))
             found.add(n if type(n) is int and 1 <= n <= len(questions) else None, text.strip()[:300])
     return found
 
@@ -557,7 +572,7 @@ def run(db: Session, lesson_id: int) -> None:
     except BaseException as e:
         db.rollback()
         try:
-            put(status="failed", step="Stopped", error=_UNPRINTABLE.sub("", explain(e)))
+            put(status="failed", step="Stopped", error=packages.printable(explain(e)))
             db.commit()
         except Replaced:
             db.rollback()
@@ -577,6 +592,8 @@ def explain(e: BaseException) -> str:
         if e.response.status_code in (404, 410):
             return "The AI service does not have this model. Check the model names in .env."
         return f"The AI service had a problem (error {e.response.status_code}). Try again in a few minutes."
+    if isinstance(e, httpx.TimeoutException):
+        return "The AI model took too long to answer. Try again. If it happens often, this computer may be too slow for the model set in .env."
     if isinstance(e, httpx.HTTPError):
         return "The AI model could not be reached. Set NVIDIA_API_KEY in .env, or start Ollama, and try again."
     return "Something unexpected went wrong. Try again. If it happens twice, look at: docker compose logs worker-generation"
