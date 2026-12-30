@@ -1,23 +1,33 @@
 {% extends "base.html" %}
-{% block title %}Home{% endblock %}
+{% block title %}My page{% endblock %}
 {% block main %}
 <h1>Hello, {{ child.alias }}</h1>
 {% if activity %}
 <section class="card">
-    <p class="kind">{{ "Lesson" if activity.type == "LESSON" else "Question" }}</p>
+    <p class="kind">{{ "Watch this" if activity.type == "LESSON" else "A question" }}</p>
     <h2>{{ activity.skill|skill_name }}</h2>
     <form method="post" action="/activities/{{ activity.code }}/open"><button type="submit">Start</button></form>
 </section>
 <p>You can stop whenever you like.</p>
+{% elif practised_today %}
+<section class="card"><h2>All done for today</h2><p>You did your bit. Come back tomorrow for more.</p></section>
 {% else %}
-<section class="card"><h2>That is all for now</h2><p>Come back another time for more.</p></section>
+{# Not the same as finishing: a child with nothing released must not read "that is all" as a verdict. #}
+<section class="card"><h2>Nothing to do yet</h2><p>A grown-up will add something soon. Nothing is wrong.</p></section>
 {% endif %}
 {% if themes|length > 1 %}
-<form method="post" action="/theme" class="inline">
-    <label for="theme">Pictures</label>
-    <select id="theme" name="theme">{% for t in themes %}<option value="{{ t }}"{% if t == child.theme %} selected{% endif %}>{{ t|replace("_", " ")|capitalize }}</option>{% endfor %}</select>
-    <button type="submit" class="quiet">Change</button>
+{# Radio buttons, not a select: with no JavaScript a select cannot submit itself, so a child picked
+   from the wheel, saw the label change, and walked away believing it had been saved. #}
+<form method="post" action="/theme">
+    <h2>Pick your pictures</h2>
+    <div class="options">
+        {% for t in themes %}
+        <label><input type="radio" name="theme" value="{{ t }}"{% if t == child.theme %} checked{% endif %}>
+            <span>{{ "Any pictures" if t == "neutral" else t|replace("_", " ")|capitalize }}</span></label>
+        {% endfor %}
+    </div>
+    <button type="submit" class="quiet">Use these pictures</button>
 </form>
 {% endif %}
-<p><a href="/journal">What I practised</a></p>
+<p><a href="/journal">Things I have done</a></p>
 {% endblock %}

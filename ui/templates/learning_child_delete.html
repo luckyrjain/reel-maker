@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Delete {{ child.alias }} — Reel Maker</title>
     <link rel="stylesheet" href="/static/main.css">
-    <style>main p, main ol { margin: 0 0 12px; } main ol { padding-left: 22px; }</style>
 </head>
 <body>
-<main style="max-width:700px;">
-    <div class="page-nav"><a href="/api/learning/children" class="back" style="margin-bottom:0;">← Children and devices</a></div>
+<main class="page-prose" style="max-width:700px;">
+    {% include "fragments/nav.html" %}
+    <p class="crumbs"><a href="/api/learning/children">&larr; Children and devices</a></p>
     <h1>Delete {{ child.alias }}</h1>
-    {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;">{{ error }}</p>{% endif %}
+    {% if error %}<p role="alert" class="notice notice--bad">{{ error }}</p>{% endif %}
     <p>This removes everything stored about {{ child.alias }}: answers, progress, connected devices and the key to the backups. It cannot be undone.</p>
     <ol>
         <li>If you want to keep a copy, <a href="/api/learning/children/{{ child.id }}/export">download {{ child.alias }}'s data</a> first.</li>
@@ -21,7 +21,7 @@
     <form method="post" action="/api/learning/children/{{ child.id }}/delete">
         <label class="checkbox-label"><input type="checkbox" name="spare_removed" value="true" required> I have removed the spare copies, or never saved one</label>
         <label>Type the nickname to confirm <input name="alias" maxlength="20" autocomplete="off" required></label>
-        <button type="submit">Delete {{ child.alias }} for good</button>
+        <button type="submit" class="btn-danger">Delete {{ child.alias }} for good</button>
     </form>
 </main>
 </body>

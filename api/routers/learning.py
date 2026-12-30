@@ -8,7 +8,6 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,9 +16,9 @@ from api.db import get_db
 from api.models import Cut, CutStatus, LearningApproval, LearningChild, LearningPackage
 from engine.learning import backup, children, clock, evidence, packages, play, ready
 from engine.learning import from_cut as from_cut_module
+from api.templating import templates
 
 router = APIRouter(prefix="/learning")
-templates = Jinja2Templates(directory="ui/templates")
 templates.env.filters["short_code"] = packages.short_code
 
 _LIST = "/api/learning/packages"

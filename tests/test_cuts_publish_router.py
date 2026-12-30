@@ -14,6 +14,10 @@ from api.main import app
 from api.routers.cuts import active_job_for_cut, latest_failed_job_for_cut
 
 
+# htmx sends this on every request it makes; the app answers JSON rather than an HTML error page.
+_HX = {"HX-Request": "true"}
+
+
 @pytest.fixture()
 def client():
     engine = create_engine(
@@ -53,6 +57,25 @@ def _make_cut(session_factory, status, video_path="/data/videos/1/youtube_shorts
         return cut.id
     finally:
         db.close()
+
+
+def test_the_card_route_returns_the_whole_editable_card(client):
+    """render_status.html swaps itself into `#render-section-{id}`, so a finished render left the card
+    around it as the pre-render DOM — no caption field, no hashtag field, no hook variants, no
+    thumbnail picker. It pulls the whole card down through this route instead."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.in_review)
+    resp = client.get(f"/api/cuts/{cut_id}/card")
+    assert resp.status_code == 200
+    assert f'id="cut-card-{cut_id}"' in resp.text
+    assert "Save changes" in resp.text          # the edit form really is in there
+    assert client.get("/api/cuts/999999/card").status_code == 404
+
+
+def test_the_finished_render_fragment_asks_for_the_card(client):
+    cut_id = _make_cut(client._session_factory, models.CutStatus.in_review)
+    job_id = _make_job(client._session_factory, cut_id, status=models.JobStatus.done, progress=100)
+    html = client.get(f"/api/cuts/{cut_id}/render-status", params={"job_id": job_id}).text
+    assert f'hx-get="/api/cuts/{cut_id}/card"' in html
 
 
 def test_publish_requires_a_rendered_video(client):
@@ -172,7 +195,7 @@ def test_render_refuses_a_cut_that_is_already_posted(client):
     cut_id = _make_cut(client._session_factory, models.CutStatus.failed)
     _post_it(client._session_factory, cut_id)
     with patch("api.routers.cuts.render_cut") as mock_task:
-        resp = client.post(f"/api/cuts/{cut_id}/render")
+        resp = client.post(f"/api/cuts/{cut_id}/render", headers=_HX)
     assert resp.status_code == 409
     assert "posted" in resp.json()["detail"].lower()
     mock_task.delay.assert_not_called()
@@ -226,7 +249,7 @@ def test_render_that_cannot_be_enqueued_fails_fast_and_frees_the_cut(client):
     cut_id = _guide_cut(client, models.CutStatus.draft)
     with patch("api.routers.cuts.render_cut") as mock_task:
         mock_task.delay.side_effect = ConnectionError("broker down")
-        resp = client.post(f"/api/cuts/{cut_id}/render")
+        resp = client.post(f"/api/cuts/{cut_id}/render", headers=_HX)
     assert resp.status_code == 503
     assert resp.json()["detail"] == "Could not queue the render — try again"
     db = client._session_factory()
@@ -241,7 +264,7 @@ def test_publish_that_cannot_be_enqueued_fails_fast_and_frees_the_cut(client):
     cut_id = _make_cut(client._session_factory, models.CutStatus.approved)
     with patch("api.routers.cuts.publish_cut") as mock_task:
         mock_task.delay.side_effect = ConnectionError("broker down")
-        resp = client.post(f"/api/cuts/{cut_id}/publish")
+        resp = client.post(f"/api/cuts/{cut_id}/publish", headers=_HX)
     assert resp.status_code == 503
     assert resp.json()["detail"] == "Could not queue the publish — try again"
     db = client._session_factory()
@@ -279,7 +302,8 @@ def test_failed_unposted_cut_warns_to_check_the_platform_before_retrying(client)
     reel_id = db.get(models.Cut, cut_id).reel_id
     db.close()
     html = client.get(f"/api/reels/{reel_id}").text
-    assert "check the platform first" in html
+    assert "open the platform and check" in html
+    assert "retrying would post it a second time" in html
 
 
 def _assert_committed_before_enqueue(client, trigger, patch_target):
@@ -474,6 +498,44 @@ def test_update_cut_untouched_beat_fields_do_not_change_the_guide_or_its_fingerp
         assert cut.caption == "An updated caption"  # the actual edit did apply
         assert cut.guide == _MULTILINE_GUIDE  # but the untouched guide is byte-for-byte unchanged
         assert compute_guide_fingerprint(cut.guide) == fingerprint_before
+    finally:
+        db.close()
+
+
+def test_update_cut_clears_a_caption_hashtags_and_a_visual_direction_the_operator_emptied(client):
+    """Emptying a field used to be read as "not submitted": `if form.get("caption", "").strip()`.
+    The operator deleted a bad caption, got a 200 and a re-rendered card with the OLD caption back,
+    which looks exactly like the app discarding the edit. visual_direction mattered most -- it drives
+    the footage search and there was no way to blank a wrong one. vo_script and on_screen_text always
+    tested membership, so two identical-looking fields behaved differently."""
+    cut_id = _make_cut_with_guide(client._session_factory, _MULTILINE_GUIDE)
+    db = client._session_factory()
+    try:
+        cut = db.get(models.Cut, cut_id)
+        cut.caption = "A caption to delete"
+        cut.hashtags = ["keep", "me"]
+        db.commit()
+    finally:
+        db.close()
+
+    resp = client.patch(f"/api/cuts/{cut_id}", data={
+        "caption": "",
+        "hashtags_raw": "",
+        "beat_0_duration_s": "3.0",
+        "beat_0_visual_direction": "",
+        "beat_0_vo_script": "He stopped three.\r\nThen another one. Nobody expected it.",
+        "beat_0_on_screen_text": "He stopped three.\r\nThen another one.",
+    })
+    assert resp.status_code == 200
+
+    db = client._session_factory()
+    try:
+        cut = db.get(models.Cut, cut_id)
+        assert cut.caption == ""
+        assert cut.hashtags == []
+        assert cut.guide["beats"][0]["visual_direction"] == ""
+        # The untouched vo_script is still not treated as an edit.
+        assert cut.guide["beats"][0]["vo_script"] == _MULTILINE_GUIDE["beats"][0]["vo_script"]
     finally:
         db.close()
 

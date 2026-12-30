@@ -134,6 +134,14 @@ api/
                       autoescape's job). Known, not handled here: Unicode TAG characters (U+E0000-E007F) in a
                       note are invisible but reach generation via prior_feedback -- that has to be stripped when
                       the note is written, not displayed (see the spec)
+  templating.py       The ONE Jinja2Templates for the operator UI, plus its filters. Each router used
+                      to build its own, so a filter registered in one was invisible to the others —
+                      which is why `safe_text` only ever worked on the insights page. Also where the
+                      status/platform/beat-type/voiceover label maps live: database enum values
+                      (`in_review`, `guide_ready`, `music_only`, `youtube_shorts`, `cta`) were the
+                      operator's main status language on every page. An unknown value passes through
+                      with its underscores softened rather than raising, so a new enum member shows up
+                      as readable text on the page someone needs in order to debug it
   enqueue.py          enqueue_job(db, job, task, *, what) (Phase 7x) — the one place a router turns a freshly
                       built, un-added Job into an enqueued Celery task: add -> flush -> capture id/type ->
                       commit -> task.delay(id) -> on failure fail_unenqueued + HTTPException(503) -> refresh;
@@ -415,7 +423,14 @@ engine/
     evidence.py       Stages (ticket B5, spec section 7): replay() folds a child's events, in order, into one Skill per
                       skill. Pure: no database, no clock, nothing stored. Change a rule here and in the test file's
                       oracle(), a second implementation compared with it on random histories
-    play.py           What a child is offered and how answers are scored (tickets B4 and B5). plan() is the one place that
+    play.py           What a child is offered and how answers are scored (tickets B4 and B5).
+                      SKILL_NAMES says what was TESTED, for the parent's screens and the teacher's
+                      review pack; CHILD_SKILL_NAMES (same keys) is what the CHILD is shown, because
+                      "Add within 100, without carrying" is the curriculum's phrasing and a six-year-
+                      old cannot read it. api/child_app.py registers the child one as its `skill_name`
+                      filter and journal() uses it; api/routers/learning.py and ready.py keep the
+                      curriculum names. practised_today() lets the home page tell "finished for today"
+                      apart from "nothing released yet" — one sentence used to cover both. plan() is the one place that
                       decides what may come next (spec section 8); next_activity() applies the limits of one sitting.
                       kls_event is append-only; every write locks the child row first. view() is the one place that
                       decides what a page may contain, so the hint, answer and explanation never leave it before they
@@ -1959,9 +1974,16 @@ ui/templates/
                       caveat text — never r alone) + top/bottom (or combined, n<6) performer table
                       (hook line from the max-views cut) + performance-notes form/list — GET /api/insights; niche, hook
                       and note text pass through `|safe_text` before the `or` fallback.
-                      Linked from index.html and reels_list.html as a plain `<a>` (no shared nav template
-                      in this app — see api/routers/insights.py)
+  error.html          The HTML error page every non-htmx, non-JSON failure renders (api/main.py's
+                      StarletteHTTPException / RequestValidationError handlers). Before it, a plain
+                      page navigation that failed — Connect with OAuth unconfigured, /api/reels/9999,
+                      an expired OAuth state — dumped raw JSON with no heading, no nav and no way back
   fragments/
+    nav.html          The one nav for every page (New reel · All reels · Insights · Learning ·
+                      Connected accounts), as a `<nav aria-label="Main">` landmark. There used to be
+                      five different link sets and Learning was linked only from index.html, so from a
+                      reel or any learning screen half the app was reachable only by typing a URL. A
+                      page's own parent link lives in a `<p class="crumbs">` under it
     cut_card.html     Full cut card; read-only or editable (in_review); render/approve/publish actions
                       per CutStatus branch; published branch shows views/likes/comments once
                       metrics_updated_at is set, else a "checked every 6h" hint; "Download captions
@@ -1974,9 +1996,28 @@ ui/templates/
     cost_estimate.html   Pre-generation estimate fragment (POST /api/reels/estimate)
     performance_notes.html  htmx-swappable PerformanceNote list (checkbox = active toggle, × = delete);
                       returned by all three POST/DELETE /api/insights/notes* routes
-ui/static/main.css    Styles: badges (Job + Reel/Cut status enums both), progress bar shimmer,
-                      beat table, edit fields, pipeline panel, credential cards, platform picker,
-                      engagement-stats (post-publish views/likes/comments)
+ui/static/main.css    Styles: a `:root` token block (the greys #6b7280/#9ca3af were used
+                      interchangeably for secondary text and the lighter one failed 4.5:1 at every
+                      size it appeared at — they are merged, and `--accent-ink` #4f46e5 is the accent
+                      AS TEXT, where the #6366f1 used for fills is 4.47:1), badges (Job + Reel/Cut
+                      status enums both, plus `.badge-ok` which pipeline_status.html referenced and no
+                      stylesheet defined), progress bar shimmer behind `prefers-reduced-motion`,
+                      `:focus-visible` for buttons and links (there was none at all — only inputs had
+                      a focus style), beat table, edit fields, pipeline panel, credential cards,
+                      platform picker, engagement-stats, the `.notice--ok/warn/bad` component that
+                      replaced nine inline alert recipes across six learning templates, `.item` /
+                      `.btn-delete` / `.btn-danger` / `.visually-hidden` / `.check`, and
+                      `.page-prose` (the list-and-paragraph rhythm each learning page used to
+                      re-declare in its own `<style>` block)
+ui/static/htmx.min.js htmx 2.0.4, vendored. It was loaded from unpkg.com with no SRI hash, so on a
+                      local-first tool an offline machine or a CDN outage killed every htmx
+                      interaction silently, and a CDN compromise would have run in a page holding the
+                      operator's session
+ui/static/htmx-errors.js  Turns a failed htmx request into an alert. Handles `htmx:responseError`
+                      (4xx/5xx, reads `detail` out of the JSON body) AND `htmx:sendError` /
+                      `htmx:timeout` — without those last two, a request that never reached the
+                      server (uvicorn restarting, a dropped connection) made Save changes, Approve
+                      and Publish do nothing at all, with no way to tell "saved" from "never sent"
 
 docs/
   architecture.md     System diagram, module breakdown, render pipeline
@@ -2004,7 +2045,31 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 
 ## Key conventions
 
-- **Routers return HTML, not JSON** (except `GET /api/jobs/{id}`). Use `response_class=HTMLResponse` and `templates.TemplateResponse(...)`.
+- **Routers return HTML, not JSON** (except `GET /api/jobs/{id}`). A FAILED request follows the same
+  rule: `api/main.py`'s `StarletteHTTPException`/`RequestValidationError` handlers render `error.html`,
+  except for an htmx request (`HX-Request: true`, whose JSON body `htmx-errors.js` parses `detail` out
+  of for its alert) and for `_JSON_PATHS` (`/api/jobs`, the one JSON endpoint). A router test that
+  asserts on `resp.json()["detail"]` therefore has to send the header htmx really sends — see `_HX` in
+  `tests/test_cuts_publish_router.py`.
+- **An enum value is not language.** `cut.status.value` and friends go through the `status_label` /
+  `platform_label` / `beat_type_label` / `voiceover_label` filters from `api/templating.py` before they
+  reach a page. The raw value stays in the `badge-{{ ... }}` class name, so the CSS keys off the enum
+  and the operator reads English.
+- **Status must not be carried by colour alone.** `reels_list.html`'s per-cut badge prints the platform
+  and colours itself by the cut's status — i.e. hue carrying meaning about a *different field* than the
+  word printed on it — so the status also goes in a `.visually-hidden` span. Same rule for the chosen
+  thumbnail (`aria-pressed` beside the border) and the readiness checks (a `.visually-hidden` "to do" /
+  "done" beside the `.check-mark`).
+- **A polled fragment needs a live region on the container, not on itself.** `render_status.html`,
+  `publish_status.html` and `pipeline_status.html` all replace themselves with `hx-swap="outerHTML"`, so
+  a `role="status"` on the fragment is destroyed by its own first swap. The live region goes on the
+  stable `#render-section-{id}` / `#publish-section-{id}` wrapper and the fragment carries `aria-busy`.
+- **A fragment that finishes must bring down whatever grew outside it.** `render_status.html` swaps into
+  `#render-section-{id}`; when a render completes the cut is `in_review` in the database but the card
+  AROUND that div is still the pre-render DOM — read-only beats, no caption field, no hashtag field, no
+  hook variants, no thumbnail picker. Its done branch therefore fires one `hx-get` at
+  `GET /api/cuts/{id}/card` targeting `#cut-card-{id}`. Any future fragment whose completion changes
+  state outside its own hole needs the same. Use `response_class=HTMLResponse` and `templates.TemplateResponse(...)`.
 - **Every Job-backed task** (`enrich_context`, `generate_guide`, `render_cut`, `publish_cut`; not the beat tasks `reap_stuck_jobs`/`pull_publish_metrics`) is `@celery_app.task(bind=True, max_retries=n)` over `@job_task("<job type>", prepare=..., after_commit=..., after_commit_failed=...)` from `worker/tasks/common.py`, wrapping a body `(self, db, job, ctx)`. The decorator owns the claim, heartbeat, done-stamp, retry-reset and failure stamp; the body calls `heartbeat()` for progress and raises to fail.
   - Order: `status != pending` → return; atomic claim (`pending → running`, losing the race returns); heartbeat thread starts; `prepare(db, job) -> ctx`; `attempts` bump + `started_at`; body; fenced done-stamp; `after_commit(result)`.
   - `prepare` runs after the claim but **before** `attempts`/`started_at` are set: row loads, `... no longer exists` guards and budget checks go here, so a failure there fails the job without bumping `attempts`.
@@ -2106,6 +2171,21 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 - **Paid-call budget cap**: `metered_llm.enforce_budget()` (was `generate._enforce_paid_call_budget()` until Phase 8l) checks `paid_call_count(db, reel.id) < Settings.max_paid_llm_calls_per_reel` at task entry and before each standard-path attempt (the first included); best-effort stages are skipped instead (`metered_call(best_effort=True)`). It counts metered stages billed as NVIDIA, not calls: a visuals stage of up to 3 calls or an enrich stage of n/3 batches counts once (`detail["calls"]` shows the real number); the structured path's stages are not gated. It's a lifetime-per-reel count (no per-job scoping) — not exploitable today since nothing re-triggers a `generate` Job for a reel that already has one, but a future "regenerate guide" flow would need an explicit reset path, not just raising the global setting.
 - **Cost estimates come from real history, not guessed token counts**: `engine/generation/estimate.py::estimate_generation()` averages actual `StageEvent.cost_usd` from past reels on the same generation path — reels where the structured path fell through to standard (`job.meta["structured_fallback"]`) are excluded from the "standard" bucket so they don't inflate it with wasted structured-attempt cost. Reports "no history yet" rather than fabricating a number.
 - **Cut status "failed" is ambiguous by design**: it covers both a failed render and a failed publish. `CUT_TRANSITIONS["failed"]` allows both `"draft"` (retry render) and `"approved"` (retry publish) — which target applies is decided by which endpoint the operator hits (`/render` vs `/publish`), not tracked on the Cut itself.
+- **An emptied field is an edit.** `api/routers/cuts.py::update_cut` tests MEMBERSHIP (`if "caption" in
+  form`) for `caption`, `hashtags_raw` and `visual_direction`, not truthiness. The old truthiness guard
+  read an emptied textarea as "not submitted", so deleting a bad caption returned a 200 and a card
+  showing the old caption back — indistinguishable from the app discarding the edit — and a wrong
+  `visual_direction` (which drives the footage search) could not be blanked at all. `vo_script` and
+  `on_screen_text` always tested membership, so two identical-looking fields behaved differently.
+  `duration_s` keeps its numeric guard: an empty number input is not a duration.
+  `tests/test_cuts_publish_router.py::test_update_cut_clears_a_caption_hashtags_and_a_visual_direction_the_operator_emptied`
+  is the mutation-tested guard.
+- **An irreversible action gets `hx-confirm`, and a destructive one gets `.btn-danger`.** Publishing is a
+  public post this app cannot take down (`publish_cut` is `max_retries=0` for that reason), Approve has
+  no `approved → in_review` edge in `CUT_TRANSITIONS` so it permanently ends editing, Revoke is terminal,
+  Disconnect deletes a refresh token, and deleting a child destroys their backup key. Before this, the
+  only confirm in the whole operator UI was on deleting a performance note, and "Delete {alias} for good"
+  was styled identically to "Import".
 - **HTMX fragment IDs**: a fragment returned by a trigger endpoint (`render_status.html`, `publish_status.html`) must use a **different** `id` than the stable container it gets swapped into (`render-section-{id}` / `publish-section-{id}`) — reusing the parent's id creates nested duplicate DOM ids after the `innerHTML` swap. The fragment's own polling loop then self-swaps via `outerHTML` using that distinct id. These same two fragments are also embedded directly inside `cut_card.html` itself (Phase 7k, see below) for a cut whose status is already `"rendering"`/`"publishing"` on a fresh page load — their ids (`render-status-{id}`/`publish-status-{id}`) are distinct from `cut_card.html`'s own (`cut-card-{id}`, `render-section-{id}`/`publish-section-{id}`), so nesting introduces no collision; this is the same non-collision property, just one level deeper.
 - **`active_job_for_cut()` and the live render/publish status fix** (Phase 7k, `api/routers/cuts.py`): closes the "Cut page does not poll while rendering" Open Issues item. `cut_card.html`'s `"rendering"`/`"publishing"` branches used to show a static "refresh to update" message whenever the card was rendered without having just triggered the job in that same request (a fresh `GET /api/reels/{id}`, a bookmark, a second tab, a plain page refresh) — the self-polling `render_status.html`/`publish_status.html` fragments were only ever returned directly by the trigger endpoints themselves. `active_job_for_cut(db, cut)` closes the gap: `Job` rows already carry a `cut_id` FK, and `trigger_render()`/`trigger_publish()` already create the Job row in the same transaction that sets `cut.status` — nothing on the read path had ever looked that row back up. `reel_detail()` (`api/routers/reels.py`) precomputes one `active_job_for_cut()` lookup per cut (bounded to ≤3 — `CutPlatform` has 3 values — and only on a full page load, not per-poll, so the extra per-cut query is not a real N+1 concern at this scale) and `reel.html`'s per-cut loop threads it into `cut_card.html`'s context by name (`{% set active_job = active_jobs.get(cut.id) %}` immediately before the `{% include %}`, mirroring how `cut` itself is already shared via Jinja's default include-context). `cut_card.html` then does `{% set job = active_job %}` before including the real, unmodified `render_status.html`/`publish_status.html` — the exact same fragment the trigger endpoint itself returns, so its own `hx-trigger="load delay:3s"` polling loop starts immediately on page load with no operator action needed. An independent dual-lens review of the built code found: (1) the design doc's framing of "wired into every place cut_card.html can render" overstated the effect of also wiring this into `_cut_card()` (the shared helper behind 4 POST endpoints) — each of those 4 endpoints guards on `cut.status == "in_review"` and never actually reaches `"rendering"`/`"publishing"` in the ordinary case, so `active_job_for_cut()` is a no-op there except for a narrow `expire_on_commit=True` race (a concurrent render/publish trigger landing between one of those endpoints' own `db.commit()` and its response); (2) the Job-type-filter unit test was vacuous twice over — first because its stale "other type" Job was `done` (already excluded by the pre-existing status filter alone, so the type filter was untested), then, after fixing that, because both Jobs shared a coincidentally-favorable `created_at` timestamp that let `order_by(created_at.desc())` alone still return the right row even with the type filter removed — fixed by pinning the wrong-type Job's `created_at` strictly later, re-verified by mutation both times; (3) no test proved cross-cut isolation in the per-cut `active_jobs` threading — a first draft used one rendering cut and one draft cut, which passed even against a mutation that threads a single shared `active_job` to every cut in the loop, since a non-rendering cut's card never reaches the branch that reads `active_job` regardless of its value; fixed by using two rendering cuts, one with a Job and one without, so the leak has an actual branch to manifest in. See `docs/specs/2026-09-cut-page-live-status-polling-system-design.md` for the full account, including what both lenses independently confirmed holds (the Job lookup is race-safe under this codebase's actual concurrency model — a cut can never hold two non-terminal Jobs of the same type — and is a pure read with no interaction with the `Job.claim_token` fencing mechanism).
 - **`latest_failed_job_for_cut()`/`latest_failed_job_for_reel()` and the failure-reason fix** (Phase 7l, `api/routers/cuts.py` and `api/routers/reels.py` respectively): closes the "Failure reason is not shown after a page refresh" Open Issues item, the direct sibling of the `active_job_for_cut()` fix immediately above and built the same way. `render_status.html`/`publish_status.html` already show `{{ job.error }}` when a job fails, but only the triggering tab ever sees that fragment — `cut_card.html`'s `"failed"` branch showed one hard-coded generic message regardless of what actually went wrong, and `reel.html`'s reel-level status badge showed no reason at all. `latest_failed_job_for_cut(db, cut)` finds the most recently failed render/publish Job for a `"failed"` cut — **deliberately not type-filtered**, unlike `active_job_for_cut()`, because `CUT_TRANSITIONS["failed"]` is reachable from either a failed render or a failed publish (see this file's own Key-conventions note on why "failed" is ambiguous by design), so the row that explains the *current* failure is whichever type failed most recently, not a fixed type derivable from `cut.status` alone. `latest_failed_job_for_reel(db, reel)` is the same shape one level up: an `enrich`/`generate` job failure rolls the *reel* back to `"failed"` via the identical `JOB_IN_FLIGHT`/`rollback_owner()` mechanism a cut-level failure uses, and `reel.html` never includes `pipeline_status.html` (the fragment that shows a reel-level job's `error`) — that fragment is only ever returned directly by `POST /api/reels` and `GET /.../active-job-fragment`. Both functions order by `created_at.desc(), id.desc()` — the `id` tie-break is defensive hardening from review (Lens A traced every reachable path and confirmed ordering was already correct today, since a new Job row can only be created for a cut/reel after it's left `"failed"`, so this closes a theoretical wall-clock edge case, not a live bug). An independent dual-lens review of the built code found and fixed one real, previously-missed gap: the first version of this fix addressed only the cut level, even though the roadmap entry's own wording named the reel page too and the underlying mechanism is identical for both — the reel-level half of the fix (`latest_failed_job_for_reel()`, its `reel_detail()` wiring, and the `reel.html` display line) was added during the same review round, not as a follow-up. See `docs/specs/2026-09-failure-reason-after-refresh-system-design.md` for the full account.

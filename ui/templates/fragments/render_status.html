@@ -3,6 +3,7 @@
 
 <div
   id="render-status-{{ cut.id }}"
+  aria-busy="{{ 'false' if done else 'true' }}"
   {% if not done %}
     hx-get="/api/cuts/{{ cut.id }}/render-status?job_id={{ job.id }}"
     hx-trigger="load delay:3s"
@@ -10,9 +11,10 @@
   {% endif %}
 >
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
-        <span class="badge badge-{{ jstatus }}">{{ jstatus }}</span>
+        <span class="badge badge-{{ jstatus }}">{{ jstatus|status_label }}</span>
         {% if jstatus != "pending" %}
-        <div class="progress-bar" style="max-width:220px;">
+        <div class="progress-bar" style="max-width:220px;"
+             role="progressbar" aria-valuenow="{{ job.progress }}" aria-valuemin="0" aria-valuemax="100">
             <div class="progress-fill{% if jstatus == 'running' %} progress-fill--animated{% endif %}" style="width:{{ job.progress }}%;"></div>
         </div>
         <span class="progress-label">{{ job.progress }}%</span>
@@ -43,6 +45,9 @@
     {% endif %}
 
     {% if jstatus == "done" and cut.video_path %}
+    {# Pull the whole card down once: everything the review stage offers lives outside this div. #}
+    <div hx-get="/api/cuts/{{ cut.id }}/card" hx-trigger="load delay:300ms"
+         hx-target="#cut-card-{{ cut.id }}" hx-swap="outerHTML"></div>
     <video
         src="/api/cuts/{{ cut.id }}/video"
         controls

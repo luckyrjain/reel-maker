@@ -4,20 +4,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Insights — Reel Maker</title>
-    <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
+    {# Vendored, not from a CDN: this is a local-first tool, so an offline machine or an unpkg
+       outage used to kill every htmx interaction on the page silently. #}
+    <script src="/static/htmx.min.js"></script>
     <script src="/static/htmx-errors.js"></script>
     <link rel="stylesheet" href="/static/main.css">
 </head>
 <body>
 <main>
-    <div class="page-nav">
-        <a href="/" class="back" style="margin-bottom:0;">← New reel</a>
-        <a href="/api/reels">All reels</a>
-    </div>
+    {% include "fragments/nav.html" %}
     <h1>Insights</h1>
 
     <section style="margin-bottom:28px;">
-        <h2 style="font-size:1.1rem;">Quality ↔ engagement correlation</h2>
+        <h2>Quality ↔ engagement correlation</h2>
         {% if correlation.r is not none %}
         <p class="mono" style="font-size:1.05rem;">
             Quality ↔ views correlation: <strong>r = {{ "%.2f"|format(correlation.r) }}</strong>
@@ -33,13 +32,12 @@
         {% endif %}
         <p class="form-hint">
             Correlation, not causation. Quality scores cluster near the acceptance threshold by
-            design, which weakens any correlation this number can detect — see
-            docs/specs/2026-09-phase5-quality-engagement-feedback.md §2.4.
+            design, which weakens any relationship this number can detect.
         </p>
     </section>
 
     <section style="margin-bottom:28px;">
-        <h2 style="font-size:1.1rem;">Top / bottom performers</h2>
+        <h2>Top / bottom performers</h2>
         <p class="form-hint">
             The hook line is from whichever cut of the reel drew the most views. Use these to
             write an informed performance note below — raw reel content is never fed back into
@@ -51,17 +49,17 @@
             <caption style="text-align:left;font-weight:600;margin-bottom:4px;">{{ caption }}</caption>
             <thead>
                 <tr>
-                    <th>Reel</th>
-                    <th>Niche</th>
-                    <th>Quality</th>
-                    <th>Views</th>
-                    <th>Hook line</th>
+                    <th scope="col">Reel</th>
+                    <th scope="col">Niche</th>
+                    <th scope="col">Quality <span class="field-hint">/100</span></th>
+                    <th scope="col">Views</th>
+                    <th scope="col">Hook line</th>
                 </tr>
             </thead>
             <tbody>
                 {% for p in performers %}
-                <tr onclick="window.location='/api/reels/{{ p.reel_id }}'" class="reel-row">
-                    <td class="mono">#{{ p.reel_id }}</td>
+                <tr class="reel-row">
+                    <td class="mono"><a class="row-link" href="/api/reels/{{ p.reel_id }}">#{{ p.reel_id }}</a></td>
                     <td>{{ p.niche|safe_text or "—" }}</td>
                     <td class="mono">{{ p.quality_score }}</td>
                     <td class="mono">{{ "{:,}".format(p.views) }}</td>
@@ -85,20 +83,25 @@
     </section>
 
     <section>
-        <h2 style="font-size:1.1rem;">Performance notes</h2>
-        <p class="form-hint">
-            Plain-English notes on what's working, written after reviewing the table above.
-            Every <em>active</em> note is fed into future standard-path guide generation as
-            prior feedback — see CLAUDE.md's Key conventions.
+        <h2>Performance notes</h2>
+        <p class="form-hint" id="notes-hint">
+            Plain-English notes on what's working, written after reading the table above. Every
+            <em>active</em> note is given to the script writer as extra guidance on every later reel.
         </p>
         <form hx-post="/api/insights/notes"
               hx-target="#performance-notes"
               hx-swap="outerHTML"
-              hx-on::after-request="this.reset()"
+              {# Only clear on success: this fired on every response, so a 503, or a note that was
+                 empty once invisible characters were stripped, threw away the typed sentence the
+                 whole page exists to produce. #}
+              hx-on::after-request="if (event.detail.successful) this.reset()"
               style="display:flex;gap:8px;margin-bottom:16px;">
-            <textarea name="text" rows="2" class="field-input" style="flex:1;"
-                      placeholder="e.g. Hooks phrased as a direct question outperform statement hooks — lean into that."
-                      required></textarea>
+            <label class="field-label" style="flex:1;">
+                <span class="visually-hidden">New performance note</span>
+                <textarea name="text" rows="2" class="field-input" aria-describedby="notes-hint"
+                          placeholder="e.g. Hooks phrased as a direct question outperform statement hooks — lean into that."
+                          required></textarea>
+            </label>
             <button type="submit" class="btn-save" style="align-self:flex-start;">Add note</button>
         </form>
 

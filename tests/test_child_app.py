@@ -205,7 +205,8 @@ def test_one_child_cannot_reach_another_childs_activity(asha, device, db_session
         assert r.status_code == 404, action
     sha = image()["sha256"]
     assert asha.get(f"/media/{sha}").content == SVG and ravi.get(f"/media/{sha}").status_code == 404
-    assert "Wheels" in asha.get("/journal").text and "Nothing yet" in ravi.get("/journal").text
+    assert "Wheels" in asha.get("/journal").text
+    assert "Your list starts after your first go." in ravi.get("/journal").text
     assert not answers(db_session)
 
 
@@ -368,7 +369,7 @@ def test_one_lesson_per_sitting_and_two_new_questions_per_skill_per_day(device, 
         learn(client)
         for _ in range(2):
             client.post(f"/activities/{start(client)}/skip")
-        assert "That is all for now" in client.get("/home").text
+        assert "All done for today" in client.get("/home").text
         clock.tick(minutes=30)
     assert offered(client) is None
     clock.tick(days=1)
@@ -407,7 +408,7 @@ def test_a_question_left_open_can_still_be_answered_and_a_left_lesson_comes_back
     question = start(client)
     clock.tick(hours=2)
     assert client.post(f"/activities/{question}/answer", data={"choice": 3, "key": KEY}).status_code == 303
-    assert "that is right" in client.get(f"/activities/{question}").text
+    assert "You got it" in client.get(f"/activities/{question}").text
 
 
 def test_only_the_offered_activity_opens_and_later_stages_wait_for_b5(device, db_session):
@@ -520,4 +521,4 @@ def test_a_video_lesson_scene_renders_a_video_tag(device, db_session):
     tablet = device("Priya")
     assert tablet.post(f"/activities/{code}/open").status_code == 303
     page = tablet.get(f"/activities/{code}").text
-    assert f'<video controls preload="metadata" src="/media/{v["sha256"]}">' in page
+    assert f'src="/media/{v["sha256"]}"' in page and "<video" in page and "playsinline" in page

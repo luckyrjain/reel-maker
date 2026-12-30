@@ -53,7 +53,7 @@ def test_approving_goes_straight_to_the_next_item_and_ends_at_the_list(client, d
     codes = [add(db_session, c) for c in (lesson(), check("M03-F01"), check("M03-F02"))]
     gone = add(db_session, check("M03-F03"))
     P.revoke(db_session, gone, reason="other")  # never approved, and not waiting for it either
-    assert f'<a href="{URL}/{codes[0]}">Check and approve' in client.get(URL).text  # the lesson first
+    assert f'<a href="{URL}/{codes[0]}">Review and approve' in client.get(URL).text  # the lesson first
     page = client.get(f"{URL}/{codes[0]}").text
     assert "3 still to check" in page and f'href="{URL}/{codes[1]}"' in page and 'value=""' in page
     # out of order: from the last one back to the first

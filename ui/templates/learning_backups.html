@@ -5,15 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Backups — Reel Maker</title>
     <link rel="stylesheet" href="/static/main.css">
-    <style>main p, main ul { margin: 0 0 10px; } main ul { padding-left: 22px; } main h2 { font-size: 1.1rem; margin: 24px 0 8px; }
-        .warn { background: #fff3cd; padding: 8px 12px; border-radius: 6px; } .bad { background: #fee2e2; padding: 8px 12px; border-radius: 6px; }</style>
 </head>
 <body>
-<main style="max-width:900px;">
-    <div class="page-nav"><a href="/api/learning/children" class="back" style="margin-bottom:0;">← Children and devices</a></div>
+<main class="page-prose" style="max-width:900px;">
+    {% include "fragments/nav.html" %}
+    <p class="crumbs"><a href="/api/learning/children">&larr; Children and devices</a></p>
     <h1>Backups</h1>
-    {% if error %}<p role="alert" class="bad">{{ error }}</p>{% endif %}
-    {% if late %}<p role="status" class="warn">{{ "The last backup is from " ~ last.strftime("%d %b %Y") ~ "." if last else "There is no backup yet." }} One is made every day while the workers and the scheduler are running.</p>{% endif %}
+    {% if error %}<p role="alert" class="notice notice--bad">{{ error }}</p>{% endif %}
+    {% if late %}<p role="status" class="notice notice--warn">{{ "The last backup is from " ~ last.strftime("%d %b %Y") ~ "." if last else "There is no backup yet." }} One is made every day while the workers and the scheduler are running.</p>{% endif %}
 
     <h2>Spare keys</h2>
     <p>Each child's backups are locked with that child's own key. If this computer is lost, only your spare copy of the key can open them. Save it on a USB stick or in a password manager, never next to the backups.</p>
@@ -24,7 +23,7 @@
         <form method="post" action="/api/learning/children/{{ c.id }}/backup-key" style="display:inline;"><button type="submit">Download the key</button></form>
         {% if c.key_code and not c.key_saved_at %}<form method="post" action="/api/learning/children/{{ c.id }}/backup-key/saved" style="display:inline;"><input type="hidden" name="code" value="{{ c.key_code }}"><button type="submit">I have stored it safely</button></form>{% endif %}
     </section>
-    {% else %}<p class="empty-state">No children yet.</p>{% endfor %}
+    {% else %}<p class="empty-state">No children yet, so there is nothing to back up. <a href="/api/learning/children">Add a child</a>.</p>{% endfor %}
 
     <h2>Backups on this computer</h2>
     <form method="post" action="/api/learning/backups"><button type="submit">Back up now</button></form>

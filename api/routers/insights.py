@@ -1,12 +1,10 @@
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 from typing import Annotated
 
 from api.db import get_db
 from api import models
-from api.display import safe_text
 from engine.hidden_text import strip_tag_chars
 from engine.analytics.correlation import (
     MIN_SAMPLE,
@@ -14,10 +12,9 @@ from engine.analytics.correlation import (
     quality_engagement_correlation,
     top_bottom_performers,
 )
+from api.templating import templates
 
 router = APIRouter()
-templates = Jinja2Templates(directory="ui/templates")
-templates.env.filters["safe_text"] = safe_text   # for free text read from the DB (niche, hooks, notes)
 
 
 def _notes(db: Session) -> list[models.PerformanceNote]:

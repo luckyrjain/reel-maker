@@ -8,38 +8,35 @@
 </head>
 <body>
 <main class="main-wide">
-    <div class="page-nav">
-        <a href="/" class="back" style="margin-bottom:0;">← New reel</a>
-        <a href="/api/insights">Insights →</a>
-        <a href="/api/credentials">Connected accounts</a>
-    </div>
+    {% include "fragments/nav.html" %}
     <h1>All reels <span class="reel-count">({{ total }})</span></h1>
 
     {% if not reels %}
     <p class="empty-state">No reels yet. <a href="/">Create your first one</a>.</p>
     {% else %}
     <table class="reel-list">
+        <caption class="visually-hidden">All reels, page {{ page }} of {{ total }} in total</caption>
         <thead>
             <tr>
-                <th>Context</th>
-                <th>Niche</th>
-                <th>Status</th>
-                <th>Cuts</th>
-                <th>Quality</th>
-                <th>Views</th>
-                <th>Created</th>
+                <th scope="col">Context</th>
+                <th scope="col">Niche</th>
+                <th scope="col">Status</th>
+                <th scope="col">Versions</th>
+                <th scope="col">Quality <span class="field-hint">/100</span></th>
+                <th scope="col">Views <span class="field-hint">(up to 6h old)</span></th>
+                <th scope="col">Created</th>
             </tr>
         </thead>
         <tbody>
             {% for reel in reels %}
             {% set m = metrics[reel.id] %}
-            <tr onclick="window.location='/api/reels/{{ reel.id }}'" class="reel-row">
-                <td class="reel-context">{{ reel.context[:70] }}{% if reel.context|length > 70 %}…{% endif %}</td>
+            <tr class="reel-row">
+                <td class="reel-context"><a class="row-link" href="/api/reels/{{ reel.id }}">{{ reel.context[:70] }}{% if reel.context|length > 70 %}…{% endif %}</a></td>
                 <td>{{ reel.niche or "—" }}</td>
-                <td><span class="badge badge-{{ reel.status.value }}">{{ reel.status.value }}</span></td>
+                <td><span class="badge badge-{{ reel.status.value }}">{{ reel.status.value|status_label }}</span></td>
                 <td class="reel-cuts">
                     {% for cut in reel.cuts %}
-                    <span class="badge badge-{{ cut.status.value }}" title="{{ cut.platform.value }}">{{ cut.platform.value.split('_')[0] }}</span>
+                    <span class="badge badge-{{ cut.status.value }}">{{ cut.platform.value|platform_label }}<span class="visually-hidden"> — {{ cut.status.value|status_label }}</span></span>
                     {% endfor %}
                 </td>
                 <td class="mono">{{ m.quality_score if m.quality_score is not none else "—" }}</td>

@@ -25,6 +25,13 @@ SKILL_NAMES = {
     "M01": "Count to 20", "M03": "Add within 100, without carrying",
     "M04": "Subtract within 100, without borrowing",
 }
+# What the CHILD is shown. SKILL_NAMES above says what was tested, for the parent's screens and the
+# teacher's review pack; those words ("within 100, without carrying") are the curriculum's, and a
+# six-year-old cannot read them. Same keys, always.
+CHILD_SKILL_NAMES = {
+    "G01": "Wheels and ramps", "L02": "Words and pictures", "L04": "Putting a story in order",
+    "M01": "Counting to 20", "M03": "Adding big numbers", "M04": "Taking away big numbers",
+}
 ROLE_NAMES = {"ACQUIRE": "practice", "TRANSFER": "using it in a new way", "DELAYED": "remembering it later"}
 SITTING_GAP = timedelta(minutes=30)
 MAX_LESSONS, MAX_CHECKS = 1, 3       # per sitting (SES-2)
@@ -260,10 +267,16 @@ def journal(db: Session, child: LearningChild) -> list[tuple[date, list[str]]]:
     days: dict[date, list[str]] = {}
     for event in reversed(_events(db, child.id)):
         names = days.setdefault(learning_day(event.at), [])
-        name = SKILL_NAMES[skills[event.package_code]]
+        name = CHILD_SKILL_NAMES[skills[event.package_code]]
         if name not in names:
             names.append(name)
     return list(days.items())
+
+
+def practised_today(db: Session, child: LearningChild) -> bool:
+    """Whether this child has already done something today, so "nothing to offer" can say which it is:
+    finished for today, or nothing released yet. Reads the same events the journal does."""
+    return any(day == clock.today() for day, _ in journal(db, child))
 
 
 def answers(db: Session, child: LearningChild) -> dict[str, list[dict]]:

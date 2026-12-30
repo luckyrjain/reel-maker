@@ -1,14 +1,17 @@
+{# Pre-generation estimate. "path", "paid LLM calls" and a .env variable name were all build-internal
+   words pointed at the operator; the numbers now say what they are an estimate OF. #}
 <div id="cost-estimate" class="cost-estimate">
-    <span class="badge badge-{{ 'done' if estimate.path == 'structured' else 'warn' }}">{{ estimate.path }} path</span>
-    <span>~{{ estimate.calls_min }}–{{ estimate.calls_max }} paid LLM calls</span>
-    <span>·</span>
+    <span class="field-hint">Estimate:</span>
+    <span class="badge badge-{{ 'done' if estimate.path == 'structured' else 'warn' }}">{{ "follows your script" if estimate.path == "structured" else "written for you" }}</span>
     <span>~{{ estimate.time_min_s }}–{{ estimate.time_max_s }}s</span>
     <span>·</span>
+    <span>~{{ estimate.calls_min }}–{{ estimate.calls_max }} billable AI requests</span>
+    <span>·</span>
     {% if estimate.avg_cost_usd is not none %}
-    <span>avg ${{ "%.4f"|format(estimate.avg_cost_usd) }} from {{ estimate.sample_size }} past {{ estimate.path }} reel{{ "s" if estimate.sample_size != 1 else "" }}</span>
+    <span>about ${{ "%.4f"|format(estimate.avg_cost_usd) }}, averaged over {{ estimate.sample_size }} earlier reel{{ "s" if estimate.sample_size != 1 else "" }} made this way</span>
     {% elif estimate.pricing_configured %}
-    <span class="cost-estimate-hint">no cost history yet for this path</span>
+    <span class="cost-estimate-hint">no cost history for this yet</span>
     {% else %}
-    <span class="cost-estimate-hint">cost tracking not configured — set NVIDIA pricing in .env</span>
+    <span class="cost-estimate-hint">cost tracking is off, so no price is shown</span>
     {% endif %}
 </div>

@@ -1,3 +1,31 @@
+/* One place for the values this sheet repeated across ~90 literals. Two greys were used
+   interchangeably for secondary text; the lighter one (#9ca3af) failed 4.5:1 against both
+   backgrounds at every size it appeared at, so they are merged into the darker one. */
+:root {
+    --surface: #fff;
+    --surface-2: #f3f4f6;
+    --line: #e5e7eb;
+    --line-faint: #f3f4f6;
+    --text-0: #111827;
+    --text-1: #374151;
+    --text-2: #6b7280;      /* every secondary/hint/meta colour: 4.83:1 on #fff, 4.63:1 on #f9fafb */
+    --line-input: #6b7280;  /* an input boundary is a UI component: 1.4.11 wants 3:1, #d1d5db was 1.47:1 */
+    --accent: #6366f1;      /* fills and borders only */
+    --accent-ink: #4f46e5;  /* the accent AS TEXT: 6.29:1 on white, where #6366f1 is 4.47:1 */
+    --go: #047857;          /* white on #059669 was 3.77:1 at this size */
+    --danger: #b91c1c;
+    --danger-bg: #fee2e2;
+    --ok-bg: #d1fae5;
+    --ok-ink: #065f46;
+    --warn-bg: #fef9c3;
+    --warn-ink: #854d0e;
+    --info-bg: #dbeafe;
+    --info-ink: #1e40af;
+    --radius-sm: 4px;
+    --radius: 6px;
+    --radius-lg: 10px;
+}
+
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
@@ -19,6 +47,10 @@ h1 {
     margin-bottom: 28px;
 }
 
+/* h2 had no rule, so it fell back to the UA 1.5em and eight templates overrode it by hand — and the
+   h3 below at 0.95rem was smaller than an unpatched h2, making the scale non-monotonic. */
+h2 { font-size: 1.15rem; font-weight: 700; margin: 24px 0 10px; }
+
 form {
     display: flex;
     flex-direction: column;
@@ -37,22 +69,38 @@ label {
 textarea, input, select {
     font: inherit;
     padding: 8px 10px;
-    border: 1px solid #d1d5db;
+    border: 1px solid var(--line-input);
     border-radius: 6px;
     background: #fff;
     width: 100%;
 }
 
 textarea:focus, input:focus, select:focus {
-    outline: 2px solid #6366f1;
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
     border-color: transparent;
+}
+
+/* Tabbing through a cut card used to be invisible: nothing here styled a focused button or link. */
+a:focus-visible, button:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--accent-ink);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+}
+
+/* The element selector above matches checkboxes and radios too, which then stretch to fill their
+   row; two templates worked around it inline. Fix it once, and give them a 24px target. */
+input[type="checkbox"], input[type="radio"] {
+    width: auto;
+    padding: 0;
+    min-width: 24px;
+    min-height: 24px;
 }
 
 .form-hint {
     margin: -8px 0 0;
     font-size: 0.78rem;
-    color: #6b7280;
+    color: var(--text-2);
     line-height: 1.5;
 }
 
@@ -70,7 +118,7 @@ button[type="submit"] {
 
 button[type="submit"]:hover { background: #333; }
 
-.htmx-indicator { display: none; color: #6b7280; font-size: 0.85rem; margin-left: 10px; }
+.htmx-indicator { display: none; color: var(--text-2); font-size: 0.85rem; margin-left: 10px; }
 .htmx-request .htmx-indicator { display: inline; }
 
 /* job status fragment */
@@ -90,7 +138,8 @@ button[type="submit"]:hover { background: #333; }
 .badge-running  { background: #fef3c7; color: #92400e; }
 .badge-done     { background: #d1fae5; color: #065f46; }
 .badge-failed   { background: #fee2e2; color: #991b1b; }
-.badge-warn     { background: #fef9c3; color: #854d0e; cursor: help; }
+.badge-warn     { background: var(--warn-bg); color: var(--warn-ink); cursor: help; }
+.badge-ok       { background: var(--info-bg); color: var(--info-ink); }   /* used by pipeline_status.html */
 
 /* Reel/Cut status badges (distinct enums from JobStatus above) */
 .badge-draft       { background: #e5e7eb; color: #374151; }
@@ -130,14 +179,19 @@ button[type="submit"]:hover { background: #333; }
     animation: progress-shimmer 1.6s linear infinite;
 }
 
-.progress-label { font-size: 0.8rem; color: #6b7280; }
-.progress-hint  { font-size: 0.82rem; color: #6b7280; font-style: italic; }
+@media (prefers-reduced-motion: reduce) {
+    .progress-fill--animated { animation: none; background: var(--accent); }
+    .progress-fill { transition: none; }
+}
+
+.progress-label { font-size: 0.8rem; color: var(--text-2); }
+.progress-hint  { font-size: 0.82rem; color: var(--text-2); font-style: italic; }
 
 .error { color: #991b1b; font-size: 0.9rem; }
 .success { color: #065f46; font-size: 0.9rem; }
 
 /* ── Reel / cut card ── */
-.meta { color: #6b7280; font-size: 0.85rem; margin-bottom: 28px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.meta { color: var(--text-2); font-size: 0.85rem; margin-bottom: 28px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .cuts { display: flex; flex-direction: column; gap: 40px; }
 .cut-card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 24px; background: #fff; }
 .cut-header { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
@@ -157,31 +211,31 @@ h3 { font-size: 0.95rem; font-weight: 700; margin-bottom: 10px; color: #374151; 
 .beat-body { background: #dbeafe; color: #1e40af; }
 .beat-cta  { background: #d1fae5; color: #065f46; }
 .vo { color: #374151; }
-.visual { color: #6b7280; font-style: italic; }
+.visual { color: var(--text-2); font-style: italic; }
 .overlay-list { list-style: none; padding: 0; margin: 0; }
 .overlay-list li { font-size: 0.78rem; color: #374151; }
-.overlay-list li::before, .overlay-list li::after { content: "\""; color: #9ca3af; }
+.overlay-list li::before, .overlay-list li::after { content: "\""; color: var(--text-2); }
 .render-section { border-top: 1px solid #f3f4f6; padding-top: 18px; margin-top: 16px; }
-.back { display: inline-block; margin-bottom: 24px; color: #6366f1; text-decoration: none; font-size: 0.9rem; }
+.back { display: inline-block; margin-bottom: 24px; color: var(--accent-ink); text-decoration: none; font-size: 0.9rem; }
 .back:hover { text-decoration: underline; }
 
 /* ── Nav / reel list ── */
 .page-nav { margin-bottom: 14px; font-size: 0.85rem; display: flex; gap: 18px; flex-wrap: wrap; }
-.page-nav a { color: #6366f1; text-decoration: none; }
+.page-nav a { color: var(--accent-ink); text-decoration: none; display: inline-flex; align-items: center; min-height: 24px; }
 .page-nav a:hover { text-decoration: underline; }
-.main-wide { max-width: 920px; margin: 48px auto; padding: 0 20px; }
-.reel-count { color: #9ca3af; font-weight: 400; font-size: 1.1rem; }
-.empty-state { color: #6b7280; }
+.main-wide { max-width: 1180px; margin: 48px auto; padding: 0 20px; }
+.reel-count { color: var(--text-2); font-weight: 400; font-size: 1.1rem; }
+.empty-state { color: var(--text-2); }
 .reel-list { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-top: 8px; }
 .reel-list th { text-align: left; padding: 8px 12px; background: #f3f4f6; color: #374151; font-weight: 600; border-bottom: 1px solid #e5e7eb; }
 .reel-list td { padding: 10px 12px; vertical-align: middle; border-bottom: 1px solid #f3f4f6; }
 .reel-row { cursor: pointer; }
-.reel-row:hover { background: #f9fafb; }
+.reel-row:hover { background: #eef2ff; }
 .reel-context { max-width: 360px; }
 .reel-cuts { display: flex; gap: 4px; flex-wrap: wrap; }
-.reel-date { color: #6b7280; white-space: nowrap; }
+.reel-date { color: var(--text-2); white-space: nowrap; }
 .pagination { display: flex; justify-content: space-between; margin-top: 18px; font-size: 0.85rem; }
-.pagination a { color: #6366f1; text-decoration: none; }
+.pagination a { color: var(--accent-ink); text-decoration: none; display: inline-flex; align-items: center; min-height: 24px; }
 .pagination a:hover { text-decoration: underline; }
 
 /* ── Pipeline panel (cost/latency/quality) ── */
@@ -190,7 +244,7 @@ h3 { font-size: 0.95rem; font-weight: 700; margin-bottom: 10px; color: #374151; 
 .pipeline-stats { display: flex; gap: 28px; margin-bottom: 18px; flex-wrap: wrap; }
 .stat-box { display: flex; flex-direction: column; gap: 2px; }
 .stat-value { font-size: 1.4rem; font-weight: 700; font-family: monospace; }
-.stat-label { font-size: 0.78rem; color: #6b7280; text-transform: uppercase; letter-spacing: 0.04em; }
+.stat-label { font-size: 0.78rem; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
 .stage-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 .stage-table th { text-align: left; padding: 6px 10px; background: #f3f4f6; color: #374151; font-weight: 600; border-bottom: 1px solid #e5e7eb; }
 .stage-table td { padding: 6px 10px; border-bottom: 1px solid #f3f4f6; }
@@ -206,37 +260,155 @@ h3 { font-size: 0.95rem; font-weight: 700; margin-bottom: 10px; color: #374151; 
 .credential-card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px 20px; background: #fff; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
 .credential-card--disabled { opacity: 0.6; }
 .credential-info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.credential-label { color: #6b7280; font-size: 0.85rem; }
-.credential-expiry { color: #9ca3af; font-size: 0.78rem; font-family: monospace; }
+.credential-label { color: var(--text-2); font-size: 0.85rem; }
+.credential-expiry { color: var(--text-2); font-size: 0.78rem; font-family: monospace; }
 .credential-actions form { display: inline; }
 
 /* ── Platform picker ── */
-.platform-picker { border: 1px solid #d1d5db; border-radius: 6px; padding: 10px 14px 14px; display: flex; gap: 18px; flex-wrap: wrap; }
+.platform-picker { border: 1px solid var(--line-input); border-radius: 6px; padding: 10px 14px 14px; display: flex; gap: 18px; flex-wrap: wrap; }
 .platform-picker legend { font-size: 0.85rem; font-weight: 600; color: #374151; padding: 0 4px; }
 .checkbox-label { flex-direction: row !important; align-items: center; gap: 6px !important; font-weight: 400 !important; }
 .checkbox-label input { width: auto; }
 
 /* ── Pre-generation cost/time estimate ── */
 .cost-estimate { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.82rem; color: #374151; margin: -6px 0 4px; min-height: 20px; }
-.cost-estimate-hint { color: #9ca3af; font-style: italic; }
+.cost-estimate-hint { color: var(--text-2); font-style: italic; }
 
 /* ── Edit-mode fields (Phase 3) ── */
 .field-label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; font-weight: 600; color: #374151; }
-.field-hint { font-weight: 400; color: #9ca3af; font-size: 0.78rem; }
-.field-input { font: inherit; padding: 7px 9px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; width: 100%; resize: vertical; }
+.field-hint { font-weight: 400; color: var(--text-2); font-size: 0.78rem; }
+.field-input { font: inherit; padding: 7px 9px; border: 1px solid var(--line-input); border-radius: 6px; background: #fff; width: 100%; resize: vertical; }
 .field-input:focus { outline: 2px solid #6366f1; outline-offset: 1px; border-color: transparent; }
 .field-sm { font-size: 0.78rem; padding: 5px 7px; }
 
 /* ── Action buttons ── */
 .btn-render { background: #6366f1; color: #fff; padding: 9px 20px; border: none; border-radius: 6px; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
 .btn-render:hover { background: #4f46e5; }
-.btn-approve { background: #059669; color: #fff; padding: 9px 20px; border: none; border-radius: 6px; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
-.btn-approve:hover { background: #047857; }
-.btn-save { background: #f3f4f6; color: #374151; padding: 9px 20px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+.btn-approve { background: var(--go); color: #fff; padding: 9px 20px; border: none; border-radius: 6px; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+.btn-approve:hover { background: #065f46; }
+.btn-save { background: #f3f4f6; color: #374151; padding: 9px 20px; border: 1px solid var(--line-input); border-radius: 6px; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
 .btn-save:hover { background: #e5e7eb; }
 
 /* ── Hook / thumbnail variant picking ── */
-.btn-hook-variant { background: #fff; color: #374151; padding: 7px 10px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; font-size: 0.82rem; cursor: pointer; }
+.btn-hook-variant { background: #fff; color: #374151; padding: 7px 10px; border: 1px solid var(--line-input); border-radius: 6px; font: inherit; font-size: 0.82rem; cursor: pointer; }
 .btn-hook-variant:hover { background: #f3f4f6; border-color: #6366f1; }
 .btn-thumbnail { background: transparent; cursor: pointer; }
 .btn-thumbnail:hover { opacity: 0.85; }
+
+/* ── Classes the templates referenced and no stylesheet defined ── */
+
+/* Used by learning_children / learning_progress / learning_backups and the learning_content
+   fragment. It was defined only inside two pages' own <style> blocks, so on the other three each
+   child, skill and backup ran together as one undifferentiated wall of text. */
+.item {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 12px 16px;
+    margin-bottom: 14px;
+}
+.item > p { margin: 6px 0; }
+
+/* The only destructive control in the operator UI was the only unstyled native button in it —
+   a UA grey bevel at roughly 21x18px, under the 24x24 minimum. */
+.btn-delete {
+    min-width: 24px;
+    min-height: 24px;
+    background: none;
+    border: none;
+    color: var(--danger);
+    font: inherit;
+    font-size: 1.1rem;
+    line-height: 1;
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+.btn-delete:hover, .btn-delete:focus-visible { background: var(--danger-bg); }
+
+/* "Delete this child for good" wiped a child's answers, devices and encryption key while looking
+   pixel-identical to "Import" and "Back up now". */
+.btn-danger {
+    background: var(--danger);
+    color: #fff;
+    padding: 10px 22px;
+    border: none;
+    border-radius: var(--radius);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.btn-danger:hover { background: #991b1b; }
+.btn-danger--sm { padding: 9px 20px; font-size: 0.85rem; }
+
+/* The learning pages are prose-and-list pages, unlike the reel pages; each re-declared this in its
+   own <style> block. */
+.page-prose p, .page-prose ul, .page-prose ol { margin: 0 0 10px; }
+.page-prose ul, .page-prose ol { padding-left: 22px; }
+.page-prose summary { cursor: pointer; margin-bottom: 8px; }
+
+/* The chosen thumbnail was marked by an inline border, written out twice. */
+.btn-thumbnail { background: transparent; cursor: pointer; padding: 0; border: 2px solid transparent; border-radius: var(--radius); line-height: 0; }
+.btn-thumbnail.chosen { border-color: var(--accent); }
+
+/* ── States that did not exist ── */
+button:disabled, .btn-render:disabled, .btn-approve:disabled, .btn-save:disabled, .btn-danger:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+.reel-list tbody tr:hover, .stage-table tbody tr:hover, .beat-table tbody tr:hover { background: #fafafa; }
+
+/* Numbers that exist to be compared down a column. The sheet reached for `monospace`, which
+   resolves to a different face per OS and reads as pasted code; tabular figures are the actual
+   requirement. Real monospace stays for things that ARE codes — ids, filenames, stage names. */
+.mono, .stat-value, .credential-expiry, .reel-list td, .stage-table td { font-variant-numeric: tabular-nums; }
+.stat-value { font-family: inherit; letter-spacing: -0.01em; }
+.code-ref { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+/* For text that must reach a screen reader but not the page — a badge's status, a table's name. */
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* A row whose first cell is a real link, so the list is reachable without a mouse. */
+.row-link { color: inherit; text-decoration: none; display: block; }
+.reel-row:hover .row-link, .row-link:focus-visible { text-decoration: underline; }
+
+/* A local back-link, under the one shared nav. */
+.crumbs { margin: 0 0 18px; font-size: 0.85rem; }
+.crumbs a { color: var(--accent-ink); text-decoration: none; }
+.crumbs a:hover { text-decoration: underline; }
+
+/* ── Notices ──
+   Nine copies of `style="background:#____;padding:8px 12px;border-radius:6px;"` were spread across
+   six learning templates, in fills that did not match the badge palette this sheet already had:
+   two greens (#d1fae5, #dcfce7), two yellows (#fef9c3, #fff3cd), and red text that was sometimes
+   #991b1b and sometimes the body colour. One component, three intents. */
+.notice {
+    padding: 10px 14px;
+    border-radius: var(--radius);
+    border-left: 3px solid;
+    margin-bottom: 16px;
+    font-size: 0.9rem;
+}
+.notice--ok   { background: var(--ok-bg);     border-color: var(--ok-ink);   color: var(--ok-ink); }
+.notice--warn { background: var(--warn-bg);   border-color: var(--warn-ink); color: var(--warn-ink); }
+.notice--bad  { background: var(--danger-bg); border-color: #991b1b;         color: #991b1b; }
+
+/* learning_ready.html: pass and fail were a text glyph inside the heading, at the same weight,
+   size and colour, so the page could not be scanned for what still needs doing. */
+.check { border-left: 3px solid; padding: 10px 0 10px 14px; margin-bottom: 14px; }
+.check--done { border-color: var(--ok-ink); }
+.check--open { border-color: var(--warn-ink); background: var(--warn-bg); }
+.check h2 { margin-top: 0; }
+.check-mark { display: inline-block; width: 1.2em; font-weight: 700; }
+.check--done .check-mark::before { content: "✓"; color: var(--ok-ink); }
+.check--open .check-mark::before { content: "!"; color: var(--warn-ink); }

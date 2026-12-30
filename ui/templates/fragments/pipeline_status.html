@@ -4,6 +4,7 @@
 {% set is_final = reel_done or (status == "failed") %}
 
 <div
+  aria-busy="{{ 'false' if is_final else 'true' }}"
   {% if not is_final %}
     hx-get="{{ poll_url }}"
     hx-trigger="load delay:2s"
@@ -11,21 +12,22 @@
   {% endif %}
   class="job-status"
 >
-    <span class="badge badge-{{ status }}">{{ status }}</span>
+    <span class="badge badge-{{ status }}">{{ status|status_label }}</span>
 
     {% if job_type == "enrich" %}
-    <span class="badge badge-ok" title="Evaluating and enriching input context">context prep</span>
+    <span class="badge badge-ok">filling in background</span>
     {% elif job_type == "generate" %}
         {% set path = job.meta.path if job.meta and job.meta.path else None %}
         {% if path == "structured" %}
-        <span class="badge badge-ok" title="Structured-script path — fast (~60–120 s)">structured · {{ job.meta.stub_count if job.meta else "?" }} beats</span>
+        <span class="badge badge-ok">following your script · {{ job.meta.stub_count if job.meta else "?" }} scenes</span>
         {% elif path == "standard" %}
-        <span class="badge badge-warn" title="Standard LLM path — ~2–5 min, up to 3 retries">standard LLM</span>
+        <span class="badge badge-warn">writing the script</span>
         {% endif %}
     {% endif %}
 
     {% if status != "pending" %}
-    <div class="progress-bar">
+    <div class="progress-bar" role="progressbar"
+         aria-valuenow="{{ job.progress }}" aria-valuemin="0" aria-valuemax="100">
         <div class="progress-fill{% if status == 'running' %} progress-fill--animated{% endif %}" style="width: {{ job.progress }}%"></div>
     </div>
     <span class="progress-label">{{ job.progress }}%</span>

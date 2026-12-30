@@ -1,6 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Form
 from fastapi.responses import HTMLResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session, joinedload
 from typing import Annotated, Optional
 
@@ -14,10 +13,10 @@ from engine.analytics.reel_performance import performance_for, quality_from
 from engine.generation.estimate import estimate_generation
 from engine.render.compositor import CURATED_TEXT_COLORS
 from engine.render.tts import CURATED_EDGE_VOICES
+from api.templating import templates
 from worker.tasks.enrich_context import enrich_context
 
 router = APIRouter()
-templates = Jinja2Templates(directory="ui/templates")
 
 REEL_LIST_PAGE_SIZE = 50
 _DEFAULT_PLATFORMS = [models.CutPlatform.youtube_shorts, models.CutPlatform.instagram_reels]
@@ -249,6 +248,29 @@ def _pipeline_summary(db: Session, reel_id: int) -> dict:
     }
 
 
+def active_job_for_reel(db: Session, reel: models.Reel) -> models.Job | None:
+    """The in-flight enrich/generate Job behind a reel that is still being prepared.
+
+    `active_job_for_cut()`'s reel-level sibling, and the same gap: the whole
+    pipeline_status.html polling chain only ever lived in the DOM of the tab that submitted the
+    create form, so opening a reel from the list — or bookmarking it, or refreshing — showed a
+    frozen page for the longest operation in the product (a generate can run for minutes), with
+    every cut printing "Generate a guide first" about the guide being written right then.
+    """
+    if reel.status.value not in ("enriching", "generating"):
+        return None
+    return (
+        db.query(models.Job)
+        .filter(
+            models.Job.reel_id == reel.id,
+            models.Job.type.in_([models.JobType.enrich, models.JobType.generate]),
+            models.Job.status.in_([models.JobStatus.pending, models.JobStatus.running]),
+        )
+        .order_by(models.Job.created_at.desc(), models.Job.id.desc())
+        .first()
+    )
+
+
 def latest_failed_job_for_reel(db: Session, reel: models.Reel) -> models.Job | None:
     """`latest_failed_job_for_cut()`'s reel-level sibling (api/routers/cuts.py) — a
     `"failed"` reel (an enrich/generate job failure rolls the reel back via
@@ -296,10 +318,15 @@ def reel_detail(reel_id: int, request: Request, db: Session = Depends(get_db)):
     failed_jobs = {cut.id: latest_failed_job_for_cut(db, cut) for cut in cuts}
     # See latest_failed_job_for_reel()'s docstring — same fix, reel level.
     failed_reel_job = latest_failed_job_for_reel(db, reel)
+    # See active_job_for_reel()'s docstring — the same fix one level up, so a reel still being
+    # written shows its real progress instead of a static page.
+    reel_job = active_job_for_reel(db, reel)
     return templates.TemplateResponse(
         request, "reel.html",
         {
             "reel": reel, "cuts": cuts, "active_jobs": active_jobs,
-            "failed_jobs": failed_jobs, "failed_reel_job": failed_reel_job, **pipeline,
+            "failed_jobs": failed_jobs, "failed_reel_job": failed_reel_job,
+            "reel_job": reel_job, "poll_url": f"/api/reels/{reel.id}/active-job-fragment",
+            **pipeline,
         },
     )

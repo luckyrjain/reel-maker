@@ -289,18 +289,18 @@ def test_keys_and_backups_must_be_apart(family, parent, db_session, tmp_path, mo
 
 def test_the_screens_say_what_needs_attention(parent, db_session, clock):
     pages = "/api/learning/children", "/api/learning/backups"
-    assert "needs attention" not in parent.get(pages[0]).text  # nothing to lose yet
+    assert "a backup or a spare key is missing" not in parent.get(pages[0]).text  # nothing to lose yet
     parent.post(pages[0], data={"alias": "Asha", "confirmed": "true"})
     asha = child(db_session, "Asha")
     assert asha.key_code  # there from the start, so that the page can offer it
-    assert "needs attention" in parent.get(pages[0]).text and "There is no backup yet" in parent.get(pages[1]).text
+    assert "a backup or a spare key is missing" in parent.get(pages[0]).text and "There is no backup yet" in parent.get(pages[1]).text
     assert parent.post(pages[1]).status_code == 303
-    assert "needs attention" in parent.get(pages[0]).text and "No spare copy" in parent.get(pages[1]).text
+    assert "a backup or a spare key is missing" in parent.get(pages[0]).text and "No spare copy" in parent.get(pages[1]).text
     parent.post(f"{pages[0]}/{asha.id}/backup-key/saved", data={"code": asha.key_code})
     clock.tick(days=1)
-    assert "needs attention" not in parent.get(pages[0]).text and "No spare copy" not in parent.get(pages[1]).text
+    assert "a backup or a spare key is missing" not in parent.get(pages[0]).text and "No spare copy" not in parent.get(pages[1]).text
     clock.tick(days=1)
-    assert "needs attention" in parent.get(pages[0]).text and "The last backup is from" in parent.get(pages[1]).text
+    assert "a backup or a spare key is missing" in parent.get(pages[0]).text and "The last backup is from" in parent.get(pages[1]).text
 
 
 def test_the_scheduler_runs_it_on_a_queue_a_worker_reads(db_session, family, monkeypatch):

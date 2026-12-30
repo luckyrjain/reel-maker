@@ -5,24 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Children and devices — Reel Maker</title>
     <link rel="stylesheet" href="/static/main.css">
-    <style>main ul { padding-left: 22px; }</style>
 </head>
 <body>
-<main style="max-width:900px;">
-    <div class="page-nav"><a href="/api/learning/packages" class="back" style="margin-bottom:0;">← Learning content</a></div>
+<main class="page-prose" style="max-width:900px;">
+    {% include "fragments/nav.html" %}
+    <p class="crumbs"><a href="/api/learning/packages">&larr; Learning content</a></p>
     <h1>Children and devices</h1>
-    <p style="margin-bottom:16px;"><a href="/api/learning/backups">Backups and spare keys</a>{% if backup_late %} <strong>(needs attention)</strong>{% endif %}</p>
-    {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ error }}</p>{% endif %}
+    <p style="margin-bottom:16px;"><a href="/api/learning/backups">Backups and spare keys</a>{% if backup_late %} <strong>(a backup or a spare key is missing)</strong>{% endif %}</p>
+    {% if error %}<p role="alert" class="notice notice--bad">{{ error }}</p>{% endif %}
 
     {% for c, devices, confirm_band in children %}
     <section class="item" style="margin-bottom:24px;">
-        <h2 style="font-size:1.1rem;">{{ c.alias }}{% if c.status != "active" %} ({{ c.status }}){% endif %}{% if c.age_band != "7-9" %} (outside the age band: nothing new is served){% endif %}</h2>
+        <h2>{{ c.alias }}{% if c.status != "active" %} ({{ c.status }}){% endif %}{% if c.age_band != "7-9" %} (outside the age band: nothing new is served){% endif %}</h2>
         <p><a href="/api/learning/children/{{ c.id }}/progress">Progress and what comes next</a> · <a href="/api/learning/children/{{ c.id }}/export">Download data</a> · <a href="/api/learning/children/{{ c.id }}/delete">Delete</a></p>
         {% if confirm_band or c.age_band != "7-9" %}<form method="post" action="/api/learning/children/{{ c.id }}/age-band">
             {% if confirm_band %}<p role="status">It has been half a year. Is {{ c.alias }} still 7, 8 or 9 years old?</p>{% endif %}
             <button type="submit" name="in_band" value="true">Yes, 7 to 9</button>
             {% if confirm_band %}<button type="submit" name="in_band" value="false">No longer</button>{% endif %}</form>{% endif %}
-        {% if code_for == c.id %}<p role="status" style="background:#dcfce7;padding:8px 12px;border-radius:6px;">Code for {{ c.alias }}'s device: <strong class="mono" style="font-size:1.4rem;">{{ code }}</strong><br>It works once, for 10 minutes, and is not shown again.</p>{% endif %}
+        {% if code_for == c.id %}<p role="status" class="notice notice--ok">Code for {{ c.alias }}'s device: <strong class="mono" style="font-size:1.4rem;">{{ code }}</strong><br>It works once, for 10 minutes, and is not shown again.<br><button type="button" class="btn-save" style="margin-top:8px;" onclick="navigator.clipboard.writeText('{{ code }}')">Copy the code</button></p>{% endif %}
         {% if devices %}<ul>{% for d in devices %}
             <li><form method="post" action="/api/learning/devices/{{ d.id }}/revoke" style="display:inline;">Device connected {{ d.created_at.strftime("%d %b %Y") }}, until {{ d.expires_at.strftime("%d %b %Y") }}
                 <button type="submit">Disconnect</button></form></li>
@@ -34,9 +34,9 @@
             <input type="hidden" name="status" value="{{ "paused" if c.status == "active" else "active" }}">
             <button type="submit">{{ "Pause" if c.status == "active" else "Resume" }}</button></form>
     </section>
-    {% else %}<p class="empty-state">No children yet.</p>{% endfor %}
+    {% else %}<p class="empty-state">No children yet. Add one below to get started.</p>{% endfor %}
 
-    <h2 style="font-size:1.1rem;">Add a child</h2>
+    <h2>Add a child</h2>
     <form method="post" action="/api/learning/children">
         <label>Nickname, one word, not a full name <input name="alias" maxlength="20" required></label>
         <label class="checkbox-label"><input type="checkbox" name="confirmed" value="true" required> This child is 7, 8 or 9 years old</label>

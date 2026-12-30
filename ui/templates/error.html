@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ status_code }} — Reel Maker</title>
+    <link rel="stylesheet" href="/static/main.css">
+</head>
+<body>
+<main>
+    {% include "fragments/nav.html" %}
+    <h1>{{ heading }}</h1>
+    {% if detail %}<p class="notice notice--bad" role="alert">{{ detail }}</p>{% endif %}
+    <p class="form-hint">Nothing was changed. Use the links above, or go back in your browser.</p>
+</main>
+</body>
+</html>

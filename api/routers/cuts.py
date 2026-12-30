@@ -1,6 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from api import models
@@ -8,11 +7,11 @@ from api.db import get_db
 from api.enqueue import enqueue_job
 from api.state import CUT_TRANSITIONS, transition
 from engine.generation.guide_edit import replace_beat_vo, set_beat_field
+from api.templating import templates
 from worker.tasks.publish import publish_cut
 from worker.tasks.render import render_cut
 
 router = APIRouter()
-templates = Jinja2Templates(directory="ui/templates")
 
 
 def active_job_for_cut(db: Session, cut: models.Cut) -> models.Job | None:
@@ -95,6 +94,21 @@ def _cut_card(request: Request, cut: models.Cut, db: Session) -> HTMLResponse:
     )
 
 
+@router.get("/cuts/{cut_id}/card", response_class=HTMLResponse)
+def cut_card(cut_id: int, request: Request, db: Session = Depends(get_db)):
+    """The whole card, for a fragment that has outgrown the hole it was swapped into.
+
+    render_status.html swaps itself into `#render-section-{id}`, so when a render finishes the card
+    AROUND it is still the pre-render DOM: the badge says draft, the beats are read-only, and the
+    caption field, hashtag field, hook-variant buttons and thumbnail picker — the entire point of the
+    review stage — never appear until someone thinks to reload the page by hand.
+    """
+    cut = db.get(models.Cut, cut_id)
+    if not cut:
+        raise HTTPException(status_code=404, detail="Cut not found")
+    return _cut_card(request, cut, db)
+
+
 @router.post("/cuts/{cut_id}/render", response_class=HTMLResponse)
 def trigger_render(cut_id: int, request: Request, db: Session = Depends(get_db)):
     # FOR UPDATE: a double-click (or Retry render + Retry publish) serialises on the cut row, so the
@@ -164,10 +178,14 @@ async def update_cut(cut_id: int, request: Request, db: Session = Depends(get_db
     if cut.status.value != "in_review":
         raise HTTPException(status_code=409, detail="Can only edit cuts with status 'in_review'")
 
-    if form.get("caption", "").strip():
+    # Membership, not truthiness: `if form.get("caption", "").strip()` treated an emptied textarea as
+    # "not submitted", so deleting a bad caption returned a 200 and a card showing the old caption
+    # back — indistinguishable from the app overwriting the edit. vo_script and on_screen_text below
+    # have always tested membership, so two identical-looking fields behaved differently.
+    if "caption" in form:
         cut.caption = form["caption"].strip()
 
-    if form.get("hashtags_raw", "").strip():
+    if "hashtags_raw" in form:
         cut.hashtags = [
             t.strip().lstrip("#")
             for t in form["hashtags_raw"].split(",")
@@ -186,7 +204,10 @@ async def update_cut(cut_id: int, request: Request, db: Session = Depends(get_db
                     pass
                 else:
                     guide_changed |= set_beat_field(beats, i, "duration_s", new_duration)
-            if form.get(f"beat_{i}_visual_direction", "").strip():
+            # Also membership: visual_direction drives the footage search, and there was no way to
+            # blank a wrong one. (duration_s keeps its numeric guard — an empty number input is not
+            # a meaningful duration, and set_beat_field would have nothing to write.)
+            if f"beat_{i}_visual_direction" in form:
                 guide_changed |= set_beat_field(
                     beats, i, "visual_direction", form[f"beat_{i}_visual_direction"]
                 )
