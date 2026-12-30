@@ -129,16 +129,22 @@ def test_unmeasurable_audio_returns_first_take(tmp_path):
 # ── synthesize() network hang/failure hardening ──────────────────────────
 
 
+# What edge-tts writes: one JSON object per word, times in units of 100 ns
+_WORDS = ('{"type": "WordBoundary", "offset": 1000000, "duration": 4000000, "text": "hello"}\n'
+          '{"type": "WordBoundary", "offset": 6250000, "duration": 4000000, "text": "world"}\n')
+
+
 def test_synthesize_writes_atomically_no_tmp_file_left_behind(tmp_path):
     pytest.importorskip("edge_tts")
     provider = EdgeTTSProvider(tmp_path)
 
     class FakeCommunicate:
-        def __init__(self, text, voice, rate="+0%"):
+        def __init__(self, text, voice, rate="+0%", boundary=None):
             pass
 
-        async def save(self, path):
+        async def save(self, path, words):
             Path(path).write_bytes(b"fake-mp3")
+            Path(words).write_text(_WORDS)
 
     with patch("edge_tts.Communicate", FakeCommunicate):
         out = provider.synthesize("hello world")
@@ -159,11 +165,12 @@ def test_synthesize_cleans_up_tmp_file_when_the_final_replace_fails(tmp_path):
     provider = EdgeTTSProvider(tmp_path)
 
     class FakeCommunicate:
-        def __init__(self, text, voice, rate="+0%"):
+        def __init__(self, text, voice, rate="+0%", boundary=None):
             pass
 
-        async def save(self, path):
+        async def save(self, path, words):
             Path(path).write_bytes(b"fake-mp3")
+            Path(words).write_text(_WORDS)
 
     with patch("edge_tts.Communicate", FakeCommunicate), \
          patch("pathlib.Path.replace", side_effect=OSError("disk full")):
@@ -183,14 +190,15 @@ def test_synthesize_retries_once_after_a_timeout(tmp_path):
     attempts = []
 
     class FakeCommunicate:
-        def __init__(self, text, voice, rate="+0%"):
+        def __init__(self, text, voice, rate="+0%", boundary=None):
             pass
 
-        async def save(self, path):
+        async def save(self, path, words):
             attempts.append(1)
             if len(attempts) == 1:
                 await asyncio.sleep(1)  # exceeds SYNTH_TIMEOUT_S, forces a timeout
             Path(path).write_bytes(b"fake-mp3")
+            Path(words).write_text(_WORDS)
 
     with patch("edge_tts.Communicate", FakeCommunicate):
         out = provider.synthesize("hello world")
@@ -208,10 +216,10 @@ def test_synthesize_failed_attempt_does_not_cache_a_truncated_file(tmp_path):
     provider = EdgeTTSProvider(tmp_path)
 
     class FailingCommunicate:
-        def __init__(self, text, voice, rate="+0%"):
+        def __init__(self, text, voice, rate="+0%", boundary=None):
             pass
 
-        async def save(self, path):
+        async def save(self, path, words):
             Path(path).write_bytes(b"partial-garbage")
             raise RuntimeError("network dropped mid-write")
 
