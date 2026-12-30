@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import httpx
-from sqlalchemy import or_
+from sqlalchemy import func, or_
+from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.orm import Session
 
 from api.models import LearningChapter, LearningChild, LearningCourse, LearningLesson, LearningPackage, LearningStudio
@@ -53,7 +54,8 @@ def settings_row(db: Session) -> LearningStudio | None:
 def start(db: Session, stock: int) -> None:
     if stock not in STOCKS:
         raise PackageError("choose how many lessons should wait for you")
-    row = settings_row(db)
+    # Locked and read again: a worker may be writing down a failure at this moment.
+    row = db.get(LearningStudio, 1, with_for_update=True, populate_existing=True)
     if row is None:
         row = LearningStudio(id=1, stock=stock)
         db.add(row)
@@ -266,7 +268,7 @@ def _notice_a_dead_worker(db: Session, now) -> None:
     row = db.query(LearningStudio).filter(LearningStudio.busy_until < now).with_for_update().populate_existing().one_or_none()
     if row:
         row.busy_until = None
-        _failed(row, "The last lesson was cut off: the computer or the worker was switched off, or had no memory left.")
+        _failed(row, "The last lesson was interrupted: the computer slept, was switched off or had no memory left, or the worker was stopped.")
     db.commit()
 
 
@@ -285,12 +287,16 @@ def _step(db: Session) -> tuple[str | None, str | None]:
     row.next_try = clock.now() + RETRY_AFTER
     if chapter and chapter.skill and (cut_off := make_lesson.latest(db, chapter.skill)) and make_lesson.is_stuck(cut_off):
         chapter.tries += 1  # nobody could count this one
+        if chapter.tries >= MAX_TRIES:  # it was the last one
+            db.commit()
+            return "given up", None
     db.commit()
     try:
         if what == "plan":
             plan(db, get_enrichment_provider(), course)
         elif lesson := _lesson_for(db, course, chapter):
-            make_lesson.run(db, lesson.id, usable=_can_be_approved)
+            if not make_lesson.run(db, lesson.id, usable=_can_be_approved):
+                return "replaced", None  # the parent started it again meanwhile
             done = "made"
         db.query(kind).filter(kind.id == row_id).update({"next_try": None})
         db.commit()
@@ -300,17 +306,25 @@ def _step(db: Session) -> tuple[str | None, str | None]:
         db.rollback()
         row = db.get(kind, row_id, populate_existing=True)  # it rests, and everything else goes on
         row.next_try = clock.now() + RETRY_AFTER
-        if chapter and not _is_outage(e):
+        # A model that is too slow for this chapter only would otherwise hold up its course for good.
+        if chapter and (not _is_outage(e) or (isinstance(e, httpx.ReadTimeout) and _others_were_made(db, row.skill))):
             row.tries += 1
         db.commit()
         return "failed", make_lesson.explain(e)
 
 
+def _others_were_made(db: Session, skill: str) -> bool:
+    """Whether another lesson was finished since this one was first asked for."""
+    first = db.query(func.min(LearningLesson.created_at)).filter(LearningLesson.skill == skill).scalar()
+    return db.query(LearningLesson.id).filter(LearningLesson.skill != skill, LearningLesson.status == "ready", LearningLesson.step != "Removed",
+                                              LearningLesson.updated_at > first).first() is not None
+
+
 def _is_outage(e: Exception) -> bool:
-    """Trouble that says nothing about this chapter: a service or something on this computer is missing."""
+    """Trouble that says nothing about this chapter: a service, the database or something on this computer is missing."""
     if isinstance(e, httpx.HTTPStatusError) and e.response.status_code in (400, 413, 422):
         return False  # the service is there and refuses this text
-    return (isinstance(e, OSError | make_lesson.lesson_video.FontMissing)
+    return (isinstance(e, OSError | OperationalError | InterfaceError | make_lesson.lesson_video.FontMissing)
             or type(e).__module__.partition(".")[0] in ("httpx", "aiohttp", "edge_tts"))
 
 

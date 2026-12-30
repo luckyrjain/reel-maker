@@ -10,6 +10,7 @@ packages.py, play.py or children.py: the child's app must not be able to load it
 import hashlib
 import io
 import json
+import logging
 import re
 import zipfile
 from dataclasses import dataclass, field
@@ -27,6 +28,8 @@ from engine.generation.llm import get_enrichment_provider
 from engine.hidden_text import strip_tag_chars
 from engine.learning import clock, courses, lesson_video, packages
 from engine.learning.packages import PackageError
+
+log = logging.getLogger(__name__)
 
 VOICE, RATE = "en-IN-NeerjaNeural", "-10%"
 KINDS = {"S": "A school topic", "T": "A family topic: someone who knows it has to check it"}
@@ -108,7 +111,7 @@ def _add(db: Session, topic: str, kind: str, brief: str, level: int, chapter: Le
     if number is None:
         raise PackageError("all 9999 numbers for this kind of topic are used")
     row = LearningLesson(skill=f"{kind}{number:02}", topic=topic, brief=brief, level=level, version=0, status="queued",
-                         step="Waiting to start", updated_at=clock.now())
+                         step="Waiting to start", updated_at=(now := clock.now()), created_at=now)
     db.add(row)
     if chapter is not None:
         chapter.skill = row.skill
@@ -148,7 +151,7 @@ def change(db: Session, skill: str, note: str) -> LearningLesson:
     if newest.version >= MAX_VERSIONS:
         raise PackageError("this lesson was changed many times already: make a new one with another name")
     row = LearningLesson(skill=skill, topic=last.topic, brief=last.brief, level=last.level, note=note, version=newest.version + 1, draft=last.draft,
-                         status="queued", step="Waiting to start", updated_at=clock.now())
+                         status="queued", step="Waiting to start", updated_at=(now := clock.now()), created_at=now)
     db.add(row)
     db.commit()
     return row
@@ -561,14 +564,15 @@ def _report(codes: list[str], draft: dict, found: Findings, model: str) -> bytes
     return json.dumps({"report": "ai-check-1", "checker": model[:100], "checked_on": clock.today().isoformat(), "items": items}).encode()
 
 
-def run(db: Session, lesson_id: int, usable=lambda db, skill: None) -> None:
+def run(db: Session, lesson_id: int, usable=lambda db, skill: None) -> bool:
     """The whole job. Of two deliveries of the same message only one does the work, and a run that the parent replaced
-    after STALE can no longer write anything. `usable` may refuse the finished lesson; then nothing of it is kept."""
+    after STALE can no longer write anything. `usable` may refuse the finished lesson; then nothing of it is kept.
+    Returns whether this run made the lesson."""
     claimed = db.query(LearningLesson).filter(LearningLesson.id == lesson_id, LearningLesson.status == "queued").update(
         {"status": "working", "step": "Starting", "run": LearningLesson.run + 1, "updated_at": clock.now()}, synchronize_session=False)
     db.commit()
     if not claimed:
-        return
+        return False
     row = db.query(LearningLesson).populate_existing().filter(LearningLesson.id == lesson_id).one()
     mine = row.run
 
@@ -601,8 +605,10 @@ def run(db: Session, lesson_id: int, usable=lambda db, skill: None) -> None:
             packages.revoke(db, code, reason="other", commit=False)
         usable(db, row.skill)
         db.commit()
+        return True
     except Replaced:
         db.rollback()
+        return False
     except BaseException as e:
         db.rollback()
         try:
@@ -610,6 +616,9 @@ def run(db: Session, lesson_id: int, usable=lambda db, skill: None) -> None:
             db.commit()
         except Replaced:
             db.rollback()
+            if isinstance(e, Exception):  # nobody waits for this run any more
+                log.exception("a lesson run that was replaced ended with an error")
+                return False
         raise
 
 

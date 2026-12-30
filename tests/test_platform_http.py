@@ -1526,7 +1526,7 @@ def caller_pin_problems(sources) -> list:
 # ── PH-G1 confinement ──────────────────────────────────────────────────────────────────────────────
 
 NON_REQUEST = frozenset({
-    "QueryParams", "HTTPStatusError", "HTTPError", "TransportError", "TimeoutException", "InvalidURL",
+    "QueryParams", "HTTPStatusError", "HTTPError", "TransportError", "TimeoutException", "ReadTimeout", "InvalidURL",
     "Response", "URL", "Headers",
 })
 ALLOWED_REQUEST = frozenset({PH_PATH, LLM_PATH, SAFE_FETCH_PATH})
@@ -1652,7 +1652,7 @@ def test_ph_g1_real_tree_non_vacuity():
     assert used_outside == {
         OAUTH_PATH: ["QueryParams"],
         "engine/learning/make_lesson.py": ["HTTPError", "HTTPStatusError", "TimeoutException"],  # to explain an error, never to send
-        "engine/learning/studio.py": ["HTTPStatusError"],  # the same
+        "engine/learning/studio.py": ["HTTPStatusError", "ReadTimeout"],  # the same
         "worker/tasks/common.py": ["HTTPStatusError", "TransportError"],
     }
     for path in (YOUTUBE_PATH, INSTAGRAM_PATH, METRICS_PATH):
@@ -1674,7 +1674,7 @@ def test_ph_g1_real_tree_non_vacuity():
 _G1_HTTPX_NAMES_THAT_MUST_FIRE = [
     "Client", "AsyncClient", "request", "HTTPTransport", "Request", "stream", "get", "post", "put", "delete",
     "patch", "head", "options", "Timeout", "Limits", "MockTransport", "BaseTransport", "AsyncHTTPTransport",
-    "Proxy", "Auth", "BasicAuth", "ConnectError", "ReadTimeout", "Cookies", "codes", "something_new",
+    "Proxy", "Auth", "BasicAuth", "ConnectError", "WriteTimeout", "Cookies", "codes", "something_new",
 ]
 
 
@@ -1741,7 +1741,7 @@ def test_ph_g1_control_non_request_names_pass_in_every_form(name):
 
 
 def test_ph_g1_control_the_allowlist_is_exact():
-    assert NON_REQUEST == {"QueryParams", "HTTPStatusError", "HTTPError", "TransportError", "TimeoutException",
+    assert NON_REQUEST == {"QueryParams", "HTTPStatusError", "HTTPError", "TransportError", "TimeoutException", "ReadTimeout",
                            "InvalidURL", "Response", "URL", "Headers"}
     for banned in ("Client", "AsyncClient", "request"):
         assert banned not in NON_REQUEST

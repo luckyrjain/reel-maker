@@ -9,6 +9,7 @@ import httpx
 import pytest
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import create_engine
+from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -323,7 +324,7 @@ def test_two_workers_do_not_work_at_the_same_time_and_a_dead_one_is_replaced(db_
     clock.tick(hours=2)
     assert studio.work(db_session) == "planned"
     row = db_session.query(LearningStudio).one()
-    assert row.busy_until is None and row.failures == 1 and "cut off" in row.error
+    assert row.busy_until is None and row.failures == 1 and "interrupted" in row.error
     monkeypatch.setattr(studio, "_step", lambda db: (None, None))
     for _ in range(2):
         db_session.query(LearningStudio).update({"busy_until": K.now() + studio.BUSY})
@@ -359,6 +360,14 @@ def test_a_lesson_with_the_same_name_made_meanwhile_is_used(db_session, model, f
     assert C.chapters(db_session, course(db_session, "Boats").id)[0].skipped
 
 
+def day(db, clock, n):
+    """n steps of the beat task, and then the next day."""
+    for _ in range(n):
+        studio.work(db)
+        clock.tick(minutes=2)
+    clock.tick(hours=25)
+
+
 def only_kites(db):
     for name in ("Clouds", "Boats"):
         course(db, name).active = False
@@ -388,6 +397,8 @@ def test_three_failures_in_a_row_give_a_pause_although_more_could_be_tried(db_se
 
 @pytest.mark.parametrize("error, outage", [
     (httpx.ConnectError("no"), True), (httpx.ReadTimeout("slow"), True), (ConnectionResetError(), True), (TimeoutError(), True), (OSError(28, "disk full"), True),
+    (OperationalError("x", {}, Exception()), True), (InterfaceError("x", {}, Exception()), True), (type("NoAudio", (Exception,), {"__module__": "edge_tts.exceptions"})(), True),
+    (type("ClientError", (Exception,), {"__module__": "aiohttp.client"})(), True),
     (V.FontMissing("no fonts"), True), (P.PackageError("no usable lesson"), False), (RuntimeError("film"), False), (SoftTimeLimitExceeded(), False),
     *[(httpx.HTTPStatusError("x", request=httpx.Request("POST", "https://ai"), response=httpx.Response(code)), code not in (400, 413, 422))
       for code in (400, 401, 403, 404, 413, 422, 429, 500, 503)]])
@@ -428,6 +439,109 @@ def test_a_worker_that_is_killed_does_not_hold_up_the_rest(db_session, model, fe
     with pytest.raises(Killed):
         studio._step(db_session)
     assert chapter.tries == 1
+    clock.tick(hours=25)
+    with pytest.raises(Killed):
+        studio._step(db_session)
+    clock.tick(hours=25)
+    assert studio._step(db_session) == ("given up", None) and chapter.tries == 3  # killed three times, and not run a fourth time
+    assert studio.next_step(db_session)[2].title == "Kites 1 second" and studio.state(db_session).of(chapter) == "given up"
+
+
+@pytest.mark.parametrize("error, end", [(httpx.ReadTimeout("slow"), ("given up", "waiting")), (httpx.ConnectError("no"), ("failed", "planned"))])
+def test_a_chapter_the_model_is_too_slow_for_does_not_hold_its_course_for_good(db_session, model, few, clock, monkeypatch, error, end):
+    studio.start(db_session, 50)
+    real = M.write
+
+    def write(llm, row, tell):
+        if row.topic == "Kites 1 first":
+            raise error
+        return real(llm, row, tell)
+
+    monkeypatch.setattr(M, "write", write)
+    for _ in range(5):  # everything else is made on the first day, and nothing on the days after
+        day(db_session, clock, 12)
+    db_session.expire_all()
+    first, second = C.chapters(db_session, course(db_session, "Kites").id)
+    assert (studio.state(db_session).of(first), studio.state(db_session).of(second)) == end
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout("slow"), httpx.ConnectError("no")])
+def test_when_nothing_works_no_chapter_loses_a_try_however_often_save_is_pressed(db_session, model, few, error):
+    model(error)
+    for _ in range(4):
+        studio.start(db_session, 5)
+        steps(db_session, 8)
+    assert {c.tries for c in C.chapters(db_session)} == {0}
+
+
+def test_an_outage_after_other_lessons_were_made_uses_up_no_tries(db_session, model, few, clock):
+    studio.start(db_session, 5)
+    steps(db_session, 4)
+    clock.tick(hours=1)
+    studio.start(db_session, 50)
+    model(httpx.ReadTimeout("slow"))
+    studio.add_course(db_session, "Trains", "")
+    day(db_session, clock, 6)
+    last = db_session.query(LearningLesson).filter(LearningLesson.status == "failed").order_by(LearningLesson.id.desc()).first()
+    studio.skip(db_session, last.skill)  # a lesson that the parent removed was not made
+    for _ in range(4):
+        day(db_session, clock, 4)
+    assert {c.tries for c in C.chapters(db_session)} == {0} and studio.waiting(db_session)
+
+
+def test_how_long_a_failed_chapter_and_everything_rests(db_session, model, few, clock):
+    studio.start(db_session, 5)
+    only_kites(db_session)
+    model("no json")
+    assert steps(db_session, 2) == ["planned", "failed"]
+    clock.tick(hours=23)
+    assert studio.work(db_session) is None
+    clock.tick(hours=2)
+    assert studio.work(db_session) == "failed"
+    row = db_session.query(LearningStudio).one()
+    studio._failed(row, "x")
+    assert row.failures == 3 and K.aware(row.wait_until) - K.now() == timedelta(hours=6)
+
+
+def test_save_during_a_step_that_then_fails_still_lets_the_chapter_rest(db_session, model, few, monkeypatch):
+    studio.start(db_session, 5)
+    only_kites(db_session)
+    studio.work(db_session)
+
+    def saved_meanwhile(*a, **k):
+        studio.start(db_session, 5)
+        raise P.PackageError("no")
+
+    monkeypatch.setattr(M, "run", saved_meanwhile)
+    assert studio.work(db_session) == "failed"
+    db_session.expire_all()
+    assert C.chapters(db_session)[0].next_try is not None and studio.next_step(db_session) is None
+
+
+@pytest.mark.parametrize("ends_badly", [False, True])
+def test_a_run_that_the_parent_replaced_is_not_reported_as_made(db_session, model, few, monkeypatch, clock, ends_badly):
+    studio.start(db_session, 5)
+    only_kites(db_session)
+    studio.work(db_session)
+    db_session.query(LearningStudio).update({"failures": 2, "error": "x"})
+    db_session.commit()
+    real = M.bundle
+
+    def slow(row, *a):
+        clock.tick(minutes=66)
+        M.retry(db_session, row.skill)
+        if ends_badly:
+            raise RuntimeError("late")
+        return real(row, *a)
+
+    monkeypatch.setattr(M, "bundle", slow)
+    assert studio.work(db_session) == "replaced"
+    db_session.expire_all()
+    row = db_session.query(LearningStudio).one()
+    assert row.failures == 2 and row.error == "x" and studio.waiting(db_session) == []
+    assert C.chapters(db_session)[0].tries == 0 and db_session.query(LearningLesson).one().status == "queued"
+    lesson = db_session.query(LearningLesson).one()
+    assert M.run(db_session, lesson.id + 1) is False  # nothing to claim
 
 
 def test_an_error_that_always_comes_back_ends_after_three_tries(db_session, model, few, monkeypatch, clock):

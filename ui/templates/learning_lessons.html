@@ -22,7 +22,7 @@
         <p role="status">{% if paused %}<strong>Pausing.</strong> It tries again by itself in a few hours. To try now, press Save.
             {% elif ahead >= studio.stock %}<strong>On.</strong> {{ ahead }} lessons wait for you. More are made when you have looked at some.
             {% elif idle %}<strong>On.</strong> Nothing can be made right now. It goes on when your child is ready for a next level, or when a lesson that failed gets another try.
-            {% else %}<strong>On.</strong> Making lessons, one after the other, until {{ studio.stock }} wait for you.{% endif %}</p>
+            {% else %}<strong>On.</strong> Making lessons, one after the other, until {{ studio.stock }} wait for you. If this computer is switched off in the middle of a lesson, it goes on up to 70 minutes later.{% endif %}</p>
         {% if studio.error %}<p role="alert" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin:8px 0;">The last try did not work: {{ studio.error }}</p>{% endif %}
         {% else %}<p>The app plans the chapters of every subject below, makes them one after the other, and goes on to the next level when your child has understood one. You only look at each lesson and approve it.</p>{% endif %}
         <form method="post" action="/api/learning/studio" style="display:block;margin:12px 0 0;">
