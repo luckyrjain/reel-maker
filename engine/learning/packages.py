@@ -101,7 +101,7 @@ def validate_content(content) -> None:
         raise PackageError(f"{where}: {error.message[:200]}")
     seen = content.get("topic", "x").replace("\u200c", "").replace("\u200d", "")  # joiners that some scripts need
     if not seen.strip() or not seen.isprintable():
-        raise PackageError("topic must be a name that can be read")
+        raise PackageError("topic may use only letters, signs and ordinary spaces")
     if any(not f.startswith(f"{content['skill']}-") for f in families(content)):
         raise PackageError("family does not belong to the skill")
     if kind == "LESSON":
@@ -273,8 +273,8 @@ def _person(name: str) -> str:
 
 
 def _is_ai(name: str) -> bool:
-    name = name.casefold()
-    return name == "ai" or name.startswith("ai:")
+    """Catches a slip. A person can be called Ai, so only capitals count without the colon."""
+    return bool(re.match(r"AI\b", name)) or name.casefold() == "ai" or name.casefold().startswith("ai:")
 
 
 def may_be_released(skill: str, roles) -> bool:
@@ -292,6 +292,8 @@ def _approve(db: Session, package: LearningPackage, **fields) -> None:
     if fields["role"] in existing:
         raise PackageError(f"{short_code(package.code)} already has this approval")
     for other in existing.values():
+        if {other.role, fields["role"]} == {"educator", "elder"}:
+            continue  # a teacher may also be the one who knows the topic
         if _person(other.name) == _person(fields["name"]):  # APP-2
             raise PackageError("the parent, the AI checker and whoever else checked it must have different names")
     db.add(LearningApproval(package_code=package.code, **fields))

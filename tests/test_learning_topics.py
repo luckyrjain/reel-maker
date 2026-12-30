@@ -2,16 +2,18 @@
 The topics here are invented. A real one is private and does not belong in this repository."""
 # ruff: noqa: F811  (fixtures imported from the other learning tests)
 import re
+from datetime import timedelta
 
 import pytest
 
 from api.models import LearningApproval, LearningChild
 from engine.learning import backup as B
+from engine.learning import clock as K
 from engine.learning import evidence as E
 from engine.learning import packages as P
 from engine.learning import play, ready
 from test_child_app import KEY, clock, content, device, learn, offered, start  # noqa: F401
-from test_learning_packages import URL, _media_dir, add, ai_report, approve, bundle, check, client, lesson, ok  # noqa: F401
+from test_learning_packages import TEACHER, URL, _media_dir, add, ai_report, approve, bundle, check, client, lesson, ok  # noqa: F401
 
 TOPIC = "Kites of <b>Oz</b>"
 SHOWN = "Kites of &lt;b&gt;Oz&lt;/b&gt;"
@@ -72,7 +74,7 @@ def test_an_ai_check_does_not_replace_someone_who_knows_the_topic(client, db_ses
     code = add(db_session, kite())
     P.record_ai_check(db_session, ai_report(ok(code)))
     page = client.get(f"{URL}/{code}").text
-    assert 'name="checked_by"' in page and "Knows this topic: not yet" in page and SHOWN in page and TOPIC not in page
+    assert 'name="checked_by"' in page and "Knows this topic: not yet" in page and "Topic number: T07" in page and "an AI check is not enough" in page and SHOWN in page and TOPIC not in page
     r = client.post(f"{URL}/{code}/approvals", data={"name": "A. Parent"})
     assert r.status_code == 409 and "The name of the person who knows this topic" in r.text
     r = client.post(f"{URL}/{code}/approvals", data={"name": "A. Parent", "checked_by": "a.  parent"})
@@ -87,7 +89,7 @@ def test_an_ai_check_does_not_replace_someone_who_knows_the_topic(client, db_ses
     assert ready.released_without_teacher(db_session) == 1
 
 
-@pytest.mark.parametrize("name", ["AI: Claude", "ai:x", "AI", " ai "])
+@pytest.mark.parametrize("name", ["AI: Claude", "ai:x", "AI", " ai ", "AI (a model)", "AI : x"])
 def test_an_ai_cannot_be_named_as_the_person_who_knows(db_session, name):
     code = add(db_session, kite())
     P.record_preview(db_session, code)
@@ -224,10 +226,44 @@ def test_a_topic_that_failed_an_ai_check_in_use_has_to_be_read_again_after_a_res
     assert set(P.approvals(db_session, code)) == {"elder", "ai_failed"}
 
 
-@pytest.mark.parametrize("skill", ["T01", "T10", "T99"])
-def test_every_number_and_script_can_be_used(db_session, skill):
-    add(db_session, check(f"{skill}-F01", topic="\u092a\u0924\u0902\u0917 \u0915\u094d\u200d\u0937"))
-    assert skill in play.skill_names(db_session)
+@pytest.mark.parametrize("item", [check(), kite()])
+def test_an_approval_given_after_a_failure_survives_a_restore(db_session, item):
+    code = add(db_session, item)
+    P.record_ai_check(db_session, ai_report(ok(code, verdict="fix", notes="The hint is wrong.")))
+    approve(db_session, code)  # both have seen the failure
+    P.release(db_session, code)
+    B.lock_after_restore(db_session)
+    assert P.get_package(db_session, code).status == "approved" and "parent" in P.approvals(db_session, code)
+    P.release(db_session, code)
+    P.record_ai_check(db_session, ai_report(ok(code, verdict="fix", notes="So is the picture.")))
+    B.lock_after_restore(db_session)
+    assert P.get_package(db_session, code).status == "draft"  # nobody has read this one
+
+
+def test_a_later_pass_ends_an_earlier_failure_for_a_restore_too(db_session):
+    code = out(db_session, kite())
+    yesterday = str(K.today() - timedelta(days=1))
+    P.record_ai_check(db_session, ai_report(ok(code, verdict="fix", notes="No."), checked_on=yesterday))
+    P.record_ai_check(db_session, ai_report(ok(code)))
+    B.lock_after_restore(db_session)
+    assert P.get_package(db_session, code).status == "approved"
+
+
+def test_the_one_who_knows_may_also_be_the_teacher_and_may_be_called_ai(db_session):
+    code = add(db_session, kite())
+    P.record_preview(db_session, code)
+    P.approve_as_parent(db_session, code, name="A. Parent", checked_by="Ai Tanaka")
+    P.approve_as_educator(db_session, [code], reply=f"Approved {P.short_code(code)}", **TEACHER | {"name": "Ai Tanaka"})
+    assert set(P.approvals(db_session, code)) == {"elder", "educator", "parent"}
+    with pytest.raises(P.PackageError, match="not a teacher"):
+        P.approve_as_educator(db_session, [code], reply=f"Approved {P.short_code(code)}", **TEACHER | {"name": "AI"})
+
+
+@pytest.mark.parametrize("skill, name", [
+    ("T01", "\u092a\u0924\u0902\u0917 \u0915\u094d\u200d\u0937"), ("T10", "\u0645\u06cc\u200c\u062e"), ("T99", "Kites")])
+def test_every_number_and_script_can_be_used(db_session, skill, name):
+    add(db_session, check(f"{skill}-F01", topic=name))
+    assert play.skill_names(db_session)[skill] == name
 
 
 def test_a_topic_has_no_prerequisites():
