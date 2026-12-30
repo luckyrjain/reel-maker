@@ -179,17 +179,22 @@ def broken(**changes):
 @pytest.mark.parametrize("bad", [
     {}, {"scenes": draft()["scenes"][:3]}, draft(scenes=draft()["scenes"] * 2), draft(scenes="x"), draft(scenes=[1, 2, 3, 4]),
     draft(remember=""), draft(activity=None), draft(questions=draft()["questions"][:4]), draft(questions=None), draft(questions=[7] * 8),
-    broken(correct=0), broken(correct=4), broken(correct=True), broken(correct="one"), broken(hint="h" * 21), broken(role="OTHER"), broken(options=["a", "b"]),
+    broken(correct=0), broken(correct=4), broken(correct=True), broken(correct="one"),  broken(role="OTHER"), broken(options=["a", "b"]),
     broken(options=["a", "A", "b"]), broken(options="abc"), broken(prompt="Which is kite 2?"), broken(hint="क"), broken(hint="h" * 301),
     broken(options=[True, "a", "b"]), broken(prompt={"a": 1}),
     *(draft(scenes=draft()["scenes"][:3] + [{"say": "Hello.", "show": show}]) for show in (
-        None, {"kind": "film"}, {"kind": "big"}, {"kind": "points", "items": [{"text": "one"}]}, {"kind": "points", "items": ["a", "b"]},
+        None, {"kind": "film"}, {"kind": "big", "text": "w" * 21}, {"kind": "big"}, {"kind": "points", "items": [{"text": "one"}]}, {"kind": "points", "items": ["a", "b"]},
         {"kind": "count", "emoji": "🍎", "groups": [11]}, {"kind": "count", "emoji": "nope", "groups": [2]}, {"kind": "count", "emoji": "🍎", "groups": []},
         {"kind": "tens", "numbers": [100]}, {"kind": "tens", "numbers": [True]}, {"kind": "tens", "numbers": "12"})),
 ])
 def test_a_draft_of_the_wrong_shape_is_rejected(bad):
     with pytest.raises(M.Rejected):
         M.clean(copy.deepcopy(bad), family=False)
+
+
+@pytest.mark.parametrize("fine", [{"correct": "2"}, {"hint": "The caterpillar—sometimes green—eats leaves."}, {"explanation": "10+10+10+10+10+10+10=70"}])
+def test_a_draft_is_not_refused_for_a_trifle(fine):
+    assert M.clean(broken(**fine), family=False)["questions"][0]["correct"] == 2
 
 
 def test_only_what_was_asked_for_is_kept():
@@ -230,7 +235,9 @@ def test_text_that_cannot_be_read_aloud_in_one_go_is_rejected_before_any_recordi
     ("1,000 + 1 = 1,001", 0), ("3 x 4 = 13", 1), ("3x4=12", 0), ("10 / 2 = 4", 1), ("1/2 = 2/4", 0), ("9 = 4 + 4", 1), ("8 = 4 + 4", 0),
     ("7 ÷ 2 = 3 remainder 1", 0), ("7 ÷ 2 = 3", 1), ("0.5 + 0.5 + 1 + 1 = 3", 0), ("1" * 400 + " + 1 = 2", 0), ("3 + 4 = 5 + 1", 1),
     ("3 + 4 + 5 = 7 + 5 = 13", 1), ("2 × 3 = 3 + 3 = 7", 1), ("2 × 3 = 3 + 3 = 6", 0), ("7 ÷ 2 = 3 r1", 0), ("7 ÷ 2 = 3 R 1", 0),
-    ("7 ÷ 2 = 3, remainder 1", 0), ("7 ÷ 2 = 3 and 1 left", 0), ("5 = 5", 0), ("2 = 2 = 1 + 2", 1),
+    ("7 ÷ 2 = 3, remainder 1", 0), ("7 ÷ 2 = 3 and 1 left", 0), ("7 ÷ 2 = 3 (remainder 1)", 0),
+    ("7 ÷ 2 = 3 and 1 is left over", 0), ("7 ÷ 2 = 3, leaving 1", 0), ("7 ÷ 2 = 3 with 1 sweet left over", 0), ("7 ÷ 2 = 4 with 1 left", 1),
+    ("7 ÷ 2 = 3. One is left", 1), ("3 + 4 = 8 are left", 1), ("5 = 5", 0), ("2 = 2 = 1 + 2", 1),
 ])
 def test_sums_are_worked_out_by_code(text, wrong):
     assert len(M.wrong_sums(text)) == wrong
@@ -486,6 +493,49 @@ def test_a_number_that_came_to_nothing_can_be_used_by_an_import(db_session, mode
     assert db_session.query(LearningLesson).count() == 0
 
 
+def test_trying_again_cannot_replace_an_import(client, db_session, model):
+    M.request(db_session, topic="Kites", kind="S").status = "failed"
+    db_session.commit()
+    code = add(db_session, check("S01-F01", topic="Kites"))
+    assert client.post(f"{URL}/S01/retry").status_code == 404 and db_session.get(LearningPackage, code).status == "draft"
+
+
+@pytest.mark.parametrize("skill", [["S01"], {"a": 1}, None, 7])
+def test_a_malformed_import_is_refused_in_words(client, db_session, skill):
+    from test_learning_packages import bundle
+    M.request(db_session, topic="Kites", kind="S")
+    with pytest.raises(P.PackageError):
+        P.import_bundle(db_session, bundle(check() | {"skill": skill}))
+
+
+def test_the_second_of_two_decisions_sees_the_first(db_session, model, monkeypatch):
+    made(db_session)
+    M.change(db_session, "S01", "One").status = "failed"
+    db_session.commit()
+    real, first = M.latest, iter([M.latest(db_session, "S01")])
+    db_session.add(LearningLesson(skill="S01", topic="Kites", version=2, status="queued", updated_at=K.now()))  # the first decision
+    db_session.commit()
+    monkeypatch.setattr(M, "latest", lambda db, skill: next(first, None) or real(db, skill))
+    with pytest.raises(P.PackageError, match="cannot be started again"):
+        M.retry(db_session, "S01")
+
+
+def test_small_things_on_the_pages(client, db_session, model, clock):
+    made(db_session)
+    r = client.post(f"{URL}/S01/change", data={"note": "n" * 2001})
+    assert r.status_code == 409 and "n" * 2001 in r.text  # what was typed is not lost
+    M.change(db_session, "S01", "Easier")
+    assert "Nothing has started yet" not in client.get(f"{URL}/S01").text
+    clock.at += timedelta(minutes=3)
+    assert "Nothing has started yet" in client.get(f"{URL}/S01").text
+    clock.at += M.STALE
+    page = client.get(f"{URL}/S01").text
+    assert "Try again" in page and "Or change it" not in page and "Approve and release" in page
+    assert approve(client, name="A.\x00 Parent").status_code == 200
+    assert P.approvals(db_session, live(db_session)[0].code)["parent"].name == "A. Parent"
+    assert "Stopped half way" not in client.get(URL).text and "Try again" not in client.get(f"{URL}/S01").text
+
+
 def test_a_message_delivered_twice_makes_one_lesson(db_session, model):
     row = made(db_session)
     fake = model()
@@ -626,7 +676,10 @@ def test_things_appear_when_the_voice_names_them():
     assert V.spoken("12 - 5 = 7, a well-known sum: 2 × 3") == "12 minus 5 equals 7, a well-known sum: 2 times 3"
     for text, said in {"Can you count 1-10?": "Can you count 1 to 10?", "In 1939-1945?": "In 1939 to 1945?", "10-5 is 5": "10 minus 5 is 5",
                        "9-4": "9 minus 4", "What is 5-7?": "What is 5 minus 7?", "3 - 5 = 0": "3 minus 5 equals 0", "3 x 4": "3 times 4",
-                       "10 / 2": "10 divided by 2", "1/2": "1/2", "well-known": "well-known", "1-2 = 0": "1 minus 2 equals 0"}.items():
+                       "10 / 2": "10 divided by 2", "1/2": "1/2", "well-known": "well-known", "1-2 = 0": "1 minus 2 equals 0", "What is 3+4-5?": "What is 3 plus 4 minus 5?", "3+4-5+2 = 4": "3 plus 4 minus 5 plus 2 equals 4",
+                       "1,000 - 500 = 500": "1,000 minus 500 equals 500", "2.5 - 1.5 = 1": "2.5 minus 1.5 equals 1", "8:30-9:30": "8:30 to 9:30",
+                       "2024-25": "2024 to 25", "1-1.5 litres": "1 to 1.5 litres", "2026-12-30": "2026-12-30", "Rooms 5, 7-9": "Rooms 5, 7 to 9",
+                       "9 − 4": "9 minus 4", "1,200-1,500": "1,200 to 1,500"}.items():
         assert V.spoken(text) == said
     assert V.spoken("For ages 7-9, in 7–10 days") == "For ages 7 to 9, in 7 to 10 days"
     assert V.spoken("What is 12-5? 9-2-1 = 6") == "What is 12 minus 5? 9 minus 2 minus 1 equals 6" and V.spoken("9 − 2") == "9 minus 2"
@@ -634,6 +687,8 @@ def test_things_appear_when_the_voice_names_them():
 
 def test_captions_stay_short_and_keep_every_word():
     say = "Dr. Rao says " + "that kites go up and down " * 12 + "today. Really!"
+    words = [("Ten", 0.0), ("is", 1.0), ("10", 2.0), ("divided", 3.0), ("by", 4.0), ("1", 5.0), ("End", 6.0)]
+    assert V.captions("Ten is 10 / 1. End.", words, 9.0) == [(0.0, "Ten is 10 ÷ 1."), (6.0, "End.")]
     parts = [text for _, text in V.captions(say, [], 10.0)]
     assert " ".join(parts) == say and max(map(len, parts)) <= V.CAPTION and parts[0].startswith("Dr. Rao says") and parts[-1] == "Really!"
 

@@ -212,12 +212,11 @@ def _save(db: Session, commit: bool) -> None:
 def _names_being_made(db: Session, topics: dict, wanted: dict) -> None:
     """A lesson that is being made keeps its number too (TOP-2). One that never came to anything gives it up."""
     for row in db.query(LearningLesson).order_by(LearningLesson.id):
-        if row.skill in topics or wanted.get(row.skill, row.topic) == row.topic:
-            continue
-        if row.status in ("queued", "working"):
-            topics[row.skill] = row.topic
-        else:
-            db.delete(row)
+        if row.skill in wanted and row.skill not in topics:
+            if row.status != "failed":
+                topics[row.skill] = row.topic
+            else:
+                db.delete(row)  # also under the same name: trying it again would replace what is imported here
 
 
 def import_bundle(db: Session, data: bytes, *, commit: bool = True) -> tuple[int, int]:
@@ -229,7 +228,7 @@ def import_bundle(db: Session, data: bytes, *, commit: bool = True) -> tuple[int
         known.add(row.code)
         topics[row.skill] = row.content.get("topic")
         used_in[row.type] |= families(row.content)
-    _names_being_made(db, topics, {c.get("skill"): c.get("topic") for _, c in contents if isinstance(c, dict)})
+    _names_being_made(db, topics, {c["skill"]: c.get("topic") for _, c in contents if isinstance(c, dict) and isinstance(c.get("skill"), str)})
 
     new: dict[str, dict] = {}
     for name, content in contents:

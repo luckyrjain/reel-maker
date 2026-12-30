@@ -29,7 +29,7 @@
         <tbody>
         {% for s in subjects %}
         <tr><td><a href="/api/learning/lessons/{{ s.skill }}">{{ s.name }}</a></td>
-            <td>{% if s.lesson and s.lesson.status in ("queued", "working") %}{{ "Stopped half way" if s.stuck else s.lesson.step ~ "…" }}
+            <td>{% if s.lesson and s.lesson.status in ("queued", "working") and not (s.stuck and s.in_use) %}{{ "Stopped half way" if s.stuck else s.lesson.step ~ "…" }}
                 {% elif s.lesson and s.lesson.status == "failed" and not s.in_use %}Could not be made{% if s.waiting %}. The version before is still there{% endif %}
                 {% elif s.waiting %}<strong>Waiting for you</strong>{% if s.in_use %}, partly in use{% endif %}
                 {% else %}In use{% endif %}</td></tr>

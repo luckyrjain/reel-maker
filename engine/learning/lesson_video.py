@@ -36,16 +36,25 @@ def operators(text: str) -> str:
     return re.sub(r"(?<=\d)\s+/\s+(?=\d)", " ÷ ", re.sub(r"(?<=\d)\s*[xX*]\s*(?=\d)", " × ", text))
 
 
-def _hyphen(m: re.Match) -> str:
-    """12-5 and 12 - 5 are sums, 7-9 is a range: it goes up, and nothing says that it is a sum."""
-    numbers = re.findall(r"\d+", m[2])
-    a_sum = m[1] or m[3] or " - " in m[2] or len(numbers) > 2 or int(numbers[0][:9]) >= int(numbers[1][:9])
-    return (m[1] or "") + (" − " if a_sum else " to ").join(numbers)
+_NUMBER = r"\d+(?:,\d{3})*(?:\.\d+)?"
+_CALCULATION = re.compile(rf"(\b(?:what|how much) is\s+)?(?<!\d)(?<!\d[.,:])({_NUMBER}(?:\s*[-–−+×÷]\s*{_NUMBER})+)(?=(\s*=)?)", re.I)
+
+
+def _hyphens(m: re.Match) -> str:
+    """12-5 and 3+4-5 are sums; 7-9, 1939-1945 and 2024-25 are ranges: they go up, and nothing says that it is a sum."""
+    chain = m[2]
+    numbers = [float(n.replace(",", "")) for n in re.findall(_NUMBER, chain)]
+    if re.fullmatch(r"\d{4}-\d\d-\d\d", chain):
+        return m[0]  # a date
+    a_sum = (m[1] or m[3] or re.search(r"[−+×÷]|\s-\s", chain) or len(numbers) > 2
+             or (numbers[0] >= numbers[1] and not re.fullmatch(r"[12]\d{3}\s*[-–]\s*\d\d", chain)))
+    return (m[1] or "") + re.sub(r"\s*[-–]\s*", " − " if a_sum else " to ", chain)
 
 
 def spoken(text: str) -> str:
     """The words the voice should say for sums."""
-    text = re.sub(r"(\b(?:what|how much) is\s+)?(?<![\d.,])(\d+(?:\s*[-–]\s*\d+)+)(?=(\s*=)?)", _hyphen, operators(text), flags=re.I)
+    text = re.sub(r"(?<=\d:\d\d)\s*[-–]\s*(?=\d{1,2}:\d\d)", " to ", operators(text))
+    text = _CALCULATION.sub(_hyphens, text)
     for pattern, word in _SPOKEN:
         text = re.sub(pattern, word, text)
     return text.strip()
@@ -243,7 +252,7 @@ def appear_at(show: dict, words: list[tuple[str, float]], length: float) -> list
 def captions(say: str, words: list[tuple[str, float]], length: float) -> list[tuple[float, str]]:
     """(start, sentence). By the word times when they line up with the text, else by length."""
     sentences = [""]
-    for word in say.split():  # a long sentence comes in parts, so that the letters stay large
+    for word in operators(say).split():  # a long sentence comes in parts, so that the letters stay large
         ends = re.search(r"[.!?]$", sentences[-1]) and not re.search(r"\b(?:Dr|Mr|Mrs|Ms|St)\.$", sentences[-1])
         if sentences[-1] and (ends or len(sentences[-1]) + len(word) >= CAPTION):
             sentences.append(word)

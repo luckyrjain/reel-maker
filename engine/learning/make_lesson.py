@@ -42,9 +42,9 @@ SCENES = (4, 7)
 # What the voice and the slides can show. A model sometimes slips in other scripts or symbols.
 _READABLE = re.compile(r"[A-Za-z0-9À-ňŊ-ž .,;:!?'\"“”‘’()&%/+=×÷−–—…°½¼¾₹$<>-]+")
 _CHAIN = r"\d{1,9}(?:\s*[+\-−–×÷]\s*\d{1,9})"
-# Sides of whole numbers joined by =: not a part of a longer sum or of 2.5, and not a division with something left over.
-_SUM = re.compile(rf"(?<![\d.,/])(?<![+\-−–×÷=])(?<![+\-−–×÷=]\s){_CHAIN}*(?:\s*=\s*{_CHAIN}*)+(?!\d|[.,/]\d|\s*[+\-−–×÷=]\s*\d"
-                  r"|,?\s*(?:(?:and|with|leaving)\s+)?(?:an?\s+)?(?:remainder|rem\b|r\s*\d|\d+\s+left))", re.I)
+# Sides of whole numbers joined by =: not a part of a longer sum or of 2.5.
+_SUM = re.compile(rf"(?<![\d.,/])(?<![+\-−–×÷=])(?<![+\-−–×÷=]\s){_CHAIN}*(?:\s*=\s*{_CHAIN}*)+(?!\d|[.,/]\d|\s*[+\-−–×÷=]\s*\d)")
+_LEFT_OVER = re.compile(r"[^.!?\n]*(?:\b(?:left|leaving|leaves|remainder|remaining|remains|rem|rest)\b|\br\s*\d)", re.I)
 _ASKED_SUM = re.compile(rf"(?:what is|how much is)?\s*({_CHAIN}+)\s*(?:=\s*)?\??", re.I)
 
 
@@ -227,13 +227,13 @@ def _tidy(value):
     return {_tidy(k): _tidy(v) for k, v in value.items()} if isinstance(value, dict) else value
 
 
-def _string(value, where: str, limit: int) -> str:
+def _string(value, where: str, limit: int, on_slide: bool = False) -> str:
     if not isinstance(value, str) or not value.strip():
         raise Rejected(f"{where} is missing.")
     value = " ".join(value.split())
     if len(value) > limit:
         raise Rejected(f"{where} is too long: {len(value)} characters, the limit is {limit}.")
-    if max(map(len, value.split())) > LONGEST_WORD:
+    if on_slide and max(map(len, value.split())) > LONGEST_WORD:
         raise Rejected(f"{where} has a word that is too long for the slides.")
     odd = _READABLE.sub("", value)
     if odd:
@@ -264,7 +264,7 @@ def _show(show, where: str, family: bool) -> dict:
     if kind not in lesson_video.SHOWS:
         raise Rejected(f"{where}: \"show\" needs one of the kinds {', '.join(lesson_video.SHOWS)}.")
     if kind == "big":
-        return {"kind": kind, "text": _string(show.get("text"), where, 60), "emoji": _emoji(show.get("emoji"), family)}
+        return {"kind": kind, "text": _string(show.get("text"), where, 60, True), "emoji": _emoji(show.get("emoji"), family)}
     if kind == "tens":
         sign = "−" if show.get("sign") in ("-", "−", "–") else "+"
         return {"kind": kind, "numbers": _whole(show.get("numbers"), where, 2, 1, 99), "sign": sign}
@@ -276,7 +276,7 @@ def _show(show, where: str, family: bool) -> dict:
     items = show.get("items")
     if not isinstance(items, list) or not 2 <= len(items) <= 4 or not all(isinstance(i, dict) for i in items):
         raise Rejected(f"{where}: give 2 to 4 items.")
-    return {"kind": kind, "items": [{"text": _string(i.get("text"), where, 40), "emoji": _emoji(i.get("emoji"), family)} for i in items]}
+    return {"kind": kind, "items": [{"text": _string(i.get("text"), where, 40, True), "emoji": _emoji(i.get("emoji"), family)} for i in items]}
 
 
 def clean(data: dict, *, family: bool) -> dict:
@@ -359,10 +359,12 @@ def _value(expression: str) -> Fraction | None:
 
 
 def wrong_sums(text: str) -> list[str]:
-    wrong = []
-    for m in _SUM.finditer(lesson_video.operators(text)):
+    wrong, text = [], lesson_video.operators(text)
+    for m in _SUM.finditer(text):
         sides = m[0].split("=")
         values = [_value(side) for side in sides]
+        if "÷" in sides[0] and len(sides) == 2 and None not in values and _LEFT_OVER.match(text, m.end()):
+            values[0] = Fraction(values[0] // 1)  # 7 ÷ 2 = 3 with 1 left over
         if any(re.search(r"\d\s*[+\-−–×÷]", side) for side in sides) and (None in values or len(set(values)) > 1):
             wrong.append(m[0])
     return wrong
