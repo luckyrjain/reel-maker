@@ -14,9 +14,11 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from datetime import timedelta
+from fractions import Fraction
 from pathlib import Path
 
 import httpx
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.config import settings
@@ -29,28 +31,44 @@ from engine.learning.packages import PackageError
 VOICE, RATE = "en-IN-NeerjaNeural", "-10%"
 KINDS = {"S": "A school topic", "T": "A family topic: someone who knows it has to check it"}
 WANTED = {"ACQUIRE": 4, "TRANSFER": 2, "DELAYED": 2}   # asked for
-NEEDED = {"ACQUIRE": 3, "TRANSFER": 1, "DELAYED": 1}   # without these a child cannot get through (section 7)
 PER_VERSION = 10                 # question numbers kept for each version of a lesson
 MAX_VERSIONS = 9
 ATTEMPTS = 3
+SPOKEN = 400                     # the schema's limit for what is read aloud on one screen
 MAX_RUNTIME_S = 60 * 60          # three attempts of three calls of up to six minutes, and the video
 STALE = timedelta(seconds=MAX_RUNTIME_S + 300)
 SCENES = (4, 7)
 # What the voice and the slides can show. A model sometimes slips in other scripts or symbols.
 _READABLE = re.compile(r"[A-Za-z0-9À-ž .,;:!?'\"“”‘’()&%/+=×÷−–—…°½¼¾₹$<>-]+")
-# A whole sum of whole numbers: not the tail of 2.5 + 1, and not 3 + 4 = 4 + 3.
-_SUM = re.compile(r"(?<![\d.,/])(\d+(?:\s*[+\-−–×÷]\s*\d+)+)\s*=\s*(\d+)(?!\d|[.,/]\d|\s*[+\-−–×÷])")
-_ASKED_SUM = re.compile(r"(?:what is|how much is)?\s*(\d+(?:\s*[+\-−–×÷]\s*\d+)+)\s*(?:=\s*)?\??", re.I)
+_CHAIN = r"\d{1,9}(?:\s*[+\-−–×÷]\s*\d{1,9})"
+# Two sides of whole numbers: not a part of a longer sum or of 2.5, and not a division with a remainder.
+_SUM = re.compile(rf"(?<![\d.,/])(?<![+\-−–×÷])(?<![+\-−–×÷]\s)({_CHAIN}*)\s*=\s*({_CHAIN}*)"
+                  r"(?!\d|[.,/]\d|\s*[+\-−–×÷]\s*\d|\s*(?:remainder|rem|r)\b)", re.I)
+_ASKED_SUM = re.compile(rf"(?:what is|how much is)?\s*({_CHAIN}+)\s*(?:=\s*)?\??", re.I)
+
+
+# What PostgreSQL cannot store or a screen cannot show: control characters and halves of characters.
+_UNPRINTABLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
+# For a family topic only these drawings are used (hexadecimal, ends included): weather, plants, food, animals, buildings, things.
+_NO_PEOPLE = [tuple(int(x, 16) for x in span.split("-")) for span in (
+    "2600-2604 2614-2615 2618-2618 2693-2693 26A1-26A1 26C4-26C4 26C5-26C5 26EA-26EA 26F0-26F2 26F5-26F5 2705-2705 2728-2728 2744-2744 2764-2764 "
+    "2B50-2B50 1F300-1F319 1F31F-1F37F 1F380-1F384 1F386-1F38D 1F38F-1F393 1F3A8-1F3A8 1F3B5-1F3B7 1F3E0-1F3F0 1F3FA-1F3FA 1F400-1F43F "
+    "1F451-1F451 1F48E-1F48E 1F499-1F49C 1F4A7-1F4A7 1F4D0-1F4DA 1F4FF-1F4FF 1F514-1F514 1F525-1F525 1F54A-1F54A 1F56F-1F570 1F5FA-1F5FC "
+    "1F6A9-1F6A9 1F6D5-1F6D5 1F950-1F96F 1F980-1F9AE 1F9E1-1F9E1 1F9ED-1F9ED 1FA94-1FA94 1FAB0-1FABD 1FAD0-1FADB").split()]
 
 
 class Rejected(ValueError):
     """The draft cannot be used. The message goes back to the writer."""
 
 
+class Replaced(Exception):
+    """A later run does this work now."""
+
+
 # --- asking for a lesson ----------------------------------------------------------------------
 
 def _line(value: str, name: str, limit: int, *, required: bool = True) -> str:
-    value = strip_tag_chars(value).strip()
+    value = _UNPRINTABLE.sub("", strip_tag_chars(value)).strip()
     if (required and not value) or len(value) > limit:
         raise PackageError(f"{name} is required (up to {limit} characters)" if required else f"{name} may have up to {limit} characters")
     return value
@@ -64,6 +82,15 @@ def request(db: Session, *, topic: str, kind: str, brief: str = "") -> LearningL
     if not _READABLE.fullmatch(topic):
         raise PackageError("write the topic in English letters, so that the voice can read it")
     brief = _line(brief, "What it should teach", 2000, required=False)
+    for _ in range(5):
+        try:
+            return _add(db, topic, kind, brief)
+        except IntegrityError:
+            db.rollback()  # another request took this number at the same moment
+    raise PackageError("too much is happening at once: try again")
+
+
+def _add(db: Session, topic: str, kind: str, brief: str) -> LearningLesson:
     names = {p.skill: p.content.get("topic") for p in db.query(LearningPackage) if packages.is_own_topic(p.skill)}
     rows = db.query(LearningLesson).all()
     names |= {row.skill: row.topic for row in rows}
@@ -182,7 +209,15 @@ def _ask(llm, *messages: str) -> dict:
         raise Rejected("The answer was not one JSON object.") from e
     if not isinstance(data, dict):
         raise Rejected("The answer was not one JSON object.")
-    return data
+    return _tidy(data)
+
+
+def _tidy(value):
+    if isinstance(value, str):
+        return _UNPRINTABLE.sub("", value)
+    if isinstance(value, list):
+        return [_tidy(v) for v in value]
+    return {_tidy(k): _tidy(v) for k, v in value.items()} if isinstance(value, dict) else value
 
 
 def _string(value, where: str, limit: int) -> str:
@@ -197,18 +232,10 @@ def _string(value, where: str, limit: int) -> str:
     return value
 
 
-def _is_person(emoji: str) -> bool:
-    c = ord(emoji)
-    return (0x1F600 <= c <= 0x1F64F or 0x1F464 <= c <= 0x1F487 or 0x1F910 <= c <= 0x1F93E or 0x1F970 <= c <= 0x1F97A
-            or 0x1F9B8 <= c <= 0x1F9B9 or 0x1F9CD <= c <= 0x1F9DF or 0x1FAC3 <= c <= 0x1FAC5 or c in (
-                0x263A, 0x2639, 0x26F9, 0x1F385, 0x1F3C2, 0x1F3C3, 0x1F3C4, 0x1F3C7, 0x1F3CA, 0x1F3CB, 0x1F3CC, 0x1F46A, 0x1F574,
-                0x1F575, 0x1F57A, 0x1F6A3, 0x1F6B4, 0x1F6B5, 0x1F6B6, 0x1F6C0, 0x1F6CC, 0x1F47C, 0x1F9D1))
-
-
 def _emoji(value, family: bool) -> str | None:
     """A drawing that is missing from the font or not allowed is left out, never a reason to refuse the draft."""
     emoji = lesson_video.one_emoji(value)
-    return None if emoji is None or (family and _is_person(emoji)) else emoji
+    return None if emoji is None or (family and not any(a <= ord(emoji) <= b for a, b in _NO_PEOPLE)) else emoji
 
 
 def _whole(values, where: str, most: int, low: int, high: int) -> list[int]:
@@ -273,31 +300,36 @@ def clean(data: dict, *, family: bool) -> dict:
                    for o in options]
         if len({(o or "").casefold() for o in options}) != len(options):
             problems.append(f"{where}: two options are the same.")
-        questions.append({"role": role, "options": options, "correct": correct} | {
-            k: keep(_string, q.get(k), f"{where}, {k}", 300) for k in ("prompt", "hint", "explanation")})
+        new = {"role": role, "options": options, "correct": correct} | {
+            k: keep(_string, q.get(k), f"{where}, {k}", 300) for k in ("prompt", "hint", "explanation")}
+        if new["prompt"] and len(options) == 3 and all(options) and len(_narration(new)) > SPOKEN:
+            problems.append(f"{where}: the question and its options are too long together.")
+        questions.append(new)
     draft = {"scenes": scenes, "questions": questions, "remember": keep(_string, data.get("remember"), "remember", 300),
              "activity": keep(_string, data.get("activity"), "activity", 300)}
+    problems += [f"{k} is too long." for k in ("remember", "activity") if draft[k] and len(lesson_video.spoken(draft[k])) > SPOKEN]
     if len({(q["prompt"] or "").casefold() for q in questions}) != len(questions):
         problems.append("Two questions are the same.")
-    if _missing(questions):
-        problems.append(f"There are not enough questions: {_missing(questions)}.")
+    if missing := packages.missing_questions([q["role"] for q in questions]):
+        problems.append(f"There are not enough questions: {missing}.")
     if problems:
         raise Rejected(" ".join(problems))
     return draft
 
 
-def _missing(questions: list[dict]) -> str:
-    have = [q["role"] for q in questions]
-    return ", ".join(f"{n - have.count(role)} more {role}" for role, n in NEEDED.items() if have.count(role) < n)
+def _narration(q: dict) -> str:
+    a, b, c = q["options"]
+    end = "" if q["prompt"][-1] in ".?!" else "."
+    return lesson_video.spoken(f"{q['prompt']}{end} {a}. Or: {b}. Or: {c}.")
 
 
 # --- checking ------------------------------------------------------------------------------------------
 
-def _value(expression: str) -> float | None:
+def _value(expression: str) -> Fraction | None:
     """The value of a chain such as 3 + 4 − 2. × and ÷ go first. None for a division by zero."""
-    total, sign, term = 0.0, 1, None
+    total, sign, term = Fraction(0), 1, None
     for op, number in re.findall(r"([+\-−–×÷]?)\s*(\d+)", expression):
-        n = int(number)
+        n = Fraction(number)
         if term is None:
             term = n
         elif op == "×":
@@ -312,8 +344,14 @@ def _value(expression: str) -> float | None:
     return total + sign * (term or 0)
 
 
+def _operators(text: str) -> str:
+    """3 x 4, 3 * 4 and 10 / 2 with the signs that the rest of this file reads. 1/2 stays a fraction."""
+    return re.sub(r"(?<=\d)\s+/\s+(?=\d)", " ÷ ", re.sub(r"(?<=\d)\s*[xX*]\s*(?=\d)", " × ", text))
+
+
 def wrong_sums(text: str) -> list[str]:
-    return [m[0] for m in _SUM.finditer(text) if _value(m[1]) != int(m[2])]
+    return [m[0] for m in _SUM.finditer(_operators(text)) if re.search(r"[+\-−–×÷]", m[0]) and (
+        _value(m[1]) is None or _value(m[1]) != _value(m[2]))]
 
 
 @dataclass
@@ -348,8 +386,8 @@ def check(llm, draft: dict) -> Findings:
         right = q["options"][q["correct"] - 1]
         for bad in wrong_sums(f"{q['explanation']} \n {q['hint']}"):
             found.add(n, f"this sum is wrong: {bad}.")
-        asked = _ASKED_SUM.fullmatch(q["prompt"].strip())
-        if asked and right.isdigit() and _value(asked[1]) != int(right):
+        asked = _ASKED_SUM.fullmatch(_operators(q["prompt"]).strip())
+        if asked and re.fullmatch("[0-9]+", right) and _value(asked[1]) != int(right):
             found.add(n, f"the key says {right}, which is not the answer to {asked[1]}.")
 
     blind = [{"question": n, "prompt": q["prompt"], "options": dict(enumerate(q["options"], 1))} for n, q in enumerate(questions, 1)]
@@ -398,7 +436,8 @@ def write(llm, row: LearningLesson, tell=lambda step: None) -> tuple[dict, Findi
             feedback = f"Your last draft could not be used. {e} Write the whole lesson again and avoid this."
             continue
         good = [n for n in range(1, len(draft["questions"]) + 1) if not found.questions.get(n)]
-        enough = not _missing([draft["questions"][n - 1] for n in good])
+        enough = not packages.missing_questions([draft["questions"][n - 1]["role"] for n in good])
+        written = json.dumps(draft, ensure_ascii=False)  # with the numbers that the problems name
         if enough:
             draft["questions"] = [draft["questions"][n - 1] for n in good]
             found.answers = {i: found.answers[n] for i, n in enumerate(good, 1)}
@@ -411,7 +450,7 @@ def write(llm, row: LearningLesson, tell=lambda step: None) -> tuple[dict, Findi
         if score == (False, 0):
             break
         feedback = ("A check of your last draft found these problems:\n- " + "\n- ".join(problems)
-                    + f"\nThis was the draft:\n{json.dumps(draft, ensure_ascii=False)}\nWrite the whole lesson again with the problems solved.")
+                    + f"\nThis was the draft:\n{written}\nWrite the whole lesson again with the problems solved.")
     if best is None:
         raise PackageError(f"The AI model did not write a usable lesson in {ATTEMPTS} tries. Try again, or say more about what it should teach. "
                            f"The last problem: {str(last)[:300]}")
@@ -441,9 +480,7 @@ def bundle(row: LearningLesson, draft: dict, work: Path) -> tuple[bytes, list[st
     base = {"schema_version": 1, "skill": row.skill, "topic": row.topic}
     contents = []
     for n, q in enumerate(draft["questions"], 1):
-        a, b, c = q["options"]
-        end = "" if q["prompt"][-1] in ".?!" else "."
-        say = lesson_video.spoken(f"{q['prompt']}{end} {a}. Or: {b}. Or: {c}.")
+        say = _narration(q)
         contents.append({"type": "CHECK", **base, "role": q["role"], "family": f"{row.skill}-F{row.version * PER_VERSION + n:02}",
                          "prompt": q["prompt"], "narration": say, "media": [read_aloud(say)],
                          "options": [{"option_id": f"o{i}", "text": text, "media": []} for i, text in enumerate(q["options"], 1)],
@@ -477,16 +514,24 @@ def _report(codes: list[str], draft: dict, found: Findings, model: str) -> bytes
 
 
 def run(db: Session, lesson_id: int) -> None:
-    """The whole job. Of two deliveries of the same message only one does the work."""
+    """The whole job. Of two deliveries of the same message only one does the work, and a run that the parent replaced
+    after STALE can no longer write anything."""
     claimed = db.query(LearningLesson).filter(LearningLesson.id == lesson_id, LearningLesson.status == "queued").update(
-        {"status": "working", "step": "Starting", "updated_at": clock.now()}, synchronize_session=False)
+        {"status": "working", "step": "Starting", "run": LearningLesson.run + 1, "updated_at": clock.now()}, synchronize_session=False)
     db.commit()
     if not claimed:
         return
-    row = db.get(LearningLesson, lesson_id)
+    row = db.query(LearningLesson).populate_existing().filter(LearningLesson.id == lesson_id).one()
+    mine = row.run
+
+    def put(**values) -> None:
+        if not db.query(LearningLesson).filter(
+                LearningLesson.id == lesson_id, LearningLesson.run == mine, LearningLesson.status == "working").update(
+                values | {"updated_at": clock.now()}, synchronize_session=False):
+            raise Replaced
 
     def tell(step: str) -> None:
-        row.step, row.updated_at = step, clock.now()
+        put(step=step)
         db.commit()
 
     try:
@@ -496,19 +541,26 @@ def run(db: Session, lesson_id: int) -> None:
         work = Path(settings.asset_store_dir) / "lessons"
         work.mkdir(parents=True, exist_ok=True)
         data, codes = bundle(row, draft, work)
-        old = [p.code for p in db.query(LearningPackage).filter(
-            LearningPackage.skill == row.skill, LearningPackage.status.in_(("draft", "approved"))) if p.code not in codes]
-        packages.import_bundle(db, data)
-        packages.record_ai_check(db, _report(codes, draft, found, llm.model or "unknown model"))
-        for code in old:
-            packages.revoke(db, code, reason="other")
-        row.draft, row.status, row.step, row.updated_at = draft, "ready", "Ready for you", clock.now()
+        # Everything or nothing from here: the new version with its check, and the end of the one before (MAKE-5).
+        put(draft=draft, status="ready", step="Ready for you", error=None)
+        old = db.query(LearningPackage).filter(LearningPackage.skill == row.skill, LearningPackage.status != "revoked").order_by(
+            LearningPackage.code).with_for_update().populate_existing().all()
+        if any(p.status == "released" for p in old):
+            raise PackageError("The version before is in use now. Stop using it first, or make a new lesson with another name.")
+        packages.import_bundle(db, data, commit=False)
+        packages.record_ai_check(db, _report(codes, draft, found, llm.model or "unknown model"), commit=False)
+        for code in [p.code for p in old if p.code not in codes]:
+            packages.revoke(db, code, reason="other", commit=False)
         db.commit()
+    except Replaced:
+        db.rollback()
     except BaseException as e:
         db.rollback()
-        row = db.get(LearningLesson, lesson_id)
-        row.status, row.step, row.error, row.updated_at = "failed", "Stopped", explain(e), clock.now()
-        db.commit()
+        try:
+            put(status="failed", step="Stopped", error=_UNPRINTABLE.sub("", explain(e)))
+            db.commit()
+        except Replaced:
+            db.rollback()
         raise
 
 

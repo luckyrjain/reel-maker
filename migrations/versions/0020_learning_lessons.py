@@ -26,10 +26,12 @@ def upgrade() -> None:
         sa.Column("version", sa.Integer(), nullable=False),
         sa.Column("draft", sa.JSON()),
         sa.Column("status", sa.String(10), nullable=False),
+        sa.Column("run", sa.Integer(), nullable=False),
         sa.Column("step", sa.String(100)),
         sa.Column("error", sa.Text()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.UniqueConstraint("skill", "version"),
     )
     op.create_index("ix_kls_lesson_skill", "kls_lesson", ["skill"])
 

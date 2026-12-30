@@ -101,8 +101,8 @@ A family can add subjects of its own, such as a hobby, a language or its traditi
 - **MAKE-3** Code works out every sum of whole numbers that is written out. Then the model answers the questions without the key, and in a third call reads the whole for mistakes. The app compares the answers with the key (APP-4). The same model writes and checks, so it can miss its own mistaken beliefs: the parent is the real check.
 - **MAKE-4** A draft with problems is written again, three times at most. A question with a problem is left out while enough others remain. What is still wrong after that is shown to the parent and cannot be released on an AI check.
 - **MAKE-5** "Make it again with this change" makes a new version, with codes of its own, and revokes the one before when the new one is there. If it fails, the version before stays. A lesson in use is not changed: it is stopped, or a new one is made.
-- **MAKE-6** One page shows everything of a lesson that is not revoked, and one approval covers exactly that: if anything came or changed since the page was opened, nothing is approved. Release then follows APP-1 and TOP-3 item by item, and the page says which items are not in use and why.
-- **MAKE-7** The work is a row in `kls_lesson`, not backed up: what it made is. A run that was cut off can be started again after 65 minutes.
+- **MAKE-6** One page shows everything of a lesson that is not revoked, and one approval covers exactly that: if anything came or changed since the page was opened, nothing is approved. Items that may not be released (APP-1, TOP-3) are left out and named. If the lesson itself is one of them, or too few questions would remain, nothing is approved or released, and the parent can ask for a change.
+- **MAKE-7** The work is a row in `kls_lesson`, not backed up: what it made is. A run that was cut off can be started again after 65 minutes; the old run can then no longer write. A new version, its check and the end of the version before are saved together or not at all.
 
 ## 6. Sessions and questions
 

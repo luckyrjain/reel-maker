@@ -252,13 +252,10 @@ def approve_lesson(skill: str, request: Request, shown: str = Form(""), name: st
     lesson = make_lesson.latest(db, skill)
     if lesson is not None and lesson.status in ("queued", "working") and not make_lesson.is_stuck(lesson):
         return _lesson_page(request, db, skill, error="A new version is being made: wait for it, then approve that one.", status_code=409)
-    result, page = _on_lesson(request, db, skill, lambda: packages.approve_and_release(
+    left_out, page = _on_lesson(request, db, skill, lambda: packages.approve_and_release(
         db, skill, shown=shown, name=name, checked_by=checked_by))
     if page:
         return page
-    in_use, problems = result
-    if problems:
-        return _lesson_page(request, db, skill, status_code=409, error="Some of it is not in use: " + " ".join(problems))
     told = []
     for child in db.query(LearningChild).filter(LearningChild.status == "active").order_by(LearningChild.id).all() if first else []:
         try:
@@ -267,7 +264,9 @@ def approve_lesson(skill: str, request: Request, shown: str = Form(""), name: st
             told.append(child.alias)
         except (LookupError, IndexError):
             db.rollback()  # finished it already, or nothing of it can come next
-    return _lesson_page(request, db, skill, message="In use now." + (f" It comes first for {' and '.join(told)}." if told else ""))
+    return _lesson_page(request, db, skill, message="In use now." + (
+        f" It comes first for {' and '.join(told)}." if told else "") + (
+        f" Left out, because it has not passed a check: {', '.join(left_out)}." if left_out else ""))
 
 
 @router.get("/ready", response_class=HTMLResponse)

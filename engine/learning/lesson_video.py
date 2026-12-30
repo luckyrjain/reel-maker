@@ -22,7 +22,9 @@ SHOWS = ("points", "steps", "big", "count", "tens")
 _FONTS = Path("/usr/share/fonts/truetype")
 _EMOJI = _FONTS / "noto/NotoColorEmoji.ttf"
 _EMOJI_PX = 109  # the one size this font has
-_SPOKEN = ((r"(?<=\d)\s*[-–−]\s*(?=\d)", " minus "), (r"\s−\s", " minus "), (r"\s*\+\s*", " plus "), (r"\s*×\s*", " times "),
+# A hyphen between numbers is a minus in "12 - 5" and "12-5 = 7", and "to" in "aged 7-9".
+_SPOKEN = ((r"(?<=\d)\s*−\s*(?=\d)|(?<=\d) - (?=\d)|\s−\s", " minus "),
+           (r"(?<=\d)\s*[-–]\s*(?=\d+(?:\s*[-–+×÷]\s*\d+)*\s*[=?])", " minus "), (r"(?<=\d)\s*[-–]\s*(?=\d)", " to "), (r"\s*\+\s*", " plus "), (r"\s*×\s*", " times "),
            (r"\s*÷\s*", " divided by "), (r"\s*=\s*", " equals "))
 
 

@@ -19,8 +19,8 @@ from sqlalchemy.orm import sessionmaker
 
 from api.db import get_db
 from api.main import app as operator_app
-from api.models import Base, LearningApproval, LearningChild, LearningDevice, LearningEvent, LearningPackage, \
-    LearningPairingCode, LearningShown
+from api.models import Base, LearningApproval, LearningChild, LearningDevice, LearningEvent, LearningLesson, \
+    LearningPackage, LearningPairingCode, LearningShown
 from engine.learning import backup as B
 from engine.learning import children as C
 from engine.learning import clock as K
@@ -357,6 +357,12 @@ def test_a_sql_null_stays_null(family, db_session, empty):
     B.restore(empty, B.back_up(db_session))
     assert empty.query(LearningShown).filter(LearningShown.family.is_(None)).count() == 2
     assert empty.connection().exec_driver_sql("select count(*) from kls_shown where option_order is null").scalar() == 2
+
+
+def test_a_request_for_a_lesson_does_not_stop_a_restore(family, db_session, empty):
+    empty.add(LearningLesson(skill="S01", topic="Kites", version=0, status="failed", updated_at=K.now()))
+    empty.commit()
+    assert B.restore(empty, B.back_up(db_session))[0] == 2
 
 
 def test_restore_refuses_a_database_that_is_in_use(family, db_session):

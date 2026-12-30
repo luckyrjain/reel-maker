@@ -17,7 +17,7 @@ from engine.learning import lesson_video as V
 from engine.learning import make_lesson as M
 from engine.learning import packages as P
 from test_child_app import clock, device, offered  # noqa: F401
-from test_learning_packages import MP4_BYTES, _media_dir, add, check, client  # noqa: F401
+from test_learning_packages import MP4_BYTES, TEACHER, _media_dir, add, check, client  # noqa: F401
 from worker.tasks import learning_lesson
 
 URL = "/api/learning/lessons"
@@ -200,7 +200,8 @@ def test_only_what_was_asked_for_is_kept():
     assert clean["questions"][0]["options"] == ["1", "2", "3"]
 
 
-@pytest.mark.parametrize("person", ["👩", "👶", "🧘", "😀", "🧑", "🏃", "🎅", "🧙", "🫅", "🤱", "👨\u200d👩\u200d👧"])
+@pytest.mark.parametrize("person", ["👩", "👶", "🧘", "😀", "🧑", "🏃", "🎅", "🧙", "🫅", "🤱", "👨\u200d👩\u200d👧", "🛐", "🫂", "💏",
+                                    "💑", "⛷", "🎎", "🗣", "🫠", "🚼", "🚻", "🗽", "🌞", "🌚"])
 def test_no_person_is_drawn_for_a_family_topic(person):
     d = draft()
     d["scenes"][0]["show"]["emoji"] = person
@@ -209,12 +210,25 @@ def test_no_person_is_drawn_for_a_family_topic(person):
     assert M.clean(d, family=True)["scenes"][0]["show"]["emoji"] == "🪷"
 
 
+def test_no_drawing_allowed_for_a_family_topic_shows_a_person():
+    import unicodedata
+    names = [unicodedata.name(chr(c), "") for a, b in M._NO_PEOPLE for c in range(a, b + 1)]
+    people = "MAN|WOMAN|PERSON|BOY|GIRL|BABY(?! BOTTLE| CHICK)|PEOPLE|WITH FACE|DOLL|SANTA|CHRISTMAS FATHER|SURFER|RUNNER|LIBERTY|WORSHIP|MOON FACE|SKIER"
+    assert [n for n in names if re.search(rf"\b({people})\b", n)] == []
+
+
+def test_text_that_cannot_be_read_aloud_in_one_go_is_rejected_before_any_recording():
+    with pytest.raises(M.Rejected, match="too long together"):
+        M.clean(broken(prompt="a " * 140 + "?", options=["b " * 45, "c " * 45, "d " * 45]), family=False)
+
+
 # --- MAKE-3: the checks --------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("text, wrong", [
     ("3 + 4 = 7", 0), ("3 + 4 = 8", 1), ("12 − 5 = 7 and 12 - 5 = 6", 1), ("2 + 3 × 4 = 14", 0), ("2 + 3 × 4 = 20", 1), ("20 ÷ 5 = 4", 0),
     ("20 − 5 − 5 = 10", 0), ("7 ÷ 0 = 0", 1), ("2.5 + 1 = 3.5", 0), ("3 + 4 = 4 + 3", 0), ("3 + 4 = 7.", 0), ("10 + 2 = 1", 1), ("no sums", 0),
-    ("1,000 + 1 = 1,001", 0),
+    ("1,000 + 1 = 1,001", 0), ("3 x 4 = 13", 1), ("3x4=12", 0), ("10 / 2 = 4", 1), ("1/2 = 2/4", 0), ("9 = 4 + 4", 1), ("8 = 4 + 4", 0),
+    ("7 ÷ 2 = 3 remainder 1", 0), ("7 ÷ 2 = 3", 1), ("0.5 + 0.5 + 1 + 1 = 3", 0), ("1" * 400 + " + 1 = 2", 0), ("3 + 4 = 5 + 1", 1),
 ])
 def test_sums_are_worked_out_by_code(text, wrong):
     assert len(M.wrong_sums(text)) == wrong
@@ -236,16 +250,17 @@ def test_a_question_the_checker_answers_differently_is_left_out(db_session, mode
 
 
 def test_problems_go_back_to_the_writer_and_what_stays_is_shown_to_the_parent(client, db_session, model):
-    fake = model(problems=[(None, "Kites are not alive."), (99, "Odd number.")])
+    fake = model(problems=[(None, "Kites are not alive."), (99, "Odd number."), (2, "Two is odd.")])
     made(db_session)
     assert fake.kinds().count("You wri") == 3
-    assert "Kites are not alive." in fake.asked[3][-1]["content"]
+    again = fake.asked[3][-1]["content"]
+    assert "Kites are not alive." in again and "Question 2: Two is odd." in again and "Which is kite 2?" in again  # it can see question 2
     page = client.get(f"{URL}/S01").text
     assert "The AI check did not pass this: " in page and "Kites are not alive." in page
     r = approve(client)
-    assert r.status_code == 409 and "Some of it is not in use: The lesson:" in r.text
-    lesson = next(p for p in live(db_session) if p.type == "LESSON")
-    assert lesson.status != "released"
+    assert r.status_code == 409 and "Nothing is in use yet" in r.text and "the lesson itself" in r.text and "Make it again" in r.text
+    assert {p.status for p in live(db_session)} == {"draft"}  # questions without their lesson would lead nowhere
+    assert not any("parent" in P.approvals(db_session, p.code) for p in live(db_session))
 
 
 def test_a_draft_that_cannot_be_used_is_written_again_with_the_reason(db_session, model):
@@ -334,6 +349,36 @@ def test_what_came_after_the_page_was_opened_is_not_approved(client, db_session,
     assert not any(p.status == "released" for p in live(db_session)) and "parent" not in P.approvals(db_session, late)
 
 
+def test_a_late_note_on_one_item_stops_the_whole_approval(client, db_session, model):
+    made(db_session)
+    shown = re.search(r'name="shown" value="(\w+)"', client.get(f"{URL}/S01").text)[1]
+    last = live(db_session)[-1]
+    last.previewed_at = None  # what a new AI note does
+    db_session.commit()
+    r = client.post(f"{URL}/S01/approve", data={"shown": shown, "name": "A. Parent"})
+    assert r.status_code == 409 and not any("parent" in P.approvals(db_session, p.code) for p in live(db_session))
+
+
+def failed(db, *places):
+    """The AI check of these questions did not pass."""
+    items = [{"code": live(db)[n].code, "verdict": "fix", "answer": None, "notes": "Odd."} for n in places]
+    P.record_ai_check(db, json.dumps({"report": "ai-check-1", "checker": "m", "checked_on": K.today().isoformat(), "items": items}).encode())
+
+
+def test_a_question_that_did_not_pass_is_left_out_if_enough_remain(client, db_session, model):
+    made(db_session)
+    failed(db_session, 1)
+    r = approve(client)
+    assert r.status_code == 200 and "Left out, because it has not passed a check: &#34;Which is kite 1?&#34;" in r.text
+    assert [p.status for p in live(db_session)] == ["released", "draft"] + ["released"] * 7
+
+
+def test_nothing_is_released_if_too_few_questions_remain(client, db_session, model):
+    made(db_session)
+    failed(db_session, 1, 2)
+    assert approve(client).status_code == 409 and {p.status for p in live(db_session)} == {"draft"}
+
+
 def test_approving_twice_does_no_harm(client, db_session, model):
     made(db_session)
     shown = re.search(r'name="shown" value="(\w+)"', client.get(f"{URL}/S01").text)[1]
@@ -347,7 +392,9 @@ def test_an_imported_lesson_uses_the_same_page(client, db_session):
     page = client.get(f"{URL}/M03").text
     assert "Nobody has checked this yet" in page
     assert approve(client, "M03").status_code == 409  # no teacher and no AI check
-    assert db_session.get(LearningPackage, code).status != "released" and "parent" in P.approvals(db_session, code)
+    assert db_session.get(LearningPackage, code).status == "draft"
+    P.approve_as_educator(db_session, [code], **TEACHER, reply=P.pack_code([code]))
+    assert approve(client, "M03").status_code == 200 and db_session.get(LearningPackage, code).status == "released"
 
 
 # --- when things stop --------------------------------------------------------------------------------------------------------
@@ -371,6 +418,71 @@ def test_a_run_that_was_cut_off_can_be_started_again(client, db_session, model, 
     assert client.post(f"{URL}/S01/retry").status_code == 303
     assert row.status == "ready"
     assert client.post(f"{URL}/S01/retry").status_code == 409
+
+
+def test_a_run_that_was_replaced_writes_nothing_more(db_session, model, clock, monkeypatch):
+    row = M.request(db_session, topic="Kites", kind="S")
+    first = iter([True])
+
+    def slow(*args):  # while the first run films, the parent starts it again and that run finishes
+        if next(first, False):
+            clock.at += M.STALE + timedelta(seconds=1)
+            M.retry(db_session, "S01")
+            M.run(db_session, row.id)
+        return real(*args)
+
+    real = M.bundle
+    monkeypatch.setattr(M, "bundle", slow)
+    M.run(db_session, row.id)
+    assert (row.status, row.run) == ("ready", 2) and len(db_session.query(LearningPackage).all()) == 9
+
+
+@pytest.mark.parametrize("step", ["record_ai_check", "revoke"])
+def test_a_failure_at_the_very_end_leaves_the_version_before(client, db_session, model, monkeypatch, step):
+    made(db_session)
+    old = {p.code for p in live(db_session)}
+    M.change(db_session, "S01", "Easier")
+    with monkeypatch.context() as m, pytest.raises(RuntimeError):
+        m.setattr(P, step, lambda *a, **k: (_ for _ in ()).throw(RuntimeError("cut")))
+        M.run(db_session, M.latest(db_session, "S01").id)
+    assert {p.code for p in live(db_session)} == old and M.latest(db_session, "S01").status == "failed"
+    assert approve(client).status_code == 200
+
+
+def test_a_version_put_in_use_meanwhile_is_not_replaced(client, db_session, model):
+    made(db_session)
+    M.change(db_session, "S01", "Easier")
+    for p in live(db_session):
+        P.record_preview(db_session, p.code)
+        P.approve_as_parent(db_session, p.code, name="A. Parent")
+        P.release(db_session, p.code)
+    with pytest.raises(P.PackageError, match="in use now"):
+        M.run(db_session, M.latest(db_session, "S01").id)
+    assert len(live(db_session)) == 9 and {p.status for p in live(db_session)} == {"released"}
+
+
+def test_two_requests_at_once_get_two_numbers(db_session, monkeypatch):
+    real, taken = M._add, iter([True])
+
+    def add_late(db, topic, kind, brief):
+        if next(taken, False):  # the number was free when it was looked up, and another request took it
+            real(db, "Boats", kind, "")
+            db.add(LearningLesson(skill="S01", topic=topic, version=0, status="queued", updated_at=K.now()))
+            db.commit()
+        return real(db, topic, kind, brief)
+
+    monkeypatch.setattr(M, "_add", add_late)
+    assert M.request(db_session, topic="Kites", kind="S").skill == "S02"
+
+
+def test_characters_a_database_refuses_never_reach_it(client, db_session, model):
+    row = M.request(db_session, topic="Ki\x00tes", kind="S", brief="wi\x00nd")
+    assert (row.topic, row.brief) == ("Kites", "wind")
+    fake = model(problems=[(1, "bad \x00 \ud83e key")])
+    M.run(db_session, row.id)
+    text = json.dumps([p.content for p in live(db_session)] + [row.draft], ensure_ascii=False)
+    assert row.status == "ready" and not re.search(r"[\x00\ud800-\udfff]", text) and len(fake.asked) == 3
+    assert M._tidy({"a": ["x\x00\ud83e", 1, None]}) == {"a": ["x", 1, None]}
 
 
 def test_no_worker_is_said_at_once(client, db_session, monkeypatch):
@@ -417,6 +529,8 @@ def test_things_appear_when_the_voice_names_them():
     assert V.appear_at(show, words, 6.0) == [0.0, 2.0, 4.0]  # the last is never named: evenly spread
     assert V.captions("One two. Three!", [("One", 0.0), ("two", 0.4), ("Three", 1.0)], 2.0) == [(0.0, "One two."), (1.0, "Three!")]
     assert V.spoken("12 - 5 = 7, a well-known sum: 2 × 3") == "12 minus 5 equals 7, a well-known sum: 2 times 3"
+    assert V.spoken("For ages 7-9, in 7–10 days") == "For ages 7 to 9, in 7 to 10 days"
+    assert V.spoken("What is 12-5? 9-2-1 = 6") == "What is 12 minus 5? 9 minus 2 minus 1 equals 6" and V.spoken("9 − 2") == "9 minus 2"
 
 
 @pytest.mark.parametrize("value, drawn", [("🦋", "🦋"), ("☀️", "☀"), ("A", None), ("🦋🦋", None), ("", None), (None, None), (7, None)])

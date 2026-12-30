@@ -31,7 +31,8 @@
     {% if given.ai_failed %}<p role="note" class="{{ 'warn' if 'ai_check' in given else 'bad' }}">{{ "An earlier AI check did not pass this" if "ai_check" in given else "The AI check did not pass this" }}: {{ given.ai_failed.reply }}</p>{% endif %}
     {% if given.ai_check and given.ai_check.reply %}<p role="note" class="warn">The AI check asks you to look at this: {{ given.ai_check.reply }}</p>{% endif %}
     {% if not given.ai_check and not given.ai_failed and not given.educator and not given.elder %}<p role="note" class="warn">Nobody has checked this yet.</p>{% endif %}
-    {% if p.status == "released" %}<p class="form-hint">In use. <a href="/api/learning/packages/{{ p.code }}">Stop using it</a></p>{% endif %}
+    {% if p.status == "released" %}<p class="form-hint">In use. <a href="/api/learning/packages/{{ p.code }}">Stop using it</a></p>
+    {% elif given.ai_failed %}<p class="form-hint"><a href="/api/learning/packages/{{ p.code }}">Open this item alone</a>, for example to remove it</p>{% endif %}
     {% endfor %}
 
     {% if waiting %}

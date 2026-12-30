@@ -61,6 +61,10 @@ def short_code(code: str) -> str:
     return code[:SHORT_CODE_LENGTH]
 
 
+# Without these a child cannot get through a subject (section 7).
+NEEDED = {"ACQUIRE": 3, "TRANSFER": 1, "DELAYED": 1}
+
+
 def is_own_topic(skill: str) -> bool:
     """TOP-1: a subject added by the parent. Its name comes with the content; the app knows none of them."""
     return skill[0] in "ST"
@@ -200,7 +204,12 @@ def _read_bundle(data: bytes) -> tuple[list[tuple[str, dict]], dict[str, bytes]]
     return contents, media
 
 
-def import_bundle(db: Session, data: bytes) -> tuple[int, int]:
+def _save(db: Session, commit: bool) -> None:
+    """With commit=False the caller does several steps and saves them together."""
+    db.commit() if commit else db.flush()
+
+
+def import_bundle(db: Session, data: bytes, *, commit: bool = True) -> tuple[int, int]:
     """Import every package in the bundle, or none. Returns (added, already present)."""
     contents, media = _read_bundle(data)
     used_in = {"LESSON": set(), "CHECK": set()}
@@ -241,7 +250,7 @@ def import_bundle(db: Session, data: bytes) -> tuple[int, int]:
             code=code, type=content["type"], skill=content["skill"], role=content.get("role"),
             family=content.get("family"), theme=content.get("theme"), content=content, status="draft",
         ))
-    db.commit()
+    _save(db, commit)
     return len(new), len({version_code(c) for _, c in contents}) - len(new)
 
 
@@ -375,7 +384,7 @@ def _read_ai_report(data: bytes) -> tuple[str, date, dict[str, tuple]]:
     return _clean(checker.strip().removeprefix("AI:"), "The checker's name", 150), on, rows
 
 
-def record_ai_check(db: Session, data: bytes) -> AiCheckResult:
+def record_ai_check(db: Session, data: bytes, *, commit: bool = True) -> AiCheckResult:
     """Record an AI checker's report (APP-4): `ai_check` for what passed, `ai_failed` for what did not.
 
     The app compares the checker's answers with the key itself, so a question it answered differently
@@ -429,7 +438,7 @@ def record_ai_check(db: Session, data: bytes) -> AiCheckResult:
             in_use = " It is in use now: open it, and revoke it if this is right." if package.status == "released" else ""
             than = f" This is from {on}, before the check on record." if older else ""
             result.failed.append(f"{package.skill} {package.family or 'lesson'} ({short_code(code)}): {problem}{than}{in_use}")
-    db.commit()
+    _save(db, commit)
     result.failed.sort()
     return result
 
@@ -450,7 +459,7 @@ def _parent_must_look_again(db: Session, package: LearningPackage, given: Learni
     return given is not None
 
 
-def approve_as_parent(db: Session, code: str, *, name: str, checked_by: str = "") -> None:
+def approve_as_parent(db: Session, code: str, *, name: str, checked_by: str = "", commit: bool = True) -> None:
     package = get_package(db, code, lock=True)
     if package.previewed_at is None:
         raise PackageError("check this preview before approving: it is new to you, or an AI check has added something to it")  # APP-3
@@ -461,34 +470,45 @@ def approve_as_parent(db: Session, code: str, *, name: str, checked_by: str = ""
         _approve(db, package, role="elder", name=checked_by, approved_on=clock.today())
         db.flush()
     _approve(db, package, role="parent", name=_clean(name, "Your name", 200), approved_on=clock.today())
-    db.commit()
+    _save(db, commit)
 
 
 def of_skill(db: Session, skill: str) -> list[LearningPackage]:
-    """What the page of one subject shows: everything not revoked, without versions that a later one replaced."""
+    """What the page of one subject shows: everything not revoked, without versions that a later one
+    replaced. What children use now is never hidden."""
     rows = [p for p in in_order(db) if p.skill == skill and p.status != "revoked"]
     older = older_versions(rows)
-    return [p for p in rows if p.code not in older]
+    return [p for p in rows if p.status == "released" or p.code not in older]
 
 
-def approve_and_release(db: Session, skill: str, *, shown: str, name: str, checked_by: str = "") -> tuple[int, list[str]]:
-    """MAKE-6. One decision about one page: `shown` is the pack code of exactly what was on it, so that nothing that
-    came later is approved unseen. Returns how many are now in use, and one sentence for each that is not."""
+def missing_questions(roles: list[str]) -> str:
+    """What is still needed for a child to get through a subject (section 7), in words. Empty if nothing is."""
+    return ", ".join(f"{n - roles.count(role)} more {role}" for role, n in NEEDED.items() if roles.count(role) < n)
+
+
+def approve_and_release(db: Session, skill: str, *, shown: str, name: str, checked_by: str = "") -> list[str]:
+    """MAKE-6. One decision about one page, all or nothing: `shown` is the pack code of exactly what was on it. Items that
+    may not be released are left out if a child can do without them; otherwise nothing changes. Returns what was left out."""
+    for code in sorted(p.code for p in of_skill(db, skill)):
+        get_package(db, code, lock=True)
     rows = of_skill(db, skill)
-    if shown != pack_code([p.code for p in rows]):
+    if shown != pack_code([p.code for p in rows]) or any(p.status != "released" and p.previewed_at is None for p in rows):
         raise PackageError("this lesson has changed since you opened the page: please look at it again")
+    out, left = [], []
     for p in rows:
+        mine = {"parent", "elder"} if is_family_topic(skill) else {"parent"}
+        (out if p.status == "released" or may_be_released(skill, {*approvals(db, p.code), *mine}) else left).append(p)
+    named = [f"\"{p.content['prompt']}\"" if p.type == "CHECK" else "the lesson itself" for p in left]
+    needed = not missing_questions([p.role for p in rows]) and missing_questions([p.role for p in out])
+    if not out or needed or any(p.type == "LESSON" for p in left):
+        raise PackageError("nothing is in use yet, because this has not passed a check: " + ", ".join(named))
+    for p in out:
         if p.status == "draft" and "parent" not in approvals(db, p.code):
-            approve_as_parent(db, p.code, name=name, checked_by=checked_by)
-    problems = []
-    for code in [p.code for p in rows if p.status != "released"]:
-        try:
-            release(db, code)
-        except PackageError as e:
-            db.rollback()
-            p = get_package(db, code)
-            problems.append(f"{p.family or 'The lesson'}: {e}.")
-    return sum(p.status == "released" for p in of_skill(db, skill)), problems
+            approve_as_parent(db, p.code, name=name, checked_by=checked_by, commit=False)
+        if p.status != "released":
+            release(db, p.code, commit=False)
+    db.commit()
+    return named
 
 
 def needs_someone_who_knows(db: Session, package: LearningPackage) -> bool:
@@ -516,7 +536,7 @@ def waiting_for_parent(db: Session, *, after: str = "") -> list[str]:
     return [p.code for p in rows[start:] + rows[:start] if p.status == "draft" and "parent" not in approvals(db, p.code)]
 
 
-def release(db: Session, code: str) -> None:
+def release(db: Session, code: str, *, commit: bool = True) -> None:
     package = get_package(db, code, lock=True)
     if not may_be_released(package.skill, approvals(db, code)):  # APP-1, checked again and not inferred from the status
         who = "someone who knows the topic" if is_family_topic(package.skill) else "a teacher or an AI check"
@@ -532,10 +552,10 @@ def release(db: Session, code: str) -> None:
     if same.first():
         raise PackageError("another version is already released: revoke it first")
     transition(package, "released", PACKAGE_TRANSITIONS)
-    db.commit()
+    _save(db, commit)
 
 
-def revoke(db: Session, code: str, *, reason: str) -> None:
+def revoke(db: Session, code: str, *, reason: str, commit: bool = True) -> None:
     if reason not in REVOKE_REASONS:
         raise PackageError("choose a reason")
     package = get_package(db, code, lock=True)
@@ -543,7 +563,7 @@ def revoke(db: Session, code: str, *, reason: str) -> None:
         raise PackageError("this package is already revoked")
     transition(package, "revoked", PACKAGE_TRANSITIONS)
     package.revoked_reason, package.revoked_at = reason, clock.now()
-    db.commit()
+    _save(db, commit)
 
 
 def servable_package(db: Session, code: str) -> LearningPackage:

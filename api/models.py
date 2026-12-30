@@ -343,6 +343,7 @@ class LearningPackage(Base):
 class LearningLesson(Base):
     """One attempt to make a lesson from a topic (engine/learning/make_lesson.py). Not backed up: what it made is."""
     __tablename__ = "kls_lesson"
+    __table_args__ = (UniqueConstraint("skill", "version"),)  # two requests at once cannot share a number
 
     id = Column(Integer, primary_key=True)
     skill = Column(String(10), nullable=False, index=True)   # S01 to S99, T01 to T99
@@ -352,6 +353,7 @@ class LearningLesson(Base):
     version = Column(Integer, nullable=False, default=0)
     draft = Column(JSON(none_as_null=True))                  # as the writer made it; the version before, until this one is ready
     status = Column(String(10), nullable=False)              # queued | working | ready | failed
+    run = Column(Integer, nullable=False, default=0)         # a run that was replaced by a later one may not write
     step = Column(String(100))
     error = Column(Text)
     updated_at = Column(DateTime(timezone=True), nullable=False)
