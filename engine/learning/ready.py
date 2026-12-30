@@ -73,7 +73,9 @@ def report(db: Session) -> list[Check]:
         Check("Every released item can be heard and its files are intact",
               _files(released) if released else ["Nothing is released yet."]),
         Check("Backups work and the spare keys are stored", _backups(db)),
-        Check("Tablets have an address to use", [] if settings.learning_child_host.lower() != "localhost" else [
-            "Set LEARNING_CHILD_HOST in .env to the name the tablet will use for this computer."]),
+        # The operator reads this in a browser, so it names what to do, not the variable to set.
+        Check("The tablet can reach this computer", [] if settings.learning_child_host.lower() != "localhost" else [
+            "This computer is still set to 'localhost', which a tablet cannot reach. Whoever set this up "
+            "needs to give it a name on your home network."]),
         Check("A child and a device are connected", _child(db)),
     ]

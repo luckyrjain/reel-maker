@@ -136,7 +136,7 @@ def test_every_check_passes_only_when_its_own_thing_is_in_order(client, device, 
     child.key_saved_at = None
     only("Backups work and the spare keys are stored", "Asha")
     monkeypatch.setattr(settings, "learning_child_host", "localhost")
-    only("Tablets have an address to use", "LEARNING_CHILD_HOST")
+    only("The tablet can reach this computer", "still set to 'localhost'")
     monkeypatch.setattr(settings, "learning_child_host", "home.local")
     for change in ({"status": "paused"}, {"age_band": C.OTHER_BAND}):
         for name, value in change.items():

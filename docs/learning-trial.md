@@ -26,7 +26,9 @@ For the parent running it. The rules behind it are in [the build spec](specs/202
 | Only one door is open | From a phone on the same Wi-Fi, `http://<this computer's address>:8000` must not open, and neither must port 5432 or 6379 | P0-03 |
 | The tablet works | Add a pretend child called "Tester" and connect the tablet to it. Do the first lesson and three questions by touch, with sound | P0-24 |
 | It works without touch | On this computer, do one question with the Tab, arrow and Enter keys. If you can, do one with the tablet's screen reader | P0-24 |
-| The child's page is kind | Get one answer wrong on purpose, then look at the home page and "What I practised". No scores, no failures, no other child | P0-42 |
+| The child's page is kind | Get one answer wrong on purpose: it should read "Good try", in blue, never red. Then look at the home page and "Things I have done". No scores, no failures, no other child | P0-42 |
+| Walking away is not a punishment | Open a question, leave it for over half an hour, then tap Check. The page must say the activity has gone away and that it is nobody's fault — not that the page is missing | P0-42 |
+| The video actually plays | Play a lesson video to the end on the real tablet, and seek within it. If it will not play, the page should say so in words rather than showing a black box — and byte-range support for `GET /media/{sha256}` is the known gap to close first | — |
 | A lost computer is not a lost year | Restore a backup on another computer: section 11 of the spec. Write down how long it took | P0-39 |
 
 Then delete "Tester" and connect the tablet to your child.
@@ -36,7 +38,7 @@ Then delete "Tester" and connect the tablet to your child.
 - **Six weeks**, three or four sittings a week, about 10 to 15 minutes each. A sitting is at most one lesson and three questions; the app stops by itself.
 - Do not stop much sooner. "Remembering it later" questions come a week or more after a skill is secure. In a simulation with three sittings a week and every answer right, all six skills got there after 30 days. A real child needs longer.
 - On some days there is nothing new, and the app says so. That is normal.
-- **Sit nearby, but do not help.** If your child asks, point to "Give me a hint" or "I don't know". Help that the app does not see makes the progress page wrong.
+- **Sit nearby, but do not help.** If your child asks, point to "Help me" or "Show me the answer". Help that the app does not see makes the progress page wrong.
 - Let your child stop at any time. Do not turn it into a reward or a punishment.
 - **Once a week**, look at the progress page and at *Ready for the trial?*, and copy `data/learning-backups` to another disk. Never copy `data/learning-keys` with it.
 

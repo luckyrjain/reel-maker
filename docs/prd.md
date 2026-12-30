@@ -54,7 +54,7 @@ content team or a managed platform.
 
 `POST /api/reels` (`ui/templates/index.html`, the home page). The operator pastes either loose
 topic context or a structured script (≥3 ALL-CAPS section headers, auto-detected, or explicitly
-forced via the "Generation path" dropdown: `auto` / `structured` / `standard`), picks a niche,
+forced via the "How the script is written" dropdown: `auto` / `structured` / `standard`), picks a niche,
 target platforms (YouTube Shorts / Instagram Reels checked by default; TikTok available for
 render/review only, publishing not implemented), voiceover mode, and optionally a per-reel TTS
 voice and on-screen text color (both from curated lists).

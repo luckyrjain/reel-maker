@@ -198,6 +198,33 @@ Surfaced via the C6 architecture-review grilling session
 
 ---
 
+## UI vocabulary — the stored name versus the word on screen
+
+Surfaced by the copy/IA persona of the five-persona UI review (`docs/roadmap.md`, "UI review — every
+page, five personas"). The reviewer built a glossary of every term actually rendered and found the
+same concept named differently across pages. The code's names were NOT renamed — a `Cut` is still a
+`Cut` in the model, the router, the tests and every doc — but several screens now show a different
+word, so the mapping has to be written down once rather than guessed at each time.
+
+| Stored name | Shown as | Why they differ |
+|---|---|---|
+| `Cut` | **version** (reel list column "Versions"; "Approve this version?") | "Cut" is film-editing jargon the UI never defined. The model keeps it |
+| `guide` | **script** | What the operator thinks they are editing |
+| `beat` | **scene** (the beat-edit table's `aria-label`s, the confirm text, the pipeline badge's "N scenes") | "Beat" is a screenwriting term; the child's app already called its own segments "screens" |
+| `StageEvent.stage` | **step** (the pipeline table's header) | Collides with the learning subsystem's own `stage` ("Early evidence", "Remembered later"), which is a different concept entirely |
+| `LearningPackage` | **item** | Every learning template already said "item"; only the Python and the error strings said "package" |
+| `educator` role | **teacher** | The approvals list on one page rendered "Educator" while every button and column elsewhere said "Teacher" |
+| `CutStatus` / `ReelStatus` / `JobStatus` values | the `status_label` map in `api/templating.py` | A database enum value is an identifier, not language — `in_review` was the operator's status word on every page |
+| `CutPlatform` values | `platform_label` (`YouTube Shorts`, not `youtube_shorts`) | Same reason |
+| `play.SKILL_NAMES` | `play.CHILD_SKILL_NAMES` on the child's screens | "Add within 100, without carrying" is the curriculum's phrasing, for the parent and the teacher's review pack. A six-year-old cannot read it |
+
+Terms deliberately left alone: **reel**, **child**, **skill**, **device** — each was already used
+consistently, on screen and in code.
+
+Still inconsistent, and known: the word **code** names four unrelated identifiers (a pairing code, an
+item code, a version code, a review-pack code). The templates qualify it where they can; nothing
+enforces that.
+
 ## Metered stage
 
 Surfaced via the D1 architecture-review grilling session (`docs/specs/2026-12-metered-llm-design.md`).

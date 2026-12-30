@@ -103,16 +103,17 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 | File | Responsibility |
 |---|---|
-| `main.py` | FastAPI app factory; mounts static files, Jinja2 templates, all 6 routers; `lifespan` hook runs `validate_configured_models()` at startup (best-effort, never blocks) |
+| `main.py` | FastAPI app factory; mounts static files, all 6 routers; `lifespan` hook runs `validate_configured_models()` at startup (best-effort, never blocks); the `StarletteHTTPException`/`RequestValidationError` handlers that render `error.html` for a plain page navigation while leaving JSON to htmx and to `/api/jobs` |
 | `config.py` | `pydantic-settings` `Settings` — LLM/NVIDIA/HuggingFace/Pexels keys, `credentials_key`, OAuth client id/secret pairs, `public_base_url`, `music_library_dir`, `max_paid_llm_calls_per_reel`, `evaluator_axis_weight_multipliers` (dict, the first dict-typed setting) |
 | `crypto.py` | Fernet `seal()`/`open_()` + `Encrypted` SQLAlchemy TypeDecorator for encrypted columns (`Credential.token_blob`/`refresh_token_blob`, both `deferred()` so a stale key fails only where a token is read); fails loud on a removed key (Phase 8a) |
-| `display.py` | `safe_text()` — display-time cleaning of DB free text (controls, lone surrogates, bidi overrides; whitespace controls collapsed, outer whitespace trimmed) for the insights page; stored values are never rewritten (Phase 8b) |
+| `display.py` | `safe_text()` — display-time cleaning of DB free text (controls, lone surrogates, bidi overrides; whitespace controls collapsed, outer whitespace trimmed); registered in `templating.py`, so it is available on every page rather than only the insights one; stored values are never rewritten (Phase 8b) |
 | `db.py` | SQLAlchemy engine (`pool_pre_ping=True`, `hide_parameters=True`), `SessionLocal`, `get_db()` FastAPI dependency |
 | `enqueue.py` | `enqueue_job(db, job, task, *, what)` — the one router-side add → commit → `task.delay` → unwind-on-failure (`fail_unenqueued` + 503) sequence, used by `create_reel`, `trigger_render`, `trigger_publish` |
 | `models.py` | All ORM models and status enums — `Reel`, `Cut`, `CutMetricSnapshot`, `Asset`, `CutAsset`, `Job`, `StageEvent`, `PerformanceNote`, `Credential` |
 | `oauth.py` | Generic OAuth2 authorization-code flow; `YouTubeOAuth`, `InstagramOAuth`; `new_state()`/`consume_state()` (process-local CSRF state); token and discovery calls go through `platform_http` |
 | `platform_http.py` | `get`/`post`/`put` over `httpx` — the one place platform API calls go through (Phase 8i): default timeout 30 s (300 s for the video PUT), `raise_for_status` always, `bearer=` builds `Authorization: Bearer`, an enforced secret-in-URL guard (secret-named query keys, URL userinfo, unparseable URL/params raise `ValueError` before the request), header/bearer/timeout validation, and an allowlisted `server_supplied_url` for the YouTube upload session URL. Imports nothing from `api`/`engine`/`worker` |
 | `schemas.py` | `JobResponse` — the one JSON endpoint's response shape |
+| `templating.py` | The one `Jinja2Templates` for the operator UI and its filters. Each router used to build its own, so a filter registered in one was invisible to the others. Holds the status/platform/beat-type/voiceover label maps: a database enum value (`in_review`, `guide_ready`, `music_only`, `youtube_shorts`) is an identifier, not language, and was the operator's main status signal on every page |
 | `state.py` | `REEL_TRANSITIONS`, `CUT_TRANSITIONS` dicts + `transition()` guard; `JOB_IN_FLIGHT` — the owner state each job type rolls back to `failed` |
 | `routers/reels.py` | `POST /api/reels`, `POST /api/reels/estimate`, `GET /api/reels`, `GET /api/reels/{id}/active-job-fragment`, `GET /api/reels/{id}` (pipeline cost/latency/quality panel; embeds live render/publish status and failure reasons per cut) |
 | `routers/jobs.py` | `GET /api/jobs/{id}` (JSON) — the only JSON endpoint |
@@ -120,6 +121,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `routers/cut_media.py` | Video/subtitle/thumbnail file streams (`GET`, raw bytes, no template) + `_resolve_within_video_store()` — split out of `cuts.py` (CAR candidate 2, `improve-codebase-architecture` review) |
 | `routers/credentials.py` | Connect/disconnect UI, OAuth authorize/callback per provider |
 | `routers/insights.py` | Quality↔engagement correlation + top/bottom performers + `PerformanceNote` CRUD |
+| `routers/cuts.py` (cont.) | `GET /api/cuts/{id}/card` returns the whole card, for the render fragment to pull down when it finishes — everything the review stage offers lives outside that fragment's hole |
 
 ### `worker/`
 
@@ -197,9 +199,29 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `reel_performance.py` | `ReelPerformance`, `performance_for()`, `quality_from()` — the one definition of a reel's quality score and views; the reel list and `correlation.py` use `performance_for()`, the reel detail page uses `quality_from()` |
 | `correlation.py` | `load_reel_stats()` — the one read of reels/cuts/jobs, paired into `ReelStat`s and shared by both analyses below; `quality_engagement_correlation()` — Pearson `r` + sample size, refusing below `MIN_SAMPLE=5` or on zero variance; `top_bottom_performers()` — top/bottom-3 (or one combined list below `2k`) |
 
+### `ui/`
+
+Two separate surfaces, with different rules.
+
+| Path | Responsibility |
+|---|---|
+| `ui/templates/` | The operator's pages and htmx fragments. `fragments/nav.html` is the one nav for all of them, as a `<nav aria-label="Main">` landmark — there used to be five different link sets and Learning was linked only from the home page, so from a reel or any learning screen half the app was reachable only by typing a URL. A page's own parent link sits in a `<p class="crumbs">` under it. `error.html` is what a failed page navigation renders |
+| `ui/static/main.css` | The whole operator design system: a `:root` token block, the `.badge-*` status classes for all three enums, `.notice--ok/warn/bad` (one component replacing nine inline alert recipes across six learning templates), `:focus-visible` for buttons and links, `.page-prose` (the list-and-paragraph rhythm each learning page used to re-declare in its own `<style>` block), `.visually-hidden` |
+| `ui/static/htmx.min.js` | htmx 2.0.4, vendored. It came from `unpkg.com` with no SRI hash, so on a local-first tool an offline machine or a CDN outage killed every interaction silently |
+| `ui/static/htmx-errors.js` | Turns a failed htmx request into an alert — `responseError` (reads `detail` from the JSON body) plus `sendError` and `timeout`, without which a request that never reached the server made Save, Approve and Publish do nothing at all |
+| `ui/child/templates/` | The child's pages. Plain HTML forms, **no JavaScript at all**, nothing loaded from outside the app |
+| `ui/child/static/child.css` | The child design system: 20px base text, every target at least 52px, a real `:focus-visible` ring, the `.outcome--right/try/shown` states that make a right answer look different from a wrong one, `.steps` progress dots, `prefers-reduced-motion`, `prefers-contrast` and `prefers-color-scheme: dark` |
+
+Rules that are load-bearing rather than cosmetic:
+
+- **A polled fragment needs its live region on the container, not on itself.** `render_status.html`, `publish_status.html` and `pipeline_status.html` all replace themselves with `hx-swap="outerHTML"`, so a `role="status"` on the fragment is destroyed by its own first swap. The region goes on the stable `#render-section-{id}` / `#publish-section-{id}` wrapper; the fragment carries `aria-busy`.
+- **A fragment that finishes must bring down whatever grew outside it** — see `GET /api/cuts/{id}/card`.
+- **Status is never carried by colour alone.** The `.badge-*` class keys off the raw enum; the text goes through `status_label`. Where a badge's text is one field and its colour another (the reel list's per-cut badge: platform in text, cut status in hue), the status is repeated in a `.visually-hidden` span.
+- **The child's app must never look like it is judging.** No scores, no streaks, no competitive signal; a wrong answer is blue, never red; and every "you cannot have this" renders one deliberately identical page, so its words cannot accuse the child of anything.
+
 ### `tests/`
 
-89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4975 tests run by default / 4976 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
+96 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **5226 tests run by default / 5227 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -282,7 +304,7 @@ generate_guide:
 
 ### Path selection
 
-The form's "Generation path" dropdown sends `generation_path=auto|structured|standard`. The router stores this in the enrich job's `meta["generation_path"]`; `enrich_context` copies it into the generate job's meta. The task reads it:
+The form's "How the script is written" dropdown sends `generation_path=auto|structured|standard`. The router stores this in the enrich job's `meta["generation_path"]`; `enrich_context` copies it into the generate job's meta. The task reads it:
 
 - `standard` — forces standard LLM path even if context has ≥3 headers
 - `structured` — forces structured path even if headers are missing

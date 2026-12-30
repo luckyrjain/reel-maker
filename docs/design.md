@@ -289,7 +289,76 @@ this project checks both.
 
 ---
 
-## 8. Review discipline: implement → mutation-test → 4-persona review
+## 8. The UI layer: two surfaces with opposite rules
+
+There is no SPA, no build step, and no component framework. The browser gets server-rendered
+Jinja2 and htmx swaps HTML fragments into it. That holds the whole stack in one language and
+removes a class of state-synchronisation bugs — but it moves the burden onto conventions the
+templates have to keep, and a five-persona review of every page (usability, WCAG 2.2 AA, visual
+craft, the child's experience, copy/IA) found that several of those conventions were being kept
+only by accident.
+
+**Operator surface** — one power user, desktop, dense and functional.
+
+- **A fragment that polls must put its live region on the container, not on itself.**
+  `render_status.html`, `publish_status.html` and `pipeline_status.html` each replace themselves
+  with `hx-swap="outerHTML"`, so a `role="status"` on the fragment is destroyed by its own first
+  swap. The region belongs on the stable `#render-section-{id}` wrapper; the fragment carries
+  `aria-busy`.
+- **A fragment that finishes must bring down whatever grew outside it.** The sharpest instance of
+  the general problem with partial swaps: `render_status.html` owns `#render-section-{id}`, but
+  when a render completes the cut becomes `in_review` and an entire editing surface — caption,
+  hashtags, the editable beat table, hook variants, the thumbnail picker — should appear *around*
+  that div. It did not, so for a long time a finished render showed a playable video inside a
+  card that was still read-only, and the review-and-edit stage was reachable only by guessing to
+  reload. The done branch now fires one `hx-get` at `GET /api/cuts/{id}/card`. Any future
+  fragment whose completion changes state outside its own hole needs the same treatment.
+- **A database enum is an identifier, not language.** `in_review`, `guide_ready`, `music_only`,
+  `youtube_shorts`, `cta` were the operator's primary status vocabulary on every page. The
+  `.badge-*` class still keys off the raw value (so the CSS and the enum cannot drift); the text
+  goes through `status_label` and friends in `api/templating.py`.
+- **Colour may reinforce meaning, never carry it.** The reel list's per-cut badge prints the
+  platform and colours itself by the *cut status* — hue carrying meaning about a different field
+  than the word printed on it — so the status is repeated in a `.visually-hidden` span. Same rule
+  for `aria-pressed` on the chosen thumbnail, and for the readiness checks.
+- **An emptied field is an edit.** `update_cut` tests membership, not truthiness; the old guard
+  read a cleared caption as "not submitted" and answered with a 200 and the old caption, which is
+  indistinguishable from the app discarding the edit.
+- **An irreversible action gets `hx-confirm`; a destructive one gets `.btn-danger`.** Publishing
+  cannot be undone from this app, Approve has no `approved → in_review` edge, Revoke is terminal,
+  and deleting a child destroys their backup key — and for a long time none of them asked, while
+  deleting a performance note did.
+- **A failure must still be a page.** Raw JSON with no heading and no nav is a dead end for a
+  plain navigation; `error.html` serves those, while htmx and `/api/jobs` keep their JSON bodies.
+  And `htmx-errors.js` handles `sendError`/`timeout`, not just `responseError`, because the
+  silent case — a request that never reached a restarting uvicorn — was the one the operator could
+  not diagnose at all.
+
+**Child surface** — a six-to-ten-year-old on a tablet, and a deliberately smaller contract:
+plain HTML forms, **no JavaScript whatsoever**, nothing loaded from outside the app, no scores,
+no streaks, no engagement loop. Those constraints are what make it safe; they also mean every
+state has to be reachable in CSS and in markup alone.
+
+- **The emotional beat is part of the contract.** A right answer and a wrong answer rendered in
+  the identical white card for a long time, so a child who reads slowly learned the result only
+  after decoding a sentence. The outcome now carries colour and a mark — and a wrong answer is
+  blue, never red, because red is the colour of being told off.
+- **Nothing irreversible sits next to something helpful.** "I don't know" ended the question for
+  good and sat 14px from "Give me a hint"; "Stop" sat in the lesson's button row, one mis-tap
+  from "Back".
+- **The uniform error page is a privacy decision, so its words carry the load.** Unknown, revoked,
+  another child's, a stale form and a sitting gone cold all render the same page on purpose —
+  distinguishing them would leak which activities exist. That is exactly why it must not read as
+  an accusation: a child called away for dinner used to come back to "That page is not here".
+- **No JavaScript changes what a control can be.** A `<select>` cannot submit itself here, so the
+  theme picker silently discarded every choice until it became radio buttons — the kind of bug
+  that only exists under this constraint and has to be looked for deliberately.
+
+Pointers: `docs/architecture.md`'s `ui/` section, CLAUDE.md's Key conventions.
+
+---
+
+## 9. Review discipline: implement → mutation-test → 4-persona review
 
 The practice, applied to nearly every non-trivial change documented in CLAUDE.md's Key
 conventions and Build phase status sections:
@@ -304,13 +373,23 @@ conventions and Build phase status sections:
    can't be made to fail this way is treated as not proving anything.
 3. **4-persona review on the opened PR** (this project's default review depth per this user's
    own memory): **Security/Red-Team**, **Correctness/Edge-Case**, **Test-Quality Auditor**, and
-   **Documentation-Consistency**, repeated until zero issues. This is not a formality — real
+   **Documentation-Consistency**, repeated until zero issues. The personas are chosen for the
+   surface: the review of §8's UI used **usability**, **accessibility (WCAG 2.2 AA, with measured
+   contrast ratios and target sizes)**, **visual craft**, **the child's experience** and
+   **copy/IA** instead, because none of the four code personas would have noticed that a right
+   answer and a wrong answer rendered in the same white card. This is not a formality — real
    examples from this codebase's own history: Security/Red-Team caught that `ExitStack`'s own
    unwind could let a reader's `close()` failure mask the original exception it was unwinding for
    (§7, CAR-3); Correctness/Edge-Case caught the caption-regeneration regression in CAR-1;
    Test-Quality Auditor repeatedly found tests that passed even against the exact bug they were
    meant to catch (vacuous tests) and demanded a reproduction of the failure before accepting a
    fix as verified.
+
+A reviewer's claim is not a finding. Every structural claim from the UI review above was checked
+against the code before anything was changed, and several did not survive: one reported two CSS
+classes as undefined when they were defined in a page's own `<style>` block, and one asked for a
+heading order the other reviewer's recommendation contradicted. The review produces candidates;
+the repository decides.
 
 New contributors should expect this cadence on anything touching job lifecycle, publish gating,
 or the evaluator — not as bureaucracy, but because every one of those three areas has a
