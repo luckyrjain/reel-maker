@@ -234,17 +234,24 @@ def test_text_that_cannot_be_read_aloud_in_one_go_is_rejected_before_any_recordi
     ("20 − 5 − 5 = 10", 0), ("7 ÷ 0 = 0", 1), ("2.5 + 1 = 3.5", 0), ("3 + 4 = 4 + 3", 0), ("3 + 4 = 7.", 0), ("10 + 2 = 1", 1), ("no sums", 0),
     ("1,000 + 1 = 1,001", 0), ("3 x 4 = 13", 1), ("3x4=12", 0), ("10 / 2 = 4", 1), ("1/2 = 2/4", 0), ("9 = 4 + 4", 1), ("8 = 4 + 4", 0),
     ("7 ÷ 2 = 3 remainder 1", 0), ("7 ÷ 2 = 3", 1), ("0.5 + 0.5 + 1 + 1 = 3", 0), ("1" * 400 + " + 1 = 2", 0), ("3 + 4 = 5 + 1", 1),
-    ("3 + 4 + 5 = 7 + 5 = 13", 1), ("2 × 3 = 3 + 3 = 7", 1), ("2 × 3 = 3 + 3 = 6", 0), ("7 ÷ 2 = 3 r1", 0), ("7 ÷ 2 = 3 R 1", 0),
+    ("3 + 4 + 5 = 7 + 5 = 13", 1), ("2 × 3 = 3 + 3 = 7", 1), ("2 × 3 = 3 + 3 = 6", 0), ("7 ÷ 2 = 3 r1", 1), ("7 ÷ 2 = 3 R 1", 1),
     ("7 ÷ 2 = 3, remainder 1", 0), ("7 ÷ 2 = 3 and 1 left", 0), ("7 ÷ 2 = 3 (remainder 1)", 0),
     ("7 ÷ 2 = 3 and 1 is left over", 0), ("7 ÷ 2 = 3, leaving 1", 0), ("7 ÷ 2 = 3 with 1 sweet left over", 0), ("7 ÷ 2 = 4 with 1 left", 1),
-    ("7 ÷ 2 = 3. One is left", 1), ("13 ÷ 4 = 3 with 1 leftover", 0), ("13 ÷ 4 = 3r1", 0), ("13 ÷ 4 = 3R1", 0),
+    ("7 ÷ 2 = 3. One is left", 1), ("13 ÷ 4 = 3 with 1 leftover", 0), ("13 ÷ 4 = 3r1", 1), ("13 ÷ 4 = 3R1", 1),
     ("13 ÷ 4 = 3, so nothing is left", 1), ("13 ÷ 4 = 3 remainder 3", 1), ("15 ÷ 4 = 3, so give the rest to a friend", 1), ("20 ÷ 6 = 3, look at the left side", 1),
-    ("23 ÷ 4 = 5 remainder 13", 1), ("6 ÷ 2 = 4 remainder 0", 1), ("12 ÷ 3 = 4", 0), ("7 ÷ 2 = 3 for 1 child", 1),
+    ("23 ÷ 4 = 5 remainder 13", 1), ("6 ÷ 2 = 4 remainder 0", 1), ("12 ÷ 3 = 4", 0), ("7 ÷ 2 = 3 for 1 child", 1), ("12 ÷ 4 = 3 remainder 1", 1), ("6 ÷ 2 = 3 with 1 left over", 1),
+    ("12 ÷ 4 = 3 remainder 0", 0), ("7 ÷ 2 = 3 remainder 1.5", 1), ("10 ÷ 4 = 2 remainder 2/4", 1), ("7 ÷ 2 = 3 remainder 1 = 4", 1), ("7 ÷ 2 = 3 remainder 1.", 0),
     ("17 ÷ 5 = 3 remainder 3, because 17 − 15 = 2", 1), ("7 ÷ 2 = 3 remainder 2. 9 ÷ 2 = 4 remainder 1.", 1), ("7 ÷ 2 = 3. Turn left at step 1.", 1),
-    ("29 ÷ 15 = 1 remainder 14", 0), ("7 ÷ 2 = 3 = 2 + 1 remainder 1", 1), ("7 ÷ 2 = 3 with a remainder of 1", 0), ("7 ÷ 2 = 3 rem. 1", 0), ("3 + 4 = 8 are left", 1), ("5 = 5", 0), ("2 = 2 = 1 + 2", 1),
+    ("29 ÷ 15 = 1 remainder 14", 0), ("7 ÷ 2 = 3 = 2 + 1 remainder 1", 1), ("7 ÷ 2 = 3 with a remainder of 1", 0), ("7 ÷ 2 = 3 rem. 1", 1), ("3 + 4 = 8 are left", 1), ("5 = 5", 0), ("2 = 2 = 1 + 2", 1),
 ])
 def test_sums_are_worked_out_by_code(text, wrong):
     assert len(M.wrong_sums(text)) == wrong
+
+
+def test_the_writer_is_told_how_to_write_a_remainder():
+    d = draft(remember="So 7 ÷ 2 = 3 r1. And 3 + 4 = 8.")
+    words = M.check(Model(d), d).words()
+    assert 'its remainder is not written as "remainder 1": 7 ÷ 2 = 3' in words[0] and "remainder" not in words[1]
 
 
 def test_a_wrong_key_for_a_sum_is_found_even_if_the_model_agrees(db_session, model):
@@ -688,11 +695,12 @@ def test_a_hyphen_between_numbers_is_a_sum_or_goes_back_to_the_writer():
     def read(text):
         return M._string(text, "x", 300)
     assert read("So 12-5 = 7 and 3+4 - 5=2.") == "So 12 − 5 = 7 and 3+4 − 5=2." and read("12 — 5 = 7") == "12 − 5 = 7" and read("1,000 - 500 = 500") == "1,000 − 500 = 500"
-    for fine in ("A well-known 3-legged stool", "Ages 7 to 9", "At 8:30 we eat - then we play 2 games", "12 − 5", "In 1947 – a good year – 3 kites flew", "Kites - a story. 3 + 4 = 7"):
+    for fine in ("A well-known 3-legged stool", "Ages 7 to 9", "Kites - a story", "12 − 5"):
         assert read(fine) == fine
     for unclear in ("What is 12-5?", "Ages 7-9", "1000 – 50 is 950", "2024-25", "8:30-9:30", "10 cm - 3 cm", "₹50 - ₹20", "1-1.5 litres", "2026-12-30", "12 apples - 5 apples = 7 apples",
-                    "5½ - 2 = 3½", "10 - (3 + 2) = 5", "What is 10 - (3 + 2)?", "In 1969 – 57 years ago"):
-        with pytest.raises(M.Rejected, match="write − for minus"):
+                    "5½ - 2 = 3½", "10 - (3 + 2) = 5", "What is 10 - (3 + 2)?", "In 1969 – 57 years ago", "12 - ? = 5",
+                    "What is (10 + 2) - 5?", "What is ½ - ¼?", "½-¼", "12 apples - 5 apples is 7 apples", "9—4", "At 8:30 we eat - then we play"):
+        with pytest.raises(M.Rejected, match="write − for minus.*For a pause write a comma"):
             read(unclear)
 
 

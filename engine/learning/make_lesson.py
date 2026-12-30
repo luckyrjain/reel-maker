@@ -45,12 +45,12 @@ _NOTE = ", or its remainder is not written as \"remainder 1\""
 _CHAIN = r"\d{1,9}(?:\s*[+\-−–×÷]\s*\d{1,9})"
 # Sides of whole numbers joined by =: not a part of a longer sum or of 2.5.
 _SUM = re.compile(rf"(?<![\d.,/])(?<![+\-−–×÷=])(?<![+\-−–×÷=]\s){_CHAIN}*(?:\s*=\s*{_CHAIN}*)+(?!\d|[.,/]\d|\s*[+\-−–×÷=]\s*\d)")
-# What may follow 7 ÷ 2 = 3: "remainder 1", "r1", "with 1 left over", "and 1 sweet is left". The writer is told to use the first.
-_REMAINDER = re.compile(r"[\s,(]*(?:and\s+|with\s+)?(?:a\s+)?(?:(?:remainder|rem\.?|r\.?)\s*(?:of\s+|is\s+)?(\d+)\b"
-                        r"|leaving\s+(\d+)\b|(\d+)(?:\s+\w+){0,2}\s+left(?:over)?\b)", re.I)
+# What may follow 7 ÷ 2 = 3: "remainder 1", "with 1 left over", "and 1 sweet is left". The writer is told to use the first.
+_REMAINDER = re.compile(r"[\s,(]*(?:and\s+|with\s+)?(?:a\s+)?(?:remainder\s*(?:of\s+|is\s+)?(\d+)|leaving\s+(\d+)"
+                        r"|(\d+)(?:\s+\w+){0,2}\s+left(?:over)?\b)(?![\d.,/]*\d|\s*=)", re.I)
 # The voice cannot know whether a hyphen between numbers means "minus" or "to".
 _HYPHEN_SUM = re.compile(r"(?<![\d.,:])\d[\d,.]*(?:\s*[-–—−+×÷]\s*\d[\d,.]*)+(?=\s*=)")
-_UNCLEAR = re.compile(r"\d(?:\s?[A-Za-z%°]{1,3})?\s*[-–—]\s*[$₹(]*\d|\s[-–—]\s[^.!?]*=")
+_UNCLEAR = re.compile(r"[\d½¼¾)](?:\s?[A-Za-z%°]{1,3})?\s*[-–—]\s*[$₹(]*[\d½¼¾?]|^(?=.*[\d½¼¾]).*\s[-–—]\s")
 _ASKED_SUM = re.compile(rf"(?:what is|how much is)?\s*({_CHAIN}+)\s*(?:=\s*)?\??", re.I)
 
 
@@ -377,7 +377,9 @@ def wrong_sums(text: str) -> list[str]:
         if division and len(sides) == 2 and values[0] is not None:
             whole, rest = divmod(int(division[1]), int(division[2]))
             said = _REMAINDER.match(text, m.end())
-            if rest and values[1] == whole and said and int(next(filter(None, said.groups()))) == rest:
+            if said:
+                if values[1] != whole or int(next(filter(None, said.groups()))) != rest:
+                    wrong.append(m[0] + said[0])
                 continue
         if any(re.search(r"\d\s*[+\-−–×÷]", side) for side in sides) and (None in values or len(set(values)) > 1):
             wrong.append(m[0])
