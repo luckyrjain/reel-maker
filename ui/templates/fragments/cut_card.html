@@ -93,12 +93,13 @@
           <td>
             <textarea name="beat_{{ loop.index0 }}_on_screen_text"
                       rows="3" class="field-input field-sm"
-                      placeholder="One line per row (max 3)">{{ beat.on_screen_text | join('\n') }}</textarea>
+                      placeholder="One line per row (max 5)">{{ beat.on_screen_text | join('\n') }}</textarea>
           </td>
         </tr>
         {% endfor %}
         </tbody>
       </table>
+      <p class="field-hint">Leave the on-screen text as it is to show every spoken word, in time with the voice. Lines you write yourself are shown exactly as written.</p>
     </div>
     {% endif %}
 

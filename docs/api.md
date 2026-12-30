@@ -22,7 +22,7 @@ Create a reel (+ one `Cut` per selected platform) and enqueue **context enrichme
 | `target_length_s` | float | no | `45.0` | Target video length in seconds (30/45/60/75/90) |
 | `generation_path` | string | no | `auto` | `auto` \| `structured` \| `standard` — see guide generation paths in `docs/architecture.md` |
 | `platforms` | list of strings (repeated form field) | no | `["youtube_shorts", "instagram_reels"]` | One `Cut` is created per valid value in `CutPlatform` (`youtube_shorts`, `instagram_reels`, `tiktok`). Unrecognized values are silently dropped rather than causing a 422; if nothing valid remains, the default two-platform set is used. |
-| `tts_voice` | string | no | `null` | Must be one of `engine/render/tts.py::CURATED_EDGE_VOICES`; any other value (including a stale/typo'd one) is silently dropped to `null` (provider default) rather than a 422 |
+| `tts_voice` | string | no | `null` | Must be one of `engine/render/tts.py::CURATED_EDGE_VOICES`; any other value (including a stale/typo'd one) is silently dropped to `null` (`EDGE_VOICE`, else the provider default) rather than a 422 |
 | `text_color` | string | no | `null` | Must be one of `engine/render/compositor.py::CURATED_TEXT_COLORS`; same silent-drop policy as `tts_voice` — this one is also a security-relevant validation, not just UX (see `docs/architecture.md`) |
 
 **Response:** `text/html` — `fragments/pipeline_status.html` fragment polling `GET /api/reels/{reel_id}/active-job-fragment` every 2 s.

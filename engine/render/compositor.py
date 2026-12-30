@@ -220,6 +220,17 @@ def _ffmpeg_font() -> str:
     return ""
 
 
+def _fit_font_size(line: str) -> int:
+    """The normal size, or smaller for a line (capitals, mostly) that would not fit the width."""
+    font = _ffmpeg_font()
+    if not font:
+        return _FONT_SIZE
+    from PIL import ImageFont
+    width = ImageFont.truetype(font, _FONT_SIZE).getlength(line)
+    limit = TARGET_W * 0.95
+    return _FONT_SIZE if width <= limit else max(1, int(_FONT_SIZE * limit / width))
+
+
 def _escape_drawtext(text: str) -> str:
     """Escape text for FFmpeg drawtext filter.
 
@@ -289,6 +300,22 @@ def _build_beat_transcripts(beat_vo_paths: list[Path | None]) -> list:
         transcribe_audio(vp) if vp and vp.exists() else None
         for vp in beat_vo_paths
     ]
+
+
+def _build_spoken_captions(beats: list[dict], durations: list[float],
+                           vo_paths: list[Path | None], transcripts: list) -> list[list]:
+    """Captions of what is said, per beat; [] for a beat whose on-screen lines the operator wrote
+    (or that has none), which keeps those lines. Beat-relative, like `transcripts`."""
+    from engine.render.spoken_captions import is_automatic, load_words, spoken_captions
+    result: list[list] = []
+    for beat, duration, vo_path, tr in zip(beats, durations, vo_paths, transcripts):
+        vo = beat.get("vo_script")
+        if not is_automatic(vo, beat.get("on_screen_text")):
+            result.append([])
+            continue
+        words = load_words(vo_path) or ([(w.text, w.start_s) for w in tr.words] if tr else [])
+        result.append(spoken_captions(vo, duration, words))
+    return result
 
 
 _FONT_SIZE = 60
@@ -364,6 +391,7 @@ def _build_text_filter(
     beat_durations: list[float],
     beat_transcripts: list[list | None] | None = None,
     text_color: str = DEFAULT_TEXT_COLOR,
+    spoken: list[list] | None = None,
 ) -> str:
     """
     Build an FFmpeg drawtext filter chain.
@@ -371,6 +399,9 @@ def _build_text_filter(
     Each on_screen_text line is shown sequentially for its proportional share
     of the beat's duration (duration / n lines). When Whisper transcripts are
     available, _whisper_timestamps() maps lines to word-level timestamps instead.
+
+    `spoken` (see _build_spoken_captions()) replaces a beat's lines with captions of what is
+    said, already timed relative to the beat.
     """
     if text_color not in _CURATED_TEXT_COLOR_NAMES:
         text_color = DEFAULT_TEXT_COLOR   # defense in depth — see CURATED_TEXT_COLORS' docstring
@@ -381,7 +412,8 @@ def _build_text_filter(
 
     for bi, (beat, duration) in enumerate(zip(beats, beat_durations)):
         lines = (beat.get("on_screen_text") or [])[:5]
-        if not lines:
+        cues = spoken[bi] if spoken else []
+        if not lines and not cues:
             t_start += duration
             continue
 
@@ -390,7 +422,9 @@ def _build_text_filter(
                        if beat_transcripts and bi < len(beat_transcripts)
                        else None)
 
-        if transcripts and len(transcripts) >= n:
+        if cues:
+            timed = [(c.text, t_start + c.start_s, t_start + c.end_s) for c in cues]
+        elif transcripts and len(transcripts) >= n:
             timed = _whisper_timestamps(lines, transcripts, t_start, duration)
         else:
             # Word-count proportional: longer sentences stay on screen longer.
@@ -416,7 +450,7 @@ def _build_text_filter(
                 f":text='{escaped}'"
                 f":expansion=none"
                 f"{font_clause}"
-                f":fontsize={_FONT_SIZE}:fontcolor={text_color}"
+                f":fontsize={_fit_font_size(line)}:fontcolor={text_color}"
                 f":shadowcolor=black@0.85:shadowx=2:shadowy=2"
                 f":x=(w-text_w)/2:y={_TEXT_Y}"
             )
@@ -723,7 +757,8 @@ def composite_cut(
             beat_transcripts: list[list | None] = [
                 (tr.words or None) if tr else None for tr in transcripts
             ]
-            text_filter = _build_text_filter(beats, beat_durations, beat_transcripts, text_color)
+            spoken = _build_spoken_captions(beats, beat_durations, beat_vo_paths, transcripts)
+            text_filter = _build_text_filter(beats, beat_durations, beat_transcripts, text_color, spoken)
             # Write to a temp path first; atomic replace so a killed process never
             # leaves a half-written servable file.
             tmp_path = output_path.with_suffix(".tmp.mp4")
@@ -760,7 +795,7 @@ def composite_cut(
             cue_offset = 0.0
             for bi, (beat, duration) in enumerate(zip(beats, beat_durations)):
                 tr = transcripts[bi] if bi < len(transcripts) else None
-                beat_segments = tr.segments if tr else []
+                beat_segments = spoken[bi] or (tr.segments if tr else [])
                 if not beat_segments:
                     beat_segments = _proportional_caption_cues(beat.get("vo_script", ""), duration)
                 for cue in beat_segments:

@@ -143,7 +143,7 @@ voiceover works out of the box in Docker without a separate install step.
 2. Set a **niche** (e.g. `personal finance`).
 3. Choose **platforms** — YouTube Shorts and Instagram Reels are checked by default; TikTok is selectable too, but publishing isn't implemented for it (render/review only — see [Publishing](#publishing) below).
 4. Choose **voiceover mode**: `Voiceover` (AI voice), `Music only`, or `Silent`.
-5. Pick a **voice** (voiceover mode only) from a curated list of edge-tts neural voices (British/American/Australian/Irish/Indian, male/female) — or leave it on `Default` (`en-GB-RyanNeural`). This only applies when `TTS_PROVIDER=edge`; Kokoro always uses its own default voice.
+5. Pick a **voice** (voiceover mode only) from a curated list of edge-tts neural voices (British/American/Australian/Irish/Indian, male/female) — or leave it on `Default` (`EDGE_VOICE` in `.env`, else `en-GB-RyanNeural`). This only applies when `TTS_PROVIDER=edge`; Kokoro always uses its own default voice.
 6. Pick a **text color** for on-screen captions from a curated list (white/yellow/cyan/red/orange/black) — or leave it on `Default` (white).
 7. Choose a **target length**: 30s, 45s, 60s, 75s, or 90s.
 8. Choose a **generation path**: `Auto-detect`, `I wrote a script` (fast structured path, ~90 s), or `Generate from topic` (full LLM, 2–5 min).
@@ -240,6 +240,8 @@ at an adjusted speaking rate (clamped ±25%) when a beat's measured duration dri
 from its target.
 
 Per-reel voice selection (the **Voice** dropdown on the create-reel form) only applies to the `edge` provider — its curated voice IDs (e.g. `en-US-JennyNeural`) are a different namespace than Kokoro's (e.g. `af_heart`), so a chosen edge voice is never forwarded to Kokoro.
+
+On-screen captions show every spoken word, each piece on its own word times from edge-tts. If you write your own on-screen lines for a beat, those are shown instead.
 
 **Kokoro** (`TTS_PROVIDER=kokoro`) is an alternative local neural TTS with higher quality, but
 requires **Python < 3.13**:

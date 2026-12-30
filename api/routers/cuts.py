@@ -190,12 +190,18 @@ async def update_cut(cut_id: int, request: Request, db: Session = Depends(get_db
                 guide_changed |= set_beat_field(
                     beats, i, "visual_direction", form[f"beat_{i}_visual_direction"]
                 )
+            # The form sends every field back. On-screen lines count as edited only if they differ
+            # from what the form was showing, so they go first: a real change to the voice text then
+            # replaces untouched lines, and does not leave old words on screen under a new voice.
+            lines_edited = f"beat_{i}_on_screen_text" in form and set_beat_field(
+                beats, i, "on_screen_text", form[f"beat_{i}_on_screen_text"].splitlines()
+            )
+            new_lines = beats[i].get("on_screen_text")
             if f"beat_{i}_vo_script" in form:
                 guide_changed |= set_beat_field(beats, i, "vo_script", form[f"beat_{i}_vo_script"])
-            if f"beat_{i}_on_screen_text" in form:
-                guide_changed |= set_beat_field(
-                    beats, i, "on_screen_text", form[f"beat_{i}_on_screen_text"].splitlines()
-                )
+            if lines_edited:
+                beats[i]["on_screen_text"] = new_lines
+                guide_changed = True
         if guide_changed:
             # Only reassign cut.guide when a beat field's NORMALIZED value actually
             # differs from what's stored — a pure "Save changes" click that touched only
