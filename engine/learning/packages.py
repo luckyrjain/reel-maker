@@ -341,7 +341,7 @@ def _read_ai_report(data: bytes) -> tuple[str, date, dict[str, tuple]]:
             code, verdict, chosen, notes = item["code"], item["verdict"], item.get("answer"), item.get("notes", "")
             if verdict not in ("ok", "fix") or code in rows or not isinstance(notes, str):
                 raise ValueError
-            rows[code] = verdict, chosen, notes.strip()[:5000]
+            rows[code] = verdict, chosen, re.sub(r"\n\s*\n", "\n", notes.strip())[:5000]  # an empty line separates reports, see _said
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
         raise PackageError("this is not a readable AI check report") from e
     if on > clock.today():
@@ -373,13 +373,13 @@ def record_ai_check(db: Session, data: bytes) -> AiCheckResult:
         if package.status == "revoked" or older:
             new = False
         elif problem:
-            new = not (failed and failed.approved_on == on and note in failed.reply)
+            new = not (failed and failed.approved_on == on and note in _said(failed))
         else:  # of a pass and a failure on the same day, the failure counts
-            new = not (failed and failed.approved_on == on) and not (passed and note in (passed.reply or ""))
+            new = not (failed and failed.approved_on == on) and not (passed and (not note or note in _said(passed)))
         if new:
             before = failed if problem else passed
             if before and before.reply and before.approved_on == on:
-                note = f"{before.reply}\n{note}"[:5000]
+                note = f"{before.reply}\n\n{note}"
             for old in (passed, failed if problem else None):
                 if old is not None:
                     db.delete(old)
@@ -396,7 +396,9 @@ def record_ai_check(db: Session, data: bytes) -> AiCheckResult:
             result.recorded += not problem
         else:
             result.repeated += 1
-        on_record = not new and failed is not None and passed is not None and note in failed.reply
+            if passed and not problem and not older:
+                passed.approved_on = on  # nothing new, but as good as today's: an older failure does not undo it
+        on_record = not new and failed is not None and passed is not None and note in _said(failed)
         if problem and package.status != "revoked" and not on_record:
             in_use = " It is in use now: open it, and revoke it if this is right." if package.status == "released" else ""
             than = f" This is from {on}, before the check on record." if older else ""
@@ -404,6 +406,11 @@ def record_ai_check(db: Session, data: bytes) -> AiCheckResult:
     db.commit()
     result.failed.sort()
     return result
+
+
+def _said(check: LearningApproval) -> list[str]:
+    """What the reports of one day said about an item, one text for each."""
+    return (check.reply or "").split("\n\n")
 
 
 def _parent_must_look_again(db: Session, package: LearningPackage, given: LearningApproval | None) -> bool:

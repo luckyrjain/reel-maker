@@ -167,7 +167,7 @@ There is no separate deny journal.
 - **BAK-2** Child keys live outside the backup folder, with one spare copy the parent controls. The parent downloads it from the Backups page and confirms that it is stored. The page asks again if the key ever had to be replaced.
 - **BAK-3** Deleting a child removes their rows, their key and the spare copy. Older backup files for that child then cannot be read. The screen reminds the parent to remove the spare copy and waits for confirmation, with the nickname typed in. Backup files for that child on this computer go too. If the key cannot be removed, the child stays.
 - **BAK-4** Files the parent already exported cannot be recalled. The screen says so.
-- **BAK-5** After any restore the child app starts locked. All devices are revoked and every `RELEASED` package returns to `APPROVED`. The parent reconfirms each child and re-releases each package. Restored children are paused, and resuming one is the confirmation. Devices and pairing codes are not in the backup at all.
+- **BAK-5** After any restore the child app starts locked. All devices are revoked and every `RELEASED` package returns to `APPROVED`, or to `DRAFT` without the parent's approval if it failed an AI check while in use. The parent reconfirms each child and re-releases each package. Restored children are paused, and resuming one is the confirmation. Devices and pairing codes are not in the backup at all.
 - **BAK-6** `APP_PASSWORD` is not in the database, so a restore cannot bring back an old one.
 - **BAK-7** Backups older than 30 days are deleted. One restore onto a clean machine must pass before the pilot.
 

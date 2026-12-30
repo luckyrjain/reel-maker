@@ -624,16 +624,37 @@ def test_a_report_never_undoes_a_later_one(client, db_session):
     assert {r: a.reply for r, a in P.approvals(db_session, code).items()} == {"ai_failed": "KEY IS WRONG"}
 
 
+@pytest.mark.parametrize("before", [[0], [3, 0]])
+def test_an_old_failure_is_told_but_does_not_undo_a_later_pass(db_session, before):
+    code = add(db_session)
+    for days in before:  # the second pass says nothing new, but is the one that counts
+        P.record_ai_check(db_session, ai_report(ok(code), checked_on=yesterday(days)))
+    approve(db_session, code, teacher=False)
+    got = P.record_ai_check(db_session, failing(code, checked_on=yesterday(2)))
+    assert "KEY IS WRONG This is from" in got.failed[0]
+    assert set(P.approvals(db_session, code)) == {"ai_check", "parent"} and P.get_package(db_session, code).status == "approved"
+
+
+def test_an_old_failure_with_other_words_is_told_even_when_one_is_on_record(db_session):
+    code = add(db_session)
+    P.record_ai_check(db_session, failing(code, checked_on=yesterday(2)))
+    assert "before the check on record" not in P.record_ai_check(db_session, failing(code, checked_on=yesterday())).failed[0]
+    P.record_ai_check(db_session, ai_report(ok(code)))
+    assert "Typo." in P.record_ai_check(db_session, ai_report(ok(code) | BAD | {"notes": "Typo."}, checked_on=yesterday())).failed[0]
+
+
 def test_two_reports_of_one_day_are_both_kept(db_session):
     bad, noted = add(db_session), add(db_session, check("M03-F02"))
     for text in ("One.", "Two."):
         P.record_ai_check(db_session, ai_report(ok(bad) | BAD | {"notes": text}, ok(noted, notes=text)))
-    assert P.approvals(db_session, bad)["ai_failed"].reply == P.approvals(db_session, noted)["ai_check"].reply == "One.\nTwo."
+    assert P.approvals(db_session, bad)["ai_failed"].reply == P.approvals(db_session, noted)["ai_check"].reply == "One.\n\nTwo."
     approve(db_session, noted, teacher=False)
     for again in ({"notes": "One."}, {"notes": ""}):
         P.record_ai_check(db_session, ai_report(ok(noted) | again))
     assert P.get_package(db_session, noted).status == "approved"
-    assert P.approvals(db_session, noted)["ai_check"].reply == "One.\nTwo."
+    assert P.approvals(db_session, noted)["ai_check"].reply == "One.\n\nTwo."
+    P.record_ai_check(db_session, ai_report(ok(noted, notes="Tw")))  # part of another text is still a new one
+    assert P.approvals(db_session, noted)["ai_check"].reply == "One.\n\nTwo.\n\nTw"
 
 
 def test_a_note_on_an_item_in_use_is_pointed_out(client, db_session):
@@ -823,6 +844,7 @@ def test_an_item_in_use_that_failed_comes_back_from_a_restore_as_a_draft(db_sess
     P.record_ai_check(db_session, failing(failed))
     backup.lock_after_restore(db_session)
     assert [P.get_package(db_session, c).status for c in (kept, failed)] == ["approved", "draft"]
+    assert set(P.approvals(db_session, failed)) == {"ai_failed"}
 
 
 def test_a_report_that_lost_a_race_is_a_clean_error(client, monkeypatch):
