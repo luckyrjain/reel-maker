@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5256 tests across 97 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5327 tests across 97 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -247,6 +247,8 @@ api/
                       /api/learning/packages/from-cut/{cut_id} (make_lesson_from_cut) turns an approved/published
                       Cut into a lesson via engine/learning/from_cut.py, same error-handling shape as the manual
                       zip-upload route; the packages list page shows a picker of eligible Cuts
+  learning_media.py   media_response(): the one way learning media is sent, by both apps. Answers Range requests (206/416),
+                      without which iPhones and iPads do not play video
   child_app.py        The child's app: a SEPARATE FastAPI process on port 8100 (`uvicorn api.child_app:app --port 8100
                       --no-access-log`, or `docker compose --profile learning up -d` with the HTTPS proxy in Caddyfile).
                       It must never import an operator, reel, credential or publishing module, and its container has no way out to the internet (docker-compose.yml, `child_only`; a test checks the
@@ -365,8 +367,8 @@ engine/
   learning/
     packages.py       Kids learning content (ticket B3, docs/specs/2026-12-learning-p0-build-spec.md): a package is one
                       lesson or question, its primary key is the hash of its content, and it is never edited.
-                      import_bundle() is all-or-nothing over an untrusted zip; release() needs an educator and a
-                      parent approval of that exact code; servable_package()/servable_media() are the ONLY lookups
+                      import_bundle() is all-or-nothing over an untrusted zip; release() needs a parent approval
+                      and a teacher's approval or an AI check of that exact code; servable_package()/servable_media() are the ONLY lookups
                       child-facing code may use. Status moves go through state.py::PACKAGE_TRANSITIONS. This repo is
                       public: never commit real questions, answers or family data (tests use invented content).
                       media.kind also accepts "video" (docs/specs/2026-12-29-learning-from-cut-video-design.md) —
@@ -397,11 +399,8 @@ engine/
                       review: an untyped `correct_index` let a malformed reply escape as a raw `TypeError`/500
                       instead of the `PackageError` every other malformed-reply case produces. The empty-caption
                       guard (next to the vo_script blank guard, step 3) closes the same class of gap for
-                      `cut.caption` — both checked before any paid LLM call, not after. **Known, documented, not
-                      fixed here**: `GET /media/{sha256}` (api/child_app.py) has no byte-range support, so a
-                      multi-MB lesson video may not play or seek on some browsers (Safari notably) — see this
-                      feature's design doc's Out-of-scope section for the full account and what to check before
-                      the family trial relies on it
+                      `cut.caption` — both checked before any paid LLM call, not after. Byte ranges for
+                      its video are served by api/learning_media.py; playback on a real iPhone or iPad is still to be checked by hand
     ready.py          What is still missing before a child can start (ticket B9, spec section 18): report() behind GET
                       /api/learning/ready. It only reads; the checks by hand are in docs/learning-trial.md
     children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;
@@ -421,6 +420,10 @@ engine/
                       decides what a page may contain, so the hint, answer and explanation never leave it before they
                       are due (SES-6)
     package.schema.json  The shape of a package (PKG-1); unknown fields are rejected
+    (approvals)       release() needs the parent plus a teacher OR an AI check (`ai_check`, APP-4). record_ai_check()
+                      compares the checker's blind answers with the key itself. Never store an AI check as an educator.
+                      A failure is stored as `ai_failed` (allows nothing) and removes an earlier `ai_check`; a new note or
+                      failure undoes the parent's approval of an unreleased item (approved -> draft)
   hidden_text.py      strip_tag_chars(text) (Phase 8c) — removes Unicode TAG characters (U+E0000-E007F) from
                       operator-supplied text that is shown to a person AND fed to an LLM: they are invisible in a
                       browser, mirror ASCII, and an LLM reads them ("ASCII smuggling"). The ONLY exception is an

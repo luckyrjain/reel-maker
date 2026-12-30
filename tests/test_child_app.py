@@ -520,4 +520,8 @@ def test_a_video_lesson_scene_renders_a_video_tag(device, db_session):
     tablet = device("Priya")
     assert tablet.post(f"/activities/{code}/open").status_code == 303
     page = tablet.get(f"/activities/{code}").text
-    assert f'<video controls preload="metadata" src="/media/{v["sha256"]}">' in page
+    assert f'<video controls playsinline preload="metadata" src="/media/{v["sha256"]}"' in page
+    assert f'aria-label="{v["alt"]}"' in page
+    part = tablet.get(f"/media/{v['sha256']}", headers={"Range": "bytes=0-1"})
+    assert part.status_code == 206 and part.content == MP4_BYTES[:2]
+    assert part.headers["content-range"] == f"bytes 0-1/{len(MP4_BYTES)}"

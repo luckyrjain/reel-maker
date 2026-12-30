@@ -23,7 +23,7 @@ learning package bundle: the Cut's video becomes a `LESSON` package's only
 scene, and an LLM drafts a handful of `CHECK` packages (prompt, 3 options,
 hint, explanation, and the skill code) from the Cut's own `vo_script` text.
 The bundle is fed through the **existing, unmodified** `import_bundle()` —
-same schema validator, same size caps, same two-approval (educator + parent)
+same schema validator, same size caps, same approval (parent, and educator or AI check)
 gate before anything releases to a child.
 
 This was chosen over two alternatives:
@@ -53,8 +53,8 @@ This was chosen over two alternatives:
   generally map onto arbitrary video content, and forcing the LLM to invent
   one would be worse than not offering it. Within the 5 offered skills, the
   model can still tag the wrong one — mitigated by the existing release
-  gate: every imported package still needs educator approval and parent
-  approval before a child ever sees it, same as a hand-authored one. No new
+  gate: every imported package still needs an educator approval or an AI check, and the parent's
+  approval, before a child ever sees it, same as a hand-authored one. No new
   gate is added for this reason specifically; the existing one already
   covers it.
 - Default 3 check questions per video (matches the schema's fixed
@@ -483,7 +483,8 @@ Mirrors existing `engine/learning` test conventions, not a generic list:
   step 9) and has no concept of "narration baked into a sibling lesson's
   video." Cosmetic only — that function feeds a display line, never a
   release/import gate — not worth special-casing for a first version.
-- **No HTTP byte-range support on `GET /media/{sha256}`** (`api/child_app.py`),
+- **(Done since, in PR #76: `api/learning_media.py` answers ranges. A real iPad is still to be tried.)**
+  **No HTTP byte-range support on `GET /media/{sha256}`** (`api/child_app.py`),
   found by the implementation's final whole-branch review, not addressed
   here: the route is a plain full-body `Response`, re-reading and
   re-hashing the whole file (`packages.read_media()`) on every request,

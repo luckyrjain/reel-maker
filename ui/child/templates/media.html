@@ -1,5 +1,5 @@
 {% macro media(items) %}{% for m in items %}
 {% if m.kind == "image" %}<img src="/media/{{ m.sha256 }}" alt="{{ m.alt }}">
-{% elif m.kind == "video" %}<video controls preload="metadata" src="/media/{{ m.sha256 }}"></video>
+{% elif m.kind == "video" %}<video controls playsinline preload="metadata" src="/media/{{ m.sha256 }}" aria-label="{{ m.alt }}"></video>
 {% else %}<audio controls preload="none" src="/media/{{ m.sha256 }}" aria-label="Listen"></audio>{% endif %}
 {% endfor %}{% endmacro %}

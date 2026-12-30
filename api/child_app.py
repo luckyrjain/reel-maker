@@ -10,7 +10,7 @@ import secrets
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import IntegrityError
@@ -22,6 +22,7 @@ from starlette.responses import PlainTextResponse
 from api.auth import is_cross_site
 from api.config import settings
 from api.db import get_db
+from api.learning_media import media_response
 from api.models import LearningChild
 from engine.learning import children, packages, play
 
@@ -140,10 +141,8 @@ def journal(request: Request, child: LearningChild = Depends(current_child), db:
 
 
 @app.get("/media/{sha256}")
-def media(sha256: str, child: LearningChild = Depends(current_child), db: Session = Depends(get_db)):
-    data = play.media(db, child, sha256)
-    return Response(data, media_type=packages.media_type(data), headers={
-        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+def media(sha256: str, request: Request, child: LearningChild = Depends(current_child), db: Session = Depends(get_db)):
+    return media_response(request, play.media(db, child, sha256))
 
 
 def _activity_page(request: Request, db: Session, child: LearningChild, code: str, *, screen: int = 1,

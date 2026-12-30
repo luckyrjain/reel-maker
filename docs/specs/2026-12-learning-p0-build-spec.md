@@ -12,9 +12,9 @@ One parent, one or more children aged 7–9, English, home network, one develope
 |---|---|
 | Six skills: M01, M03, M04, L02, L04, G01 | The other 61 skills |
 | Hand-written lessons and checks | AI generation |
-| Interactive player | MP4 export |
+| Interactive player | MP4 export (a lesson may contain a ready-made MP4) |
 | Parent and child progress views | Weekly plans, printable reports |
-| Offline educator approval | Reviewer accounts |
+| Offline educator approval, or an AI check for the owner's own child | Reviewer accounts |
 | Two themes plus neutral, teaching scenes only | Custom themes |
 | Export, delete, backup, restore | Import, adult handover |
 | Fixed difficulty | Challenge levels (R41), placement (R44) |
@@ -71,7 +71,7 @@ This section defines what a child can be served. Nothing else can be served.
 - **PKG-6** Every check has exactly three options and exactly one correct option.
 - **PKG-7** Options are shuffled when shown and the order is stored. Answers are recorded by option id.
 
-States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. The only backward step is `RELEASED → APPROVED` after a restore (BAK-5).
+States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. There are two backward steps: `RELEASED → APPROVED` after a restore (BAK-5), and `APPROVED → DRAFT` when an AI check adds something that the parent has to read first (APP-4).
 
 ## 5. Educator approval, offline
 
@@ -80,10 +80,10 @@ States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. The o
 3. The teacher replies with the date and the codes approved, or with corrections.
 4. The parent records the teacher's name, qualification, date, codes and the reply text.
 
-- **APP-1** A package can be released only with an educator approval and a parent approval for its exact code.
+- **APP-1** A package can be released only with a parent approval and either an educator approval or an AI check, all for its exact code.
 - **APP-2** The educator must be a different person from the parent. This is a procedure, not something the software can prove, and the screen says so.
 - **APP-3** The parent must open the exact package preview before approving it.
-- **APP-4** AI review never counts as either approval.
+- **APP-4** An AI check can stand in for the educator **for the owner's own child only** (DEC-13). It is stored as `ai_check` with the checker's name, never as an educator or a parent, and every screen says so. The checker answers each question without seeing the key; the app compares the answers with the key itself, and a question answered differently is not approved whatever the checker's verdict. Before anyone else's child uses the content, an educator approval is needed. It can be added after release. That the child is the owner's own, and that the checker did not see the key, are procedures, not something the software can prove (the import files and the review pack contain the key). A check that did not pass is kept as `ai_failed` and shown; it takes an earlier AI pass away, also from a released item, which stays in use until the parent revokes it. A note or a failure undoes the parent's approval of an item that is not released yet, so that the parent reads it first. The report is JSON: `{"report": "ai-check-1", "checker": "...", "checked_on": "2026-12-30", "items": [{"code": "<full version code>", "verdict": "ok", "answer": "o2", "notes": ""}]}`. `verdict` is `ok` or `fix`; `answer` is null for a lesson. A report never undoes a later one, and of a pass and a failure on the same day the failure counts.
 
 ## 6. Sessions and questions
 
@@ -150,7 +150,7 @@ If no unseen released check exists for the required role, show "Needs new questi
 | `kls_device` | Child, token hash, expiry, revoked at |
 | `kls_pairing_code` | Child, code hash, expiry, used at |
 | `kls_package` | Version code, type, skill, role, family, content JSON, state |
-| `kls_approval` | Version code, role (educator or parent), name, qualification, date, reply |
+| `kls_approval` | Version code, role (educator, ai_check, ai_failed or parent), name, qualification, date, reply |
 | `kls_shown` | Child, package, option order, shown at. Unique per child and family for checks |
 | `kls_event` | Child, sequence, type (`open`, `finish`, `hint`, `answer`, `skip`), package, option, correct, assisted, time |
 
@@ -167,7 +167,7 @@ There is no separate deny journal.
 - **BAK-2** Child keys live outside the backup folder, with one spare copy the parent controls. The parent downloads it from the Backups page and confirms that it is stored. The page asks again if the key ever had to be replaced.
 - **BAK-3** Deleting a child removes their rows, their key and the spare copy. Older backup files for that child then cannot be read. The screen reminds the parent to remove the spare copy and waits for confirmation, with the nickname typed in. Backup files for that child on this computer go too. If the key cannot be removed, the child stays.
 - **BAK-4** Files the parent already exported cannot be recalled. The screen says so.
-- **BAK-5** After any restore the child app starts locked. All devices are revoked and every `RELEASED` package returns to `APPROVED`. The parent reconfirms each child and re-releases each package. Restored children are paused, and resuming one is the confirmation. Devices and pairing codes are not in the backup at all.
+- **BAK-5** After any restore the child app starts locked. All devices are revoked and every `RELEASED` package returns to `APPROVED`, or to `DRAFT` without the parent's approval if it failed an AI check while in use. The parent reconfirms each child and re-releases each package. Restored children are paused, and resuming one is the confirmation. Devices and pairing codes are not in the backup at all.
 - **BAK-6** `APP_PASSWORD` is not in the database, so a restore cannot bring back an old one.
 - **BAK-7** Backups older than 30 days are deleted. One restore onto a clean machine must pass before the pilot.
 
@@ -199,8 +199,10 @@ Operator app, all under `/api/learning`:
 | `GET /children/{id}/export` | JSON export |
 | `GET, POST /packages` · `GET /packages/{code}` | List, import, preview |
 | `POST /packages/{code}/approvals` · `/release` · `/revoke` | Approval steps. After an approval the next item to check opens |
-| `POST /releases` | Release every item that has both approvals |
+| `POST /releases` | Release every approved item; of two versions, only the later one |
 | `GET /ready` | What is still missing before a child can start (section 18) |
+| `POST /educator-approvals` | Record a teacher's reply |
+| `POST /ai-checks` | Import an AI check report (APP-4) |
 | `POST /review-packs` | Export the review pack |
 
 Child app:
@@ -236,7 +238,7 @@ Each skill needs 5 `ACQUIRE`, 3 `TRANSFER`, 3 `DELAYED` and 2 worked examples: 7
 | M01 | 11 | 11 |
 | L02 | 11 | 11 |
 
-All 66 checks are drafted, and each has a hint and an explanation. All six skills have a lesson in the neutral theme, two worked examples, pictures, alt text a narration script and recorded audio in the voice `en-IN-NeerjaNeural` (111 clips), but no second theme. A teacher has had a first look at G01 and found it good; nothing is formally approved.
+All 66 checks are drafted, and each has a hint and an explanation. All six skills have a lesson in the neutral theme, two worked examples, pictures, alt text, a narration script and recorded audio in the voice `en-IN-NeerjaNeural` (111 clips), but no second theme. Each lesson also has a version with a video, which is the one in use. A teacher has had a first look at G01 and found it good; nothing is formally approved.
 
 ## 15. Build order
 
@@ -271,7 +273,7 @@ One check per row, one automated test each unless marked manual.
 | P0-11 | PKG-1 | A package with an unknown field or a missing answer is rejected |
 | P0-12 | PKG-2 | Changing one media byte changes the version code |
 | P0-13 | PKG-4 | Importing a check whose family appears in a lesson is rejected |
-| P0-14 | APP-1 | Release fails if either approval is missing or is for another code |
+| P0-14 | APP-1 | Release fails without the parent, with neither an educator approval nor a passed AI check, or if an approval is for another code |
 | P0-15 | APP-1 | The review pack shows every item and its code, and no child data |
 | P0-16 | SES-9 | A revoked package cannot be opened, answered or streamed |
 | P0-17 | SES-6 | Before answering, no response, page, file name or alt text contains the answer |
@@ -298,7 +300,7 @@ One check per row, one automated test each unless marked manual.
 | P0-38 | BAK-5 | After a restore no device works and no package is served |
 | P0-39 | BAK-7 | Manual: a clean machine is restored from backup, with the time recorded |
 | P0-40 | DATA-4, NET-6 | Recorded outbound traffic during a child session is empty, and the child app's container cannot reach the internet |
-| P0-41 | APP-1 | Manual: every released package has both approvals on file |
+| P0-41 | APP-1 | Manual: every released package has the approvals of APP-1 on file |
 | P0-42 | DASH-D | Manual: the child view shows no failures, percentages or other children |
 | P0-43 | EV-9 | G01 with axle and ramp correct but wheel never correct stays below Independent |
 
@@ -309,7 +311,7 @@ Besides the automated tests, `tests/learning_stack.py` runs on GitHub for every 
 | ID | Decision | Status |
 |---|---|---|
 | DEC-1 | No VPN; educator reviews offline | Follows from owner's constraint |
-| DEC-2 | Six skills, no AI generation, no MP4 in P0 | Proposed, owner to confirm |
+| DEC-2 | Six skills, no AI generation, no MP4 export in P0 | Proposed, owner to confirm |
 | DEC-3 | Two themes plus neutral, teaching scenes only | Proposed, owner to confirm |
 | DEC-4 | Per-child backup keys replace the deny journal | Proposed, owner to confirm |
 | DEC-5 | Keep the Independent rule but show it as "Early evidence" | Proposed, educator to confirm |
@@ -319,10 +321,11 @@ Besides the automated tests, `tests/learning_stack.py` runs on GitHub for every 
 | DEC-10 | The details in section 8 | Proposed, owner to confirm |
 | DEC-11 | Computer voice from the Edge browser, for use at home during the pilot only (section 13) | Owner chose the voice on 28 December 2026; limits proposed |
 | DEC-12 | The second theme waits until after the pilot. The pilot starts with the neutral theme only | Proposed, owner to confirm |
+| DEC-13 | An AI check plus the parent may release content for the owner's own child, without waiting for the educator | Owner, 30 December 2026 |
 | DEC-8 | Data-protection position before anyone outside the family uses it | Open, needs counsel |
 
 ## 18. Pilot entry (B9)
 
-The parent opens **Ready for the trial?** on the Learning content page. It checks what the app can see: six complete skills, both approvals on every released item, a recording and intact files for each, a recent backup, stored spare keys, an address for the tablets, and a connected device.
+The parent opens **Ready for the trial?** on the Learning content page. It checks what the app can see: six complete skills, a check by a teacher or AI and the parent's approval on every released item, a recording and intact files for each, a recent backup, stored spare keys, an address for the tablets, and a connected device.
 
 The rest is in [`docs/learning-trial.md`](../learning-trial.md): the checks by hand, how to run the trial, when to stop, and what to decide afterwards. The parent signs off by starting it.

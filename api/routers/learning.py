@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from api.config import settings
 from api.db import get_db
+from api.learning_media import media_response
 from api.models import Cut, CutStatus, LearningApproval, LearningChild, LearningPackage
 from engine.learning import backup, children, clock, evidence, packages, play, ready
 from engine.learning import from_cut as from_cut_module
@@ -29,7 +30,7 @@ def _list_page(request: Request, db: Session, *, message: str = "", error: str =
     rows = [(p, packages.approvals(db, p.code)) for p in packages.in_order(db)]
     cuts = db.query(Cut).filter(Cut.status.in_((CutStatus.approved, CutStatus.published))).order_by(Cut.id).all()
     return templates.TemplateResponse(request, "learning_packages.html", {
-        "packages": rows, "approved": sum(p.status == "approved" for p, _ in rows),
+        "packages": rows, "older": packages.older_versions([p for p, _ in rows]), "approved": sum(p.status == "approved" for p, _ in rows),
         "to_check": next(iter(packages.waiting_for_parent(db)), None),
         "cuts": cuts, "message": message, "error": error, "today": clock.today().isoformat(),
     }, status_code=status_code)
@@ -40,6 +41,7 @@ def _package_page(request: Request, db: Session, code: str, *, error: str = "", 
         "package": _get(db, code), "approvals": packages.approvals(db, code),
         "reasons": packages.REVOKE_REASONS, "error": error,
         "waiting": packages.waiting_for_parent(db, after=code), "parent_name": _last_parent_name(db),
+        "older": code in packages.older_versions(packages.in_order(db)),
         "has_audio": packages.every_part_has_audio(_get(db, code).content),
     }, status_code=status_code)
 
@@ -63,6 +65,7 @@ def _change(request: Request, db: Session, code: str, action, *, go_on: bool = F
     except (packages.PackageError, IntegrityError) as e:
         db.rollback()
         message = str(e) if isinstance(e, packages.PackageError) else "this changed in another tab: check and retry"
+        packages.record_preview(db, code)  # the answer shows the whole item, with what was added since
         return _package_page(request, db, code, error=message, status_code=409)
     if go_on:  # 72 items are a lot of clicks: straight on to the next one to check
         waiting = packages.waiting_for_parent(db, after=code)
@@ -123,22 +126,27 @@ def revoke_package(code: str, request: Request, reason: str = Form(""), db: Sess
 
 @router.post("/releases", response_class=HTMLResponse)
 def release_everything_approved(request: Request, db: Session = Depends(get_db)):
-    """Each release still checks both approvals and every file. One that fails does not stop the others."""
+    """Each release still checks the approvals and every file. One that fails does not stop the others. Of two
+    approved versions only the later one is tried."""
     done, problems = 0, []
-    for code in [p.code for p in packages.in_order(db) if p.status == "approved"]:
+    approved = [p for p in packages.in_order(db) if p.status == "approved"]
+    older = packages.older_versions([p for p in packages.in_order(db) if p.status in ("approved", "released")]) & {
+        p.code for p in approved}
+    for code in [p.code for p in approved if p.code not in older]:
         try:
             packages.release(db, code)
             done += 1
         except packages.PackageError as e:
             db.rollback()
             problems.append(f"{packages.short_code(code)}: {e}.")
-    return _list_page(request, db, message=f"Released {done}.",
+    return _list_page(request, db, message=f"Released {done}." + (f" Left out {len(older)}: there is a later version." if older else ""),
                       error=f"Not released: {' '.join(problems)}" if problems else "", status_code=409 if problems else 200)
 
 
 @router.get("/ready", response_class=HTMLResponse)
 def ready_for_the_trial(request: Request, db: Session = Depends(get_db)):
-    return templates.TemplateResponse(request, "learning_ready.html", {"checks": ready.report(db)})
+    return templates.TemplateResponse(request, "learning_ready.html", {
+        "checks": ready.report(db), "without_teacher": ready.released_without_teacher(db)})
 
 
 @router.post("/educator-approvals", response_class=HTMLResponse)
@@ -151,17 +159,34 @@ def record_educator_approval(
             on = date.fromisoformat(approved_on)
         except ValueError:
             raise packages.PackageError("enter the date of the reply")
-        packages.approve_as_educator(db, codes, name=name, qualification=qualification, approved_on=on, reply=reply)
+        done = packages.approve_as_educator(db, codes, name=name, qualification=qualification, approved_on=on, reply=reply)
     except (packages.PackageError, LookupError, IntegrityError) as e:
         db.rollback()
         message = str(e) if not isinstance(e, IntegrityError) else "this changed in another tab: check and retry"
         return _list_page(request, db, error=f"Nothing was recorded. {message}", status_code=409)
-    return _list_page(request, db, message=f"Recorded the teacher's approval of {len(set(codes))}.")
+    return _list_page(request, db, message=f"Recorded the teacher's approval of {done}."
+                      + (f" Left out {left}: revoked, or already approved by a teacher." if (left := len(set(codes)) - done) else ""))
+
+
+@router.post("/ai-checks", response_class=HTMLResponse)
+def record_ai_check(request: Request, report: UploadFile = File(...), db: Session = Depends(get_db)):
+    try:
+        result = packages.record_ai_check(db, report.file.read(packages.MAX_REPORT_BYTES + 1))
+    except (packages.PackageError, IntegrityError) as e:
+        db.rollback()
+        message = str(e) if isinstance(e, packages.PackageError) else "this changed in another tab: check and retry"
+        return _list_page(request, db, error=f"Nothing was recorded. {message}", status_code=422)
+    message = " ".join([f"Recorded the AI check of {result.recorded} that passed."]
+                       + [f"Nothing new about {result.repeated}."] * bool(result.repeated)
+                       + [f"{result.unknown} are not imported here."] * bool(result.unknown)
+                       + [f"{result.noted_in_use} in use came with a new note: open the ones marked \"with a note\"."] * bool(result.noted_in_use)
+                       + [f"{result.reopened} that you had approved came back with a note: please look at them again."] * bool(result.reopened))
+    return _list_page(request, db, message=message, error=f"Not passed: {' '.join(result.failed)}" if result.failed else "")
 
 
 @router.post("/review-packs")
 def export_review_pack(request: Request, codes: list[str] = Form(default=[]), db: Session = Depends(get_db)):
-    """One self-contained page for the teacher. Print it to PDF to send it by phone."""
+    """One self-contained page for the teacher. A printout or PDF of it has no sound and no video."""
     if not codes:
         return _list_page(request, db, error="Select at least one package.", status_code=422)
     chosen = [_get(db, code) for code in dict.fromkeys(codes)]
@@ -173,7 +198,8 @@ def export_review_pack(request: Request, codes: list[str] = Form(default=[]), db
     try:
         page = templates.get_template("learning_review_pack.html").render(
             packages=chosen, pack_code=packages.pack_code([p.code for p in chosen]),
-            data_uri=data_uri, today=clock.today().isoformat())
+            data_uri=data_uri, has_video=any(m["kind"] == "video" for p in chosen for m in packages.media_items(p.content)),
+            today=clock.today().isoformat())
     except packages.PackageError as e:
         return _list_page(request, db, error=str(e), status_code=409)
     return Response(page, media_type="text/html", headers={
@@ -181,13 +207,12 @@ def export_review_pack(request: Request, codes: list[str] = Form(default=[]), db
 
 
 @router.get("/media/{sha256}")
-def preview_media(sha256: str):
+def preview_media(sha256: str, request: Request):
     try:
         data = packages.read_media(sha256)
     except packages.PackageError:
         raise HTTPException(status_code=404, detail="Media not found")
-    return Response(data, media_type=packages.media_type(data), headers={
-        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+    return media_response(request, data)
 
 
 # --- children and devices ----------------------------------------------------------------

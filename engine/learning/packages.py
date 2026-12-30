@@ -9,6 +9,7 @@ import io
 import json
 import re
 import zipfile
+from dataclasses import dataclass, field
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -26,7 +27,11 @@ MAX_UNPACKED_BYTES = 100 * 1024 * 1024
 MAX_BUNDLE_FILES = 500
 SHORT_CODE_LENGTH = 12
 
-ROLES = ("educator", "parent")
+# Who can vouch for the content besides the parent (APP-1, APP-4). An AI check is recorded as an AI
+# check and never as a teacher, so what was released on it alone can always be told apart. A check that
+# did not pass is kept as "ai_failed", which allows nothing.
+REVIEWERS = ("educator", "ai_check")
+MAX_REPORT_BYTES = 2 * 1024 * 1024
 # Only "content_error" invalidates evidence (EV-5); B5 reads the stored reason.
 REVOKE_REASONS = {"content_error": "The content or answer is wrong", "rights": "Rights or licence problem",
                   "other": "Another reason"}
@@ -250,25 +255,39 @@ def _clean(value: str, name: str, limit: int) -> str:
     return value
 
 
+def _person(name: str) -> str:
+    return " ".join(name.split()).casefold().removeprefix("ai:").strip()
+
+
+def may_be_released(roles) -> bool:
+    """APP-1: the parent, and a teacher or an AI check."""
+    return "parent" in roles and any(r in roles for r in REVIEWERS)
+
+
 def _approve(db: Session, package: LearningPackage, **fields) -> None:
-    if package.status != "draft":
+    # A teacher may still look at something that is already in use on an AI check.
+    late = fields["role"] == "educator" and package.status in ("approved", "released")
+    if package.status != "draft" and not late:
         raise PackageError(f"{short_code(package.code)} is {package.status}, not a draft")
     existing = approvals(db, package.code)
     if fields["role"] in existing:
         raise PackageError(f"{short_code(package.code)} already has this approval")
     for other in existing.values():
-        if " ".join(other.name.split()).casefold() == " ".join(fields["name"].split()).casefold():
-            raise PackageError("the educator and the parent must be different people")  # APP-2
+        if _person(other.name) == _person(fields["name"]):  # APP-2
+            raise PackageError("the educator, the parent and the AI checker must have different names")
     db.add(LearningApproval(package_code=package.code, **fields))
-    if set(existing) | {fields["role"]} == set(ROLES):
+    if package.status == "draft" and may_be_released({*existing, fields["role"]}):
         transition(package, "approved", PACKAGE_TRANSITIONS)
 
 
 def approve_as_educator(db: Session, codes: list[str], *, name: str, qualification: str,
-                        approved_on: date, reply: str) -> None:
+                        approved_on: date, reply: str) -> int:
     """Record a teacher's offline reply. It must quote the codes, or the code of exactly this set,
-    so an approval of an earlier version cannot be attached to a later one."""
+    so an approval of an earlier version cannot be attached to a later one. Items that were revoked or
+    approved since the pack was made are left out. Returns how many were recorded."""
     name = _clean(name, "Teacher's name", 200)
+    if name.casefold().startswith("ai:"):
+        raise PackageError("an AI check is not a teacher's approval")  # APP-4
     qualification = _clean(qualification, "Qualification", 300)
     reply = _clean(reply, "The teacher's reply", 5000)
     codes = sorted(set(codes))
@@ -282,16 +301,133 @@ def approve_as_educator(db: Session, codes: list[str], *, name: str, qualificati
         if missing:
             raise PackageError(f"the reply does not quote {', '.join(missing[:5])}"
                                + (f" and {len(missing) - 5} more" if len(missing) > 5 else ""))
+    done = 0
     for code in codes:
-        _approve(db, get_package(db, code, lock=True), role="educator", name=name,
-                 qualification=qualification, approved_on=approved_on, reply=reply)
+        package = get_package(db, code, lock=True)
+        if package.status == "revoked" or "educator" in approvals(db, code):
+            continue
+        _approve(db, package, role="educator", name=name, qualification=qualification,
+                 approved_on=approved_on, reply=reply)
+        done += 1
+    if not done:
+        raise PackageError("every picked item is revoked or already has a teacher's approval")
     db.commit()
+    return done
+
+
+@dataclass
+class AiCheckResult:
+    recorded: int = 0
+    failed: list[str] = field(default_factory=list)  # one sentence each, for the parent
+    repeated: int = 0  # says nothing new, or is about a revoked item
+    unknown: int = 0   # not imported here
+    reopened: int = 0  # the parent had approved it, and has to read this first
+    noted_in_use: int = 0  # passed with a new note, and children use it already
+
+
+def _read_ai_report(data: bytes) -> tuple[str, date, dict[str, tuple]]:
+    try:
+        if len(data) > MAX_REPORT_BYTES:
+            raise ValueError
+        report = json.loads(data.decode("utf-8-sig"))
+        json.dumps(report, ensure_ascii=False).encode("utf-8")  # half a character cannot be stored, and neither
+        if b"\\u0000" in data:                                  # can this one: refuse them here
+            raise ValueError
+        checker, on, items = report["checker"], date.fromisoformat(report["checked_on"]), report["items"]
+        if report["report"] != "ai-check-1" or not isinstance(checker, str) or not isinstance(items, list):
+            raise ValueError
+        rows = {}
+        for item in items:
+            code, verdict, chosen, notes = item["code"], item["verdict"], item.get("answer"), item.get("notes", "")
+            if verdict not in ("ok", "fix") or code in rows or not isinstance(notes, str):
+                raise ValueError
+            rows[code] = verdict, chosen, re.sub(r"\n\s*\n", "\n", notes.strip())[:5000]  # an empty line separates reports, see _said
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
+        raise PackageError("this is not a readable AI check report") from e
+    if on > clock.today():
+        raise PackageError("the date of the check is in the future")
+    return _clean(checker.strip().removeprefix("AI:"), "The checker's name", 150), on, rows
+
+
+def record_ai_check(db: Session, data: bytes) -> AiCheckResult:
+    """Record an AI checker's report (APP-4): `ai_check` for what passed, `ai_failed` for what did not.
+
+    The app compares the checker's answers with the key itself, so a question it answered differently
+    cannot pass, whatever its verdict. A failure takes an earlier pass away, also from an item in use."""
+    checker, on, rows = _read_ai_report(data)
+    result = AiCheckResult()
+    known = sorted(p.code for p in in_order(db) if p.code in rows)
+    result.unknown = len(rows) - len(known)
+    for code in known:  # sorted, as in approve_as_educator, so that the two cannot deadlock
+        verdict, chosen, notes = rows[code]
+        package = get_package(db, code, lock=True)
+        given = approvals(db, code)
+        if any(_person(a.name) == _person(checker) for r, a in given.items() if r in ("educator", "parent")):
+            raise PackageError("the checker has the same name as the teacher or the parent")
+        problem = "" if verdict == "ok" else notes or "no reason given"
+        if package.type == "CHECK" and chosen != package.content["correct_option_id"]:
+            problem = f"the checker {'gave no' if chosen is None else 'chose another'} answer. {notes}".strip()
+        passed, failed = given.get("ai_check"), given.get("ai_failed")
+        note = (problem or notes)[:5000]
+        older = any(a and on < a.approved_on for a in (passed, failed))  # never undoes a newer report
+        if package.status == "revoked" or older:
+            new = False
+        elif problem:
+            new = not (failed and failed.approved_on == on and note in _said(failed))
+        else:  # of a pass and a failure on the same day, the failure counts
+            new = not (failed and failed.approved_on == on) and not (passed and (not note or note in _said(passed)))
+        if new:
+            before = failed if problem else passed
+            if before and before.reply and before.approved_on == on:
+                note = f"{before.reply}\n\n{note}"
+            for old in (passed, failed if problem else None):
+                if old is not None:
+                    db.delete(old)
+            db.flush()
+            db.add(LearningApproval(package_code=code, role="ai_failed" if problem else "ai_check",
+                                    name=f"AI: {checker}", approved_on=on, reply=note or None))
+            db.flush()
+            if package.status == "released":
+                result.noted_in_use += bool(note and not problem)
+            elif note:
+                result.reopened += _parent_must_look_again(db, package, given.get("parent"))
+            if package.status == "draft" and may_be_released(approvals(db, code)):
+                transition(package, "approved", PACKAGE_TRANSITIONS)
+            result.recorded += not problem
+        else:
+            result.repeated += 1
+            if passed and not problem and not older:
+                passed.approved_on = on  # nothing new, but as good as today's: an older failure does not undo it
+        on_record = not new and failed is not None and passed is not None and note in _said(failed)
+        if problem and package.status != "revoked" and not on_record:
+            in_use = " It is in use now: open it, and revoke it if this is right." if package.status == "released" else ""
+            than = f" This is from {on}, before the check on record." if older else ""
+            result.failed.append(f"{package.skill} {package.family or 'lesson'} ({short_code(code)}): {problem}{than}{in_use}")
+    db.commit()
+    result.failed.sort()
+    return result
+
+
+def _said(check: LearningApproval) -> list[str]:
+    """What the reports of one day said about an item, one text for each."""
+    return (check.reply or "").split("\n\n")
+
+
+def _parent_must_look_again(db: Session, package: LearningPackage, given: LearningApproval | None) -> bool:
+    """The checker said something that the parent has not read, so an earlier approval or an open tab does not count."""
+    package.previewed_at = None
+    if given is not None:
+        db.delete(given)
+        db.flush()
+        if package.status == "approved":
+            transition(package, "draft", PACKAGE_TRANSITIONS)
+    return given is not None
 
 
 def approve_as_parent(db: Session, code: str, *, name: str) -> None:
     package = get_package(db, code, lock=True)
     if package.previewed_at is None:
-        raise PackageError("open the preview before approving")  # APP-3
+        raise PackageError("check this preview before approving: it is new to you, or an AI check has added something to it")  # APP-3
     _approve(db, package, role="parent", name=_clean(name, "Your name", 200), approved_on=clock.today())
     db.commit()
 
@@ -300,6 +436,14 @@ def in_order(db: Session) -> list[LearningPackage]:
     """Skill by skill, the lesson first."""
     return db.query(LearningPackage).order_by(LearningPackage.skill, LearningPackage.type.desc(),
                                               LearningPackage.family, LearningPackage.created_at).all()
+
+
+def older_versions(rows: list[LearningPackage]) -> set[str]:
+    """Codes for which `rows` holds a later import of the same thing. Only one of them can be released."""
+    latest = {}
+    for p in sorted((p for p in rows if p.status != "revoked"), key=lambda p: (p.created_at, p.code)):
+        latest[p.type, p.skill, p.family, p.theme] = p.code
+    return {p.code for p in rows if p.status != "revoked"} - set(latest.values())
 
 
 def waiting_for_parent(db: Session, *, after: str = "") -> list[str]:
@@ -311,8 +455,8 @@ def waiting_for_parent(db: Session, *, after: str = "") -> list[str]:
 
 def release(db: Session, code: str) -> None:
     package = get_package(db, code, lock=True)
-    if set(approvals(db, code)) != set(ROLES):  # APP-1, checked again and not inferred from the status
-        raise PackageError("release needs both the educator's and the parent's approval of this version")
+    if not may_be_released(approvals(db, code)):  # APP-1, checked again and not inferred from the status
+        raise PackageError("release needs a teacher's approval or an AI check, and the parent's approval, of this version")
     if package.status != "approved":
         raise PackageError(f"this package is {package.status}")
     for item in media_items(package.content):
