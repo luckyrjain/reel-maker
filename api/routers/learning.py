@@ -65,6 +65,7 @@ def _change(request: Request, db: Session, code: str, action, *, go_on: bool = F
     except (packages.PackageError, IntegrityError) as e:
         db.rollback()
         message = str(e) if isinstance(e, packages.PackageError) else "this changed in another tab: check and retry"
+        packages.record_preview(db, code)  # the answer shows the whole item, with what was added since
         return _package_page(request, db, code, error=message, status_code=409)
     if go_on:  # 72 items are a lot of clicks: straight on to the next one to check
         waiting = packages.waiting_for_parent(db, after=code)
@@ -129,7 +130,8 @@ def release_everything_approved(request: Request, db: Session = Depends(get_db))
     approved versions only the later one is tried."""
     done, problems = 0, []
     approved = [p for p in packages.in_order(db) if p.status == "approved"]
-    older = packages.older_versions(approved)
+    older = packages.older_versions([p for p in packages.in_order(db) if p.status in ("approved", "released")]) & {
+        p.code for p in approved}
     for code in [p.code for p in approved if p.code not in older]:
         try:
             packages.release(db, code)
@@ -137,7 +139,7 @@ def release_everything_approved(request: Request, db: Session = Depends(get_db))
         except packages.PackageError as e:
             db.rollback()
             problems.append(f"{packages.short_code(code)}: {e}.")
-    return _list_page(request, db, message=f"Released {done}." + (f" Left out {len(older)}: a later version was released or tried instead." if older else ""),
+    return _list_page(request, db, message=f"Released {done}." + (f" Left out {len(older)}: there is a later version." if older else ""),
                       error=f"Not released: {' '.join(problems)}" if problems else "", status_code=409 if problems else 200)
 
 
@@ -174,9 +176,10 @@ def record_ai_check(request: Request, report: UploadFile = File(...), db: Sessio
         db.rollback()
         message = str(e) if isinstance(e, packages.PackageError) else "this changed in another tab: check and retry"
         return _list_page(request, db, error=f"Nothing was recorded. {message}", status_code=422)
-    message = " ".join([f"Recorded the AI check of {result.recorded}."]
+    message = " ".join([f"Recorded the AI check of {result.recorded} that passed."]
                        + [f"Nothing new about {result.repeated}."] * bool(result.repeated)
                        + [f"{result.unknown} are not imported here."] * bool(result.unknown)
+                       + [f"{result.noted_in_use} in use came with a new note: open the ones marked \"with a note\"."] * bool(result.noted_in_use)
                        + [f"{result.reopened} that you had approved came back with a note: please look at them again."] * bool(result.reopened))
     return _list_page(request, db, message=message, error=f"Not passed: {' '.join(result.failed)}" if result.failed else "")
 

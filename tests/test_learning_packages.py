@@ -13,12 +13,14 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 
 from api.db import get_db
 from api.main import app
 from api.models import LearningApproval, LearningPackage
-from engine.learning import clock
+from engine.learning import backup, clock
 from engine.learning import packages as P
+from engine.learning import ready
 
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>'
 MP4_BYTES = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00" + b"x" * 10
@@ -497,7 +499,7 @@ def ok(code, answer="o2", **changes):
 def test_an_ai_check_and_the_parent_can_release_and_it_is_never_a_teacher(client, db_session):
     code = add(db_session)
     r = client.post("/api/learning/ai-checks", files={"report": ("r.json", ai_report(ok(code, notes="Look at the hint.")))})
-    assert r.status_code == 200 and "Recorded the AI check of 1." in r.text and "AI, with a note" in r.text
+    assert r.status_code == 200 and "Recorded the AI check of 1 that passed." in r.text and "AI, with a note" in r.text
     given = P.approvals(db_session, code)
     assert set(given) == {"ai_check"} and given["ai_check"].name == "AI: Test model" and given["ai_check"].qualification is None
     with pytest.raises(P.PackageError, match="release needs"):  # the AI alone is not enough
@@ -521,7 +523,7 @@ def test_an_ai_check_and_the_parent_can_release_and_it_is_never_a_teacher(client
 def test_an_item_that_did_not_pass_gets_no_approval(client, db_session, item, message):
     good, bad = add(db_session), add(db_session, check("M03-F02"))
     r = client.post("/api/learning/ai-checks", files={"report": ("r.json", ai_report(ok(good), ok(bad) | item))})
-    assert "Recorded the AI check of 1." in r.text and f"M03 M03-F02 ({P.short_code(bad)}): " in r.text and message in r.text
+    assert "Recorded the AI check of 1 that passed." in r.text and f"M03 M03-F02 ({P.short_code(bad)}): " in r.text and message in r.text
     assert "ai_check" in P.approvals(db_session, good) and set(P.approvals(db_session, bad)) == {"ai_failed"}
 
 
@@ -561,6 +563,10 @@ def test_a_parent_cannot_pose_as_the_teacher_later(db_session):
 BAD = {"verdict": "fix", "notes": "KEY IS WRONG"}
 
 
+def yesterday(days=1):
+    return (clock.today() - timedelta(days=days)).isoformat()
+
+
 def failing(code, **changes):
     return ai_report(ok(code) | BAD, **changes)
 
@@ -568,7 +574,7 @@ def failing(code, **changes):
 def test_a_failed_check_stays_visible_until_the_parent_has_read_it(client, db_session):
     code = add(db_session)
     approve(db_session, code, teacher=False)
-    r = client.post("/api/learning/ai-checks", files={"report": ("r.json", failing(code))})
+    r = client.post("/api/learning/ai-checks", files={"report": ("r.json", failing(code, checked_on=yesterday()))})
     assert "KEY IS WRONG" in r.text and "AI: not passed" in client.get("/api/learning/packages").text
     assert set(P.approvals(db_session, code)) == {"ai_failed"}  # the parent has to look again
     with pytest.raises(P.PackageError, match="preview"):  # not from a tab that was already open
@@ -598,13 +604,51 @@ def test_a_later_failure_takes_the_pass_away_and_is_always_reported(client, db_s
     assert f"M03 {P.short_code(used)} was not." in client.get("/api/learning/ready").text
 
 
-def test_an_old_pass_does_not_undo_a_newer_failure_nor_an_old_failure_a_newer_pass(db_session):
-    code, earlier = add(db_session), (clock.today() - timedelta(days=1)).isoformat()
-    P.record_ai_check(db_session, failing(code))
-    assert P.record_ai_check(db_session, ai_report(ok(code), checked_on=earlier)) == P.AiCheckResult(repeated=1)
-    P.record_ai_check(db_session, ai_report(ok(code)))
-    assert P.record_ai_check(db_session, failing(code)) == P.AiCheckResult(repeated=1)
-    assert set(P.approvals(db_session, code)) == {"ai_check", "ai_failed"}
+def test_a_report_never_undoes_a_later_one(client, db_session):
+    code = add(db_session)
+    P.record_ai_check(db_session, ai_report(ok(code), checked_on=yesterday(3)))
+    P.record_ai_check(db_session, failing(code, checked_on=yesterday()))
+    for days in (3, 2, 1):  # of the same day, the failure counts
+        assert P.record_ai_check(db_session, ai_report(ok(code), checked_on=yesterday(days))) == P.AiCheckResult(repeated=1)
+    old = P.record_ai_check(db_session, ai_report(ok(code) | BAD | {"notes": "Typo."}, checked_on=yesterday(2)))
+    assert "Typo. This is from" in old.failed[0]  # told, but not kept in place of the later one
+    assert P.approvals(db_session, code)["ai_failed"].reply == "KEY IS WRONG"
+    assert P.record_ai_check(db_session, ai_report(ok(code))).recorded == 1
+    approve(db_session, code, teacher=False)
+    assert "AI, after an earlier failure" in client.get("/api/learning/packages").text
+    assert P.record_ai_check(db_session, failing(code, checked_on=yesterday())) == P.AiCheckResult(repeated=1)
+    P.record_ai_check(db_session, ai_report(ok(code, notes="Old note."), checked_on=yesterday(2)))
+    assert P.get_package(db_session, code).status == "approved"  # not undone by any of these
+    # the same words on a later day are news, and a later report replaces an earlier one
+    assert len(P.record_ai_check(db_session, failing(code)).failed) == 1
+    assert {r: a.reply for r, a in P.approvals(db_session, code).items()} == {"ai_failed": "KEY IS WRONG"}
+
+
+def test_two_reports_of_one_day_are_both_kept(db_session):
+    bad, noted = add(db_session), add(db_session, check("M03-F02"))
+    for text in ("One.", "Two."):
+        P.record_ai_check(db_session, ai_report(ok(bad) | BAD | {"notes": text}, ok(noted, notes=text)))
+    assert P.approvals(db_session, bad)["ai_failed"].reply == P.approvals(db_session, noted)["ai_check"].reply == "One.\nTwo."
+    approve(db_session, noted, teacher=False)
+    for again in ({"notes": "One."}, {"notes": ""}):
+        P.record_ai_check(db_session, ai_report(ok(noted) | again))
+    assert P.get_package(db_session, noted).status == "approved"
+    assert P.approvals(db_session, noted)["ai_check"].reply == "One.\nTwo."
+
+
+def test_a_note_on_an_item_in_use_is_pointed_out(client, db_session):
+    code = released(db_session)
+    r = client.post("/api/learning/ai-checks", files={"report": ("r.json", ai_report(ok(code, notes="Look.")))})
+    assert "1 in use came with a new note" in r.text and P.get_package(db_session, code).status == "released"
+
+
+def test_an_open_tab_shows_what_is_new_and_then_approves(client, db_session):
+    code = add(db_session)
+    client.get(f"{URL}/{code}")
+    P.record_ai_check(db_session, ai_report(ok(code, notes="Look again.")))
+    r = client.post(f"{URL}/{code}/approvals", data={"name": "A. Parent"})
+    assert r.status_code == 409 and "Look again." in r.text
+    assert client.post(f"{URL}/{code}/approvals", data={"name": "A. Parent"}).status_code == 303
 
 
 def test_a_note_that_arrives_after_the_parents_approval_has_to_be_read(client, db_session):
@@ -666,8 +710,9 @@ def test_a_teachers_reply_for_a_pack_survives_what_happened_since(client, db_ses
     assert client.post("/api/learning/educator-approvals", data=form).status_code == 409
 
 
-def test_of_two_versions_the_later_one_is_released_and_the_older_one_is_marked(client, db_session):
-    old, new = add(db_session, lesson()), add(db_session, lesson("M03-F08"))
+@pytest.mark.parametrize("first, second", [("M03-F09", "M03-F08"), ("M03-F08", "M03-F09")])
+def test_of_two_versions_the_later_one_is_released_and_the_older_one_is_marked(client, db_session, first, second):
+    old, new = add(db_session, lesson(first)), add(db_session, lesson(second))
     P.get_package(db_session, old).created_at -= timedelta(days=1)
     for code in (new, old):
         approve(db_session, code, teacher=False)
@@ -680,6 +725,8 @@ def test_of_two_versions_the_later_one_is_released_and_the_older_one_is_marked(c
     r = client.post("/api/learning/releases")
     assert r.status_code == 200 and "Released 1. Left out 1" in r.text
     assert [P.get_package(db_session, c).status for c in (old, new)] == ["approved", "released"]
+    r = client.post("/api/learning/releases")
+    assert r.status_code == 200 and "Released 0. Left out 1" in r.text
     P.revoke(db_session, new, reason="other")
     assert "older version" not in client.get("/api/learning/packages").text
 
@@ -689,3 +736,98 @@ def test_the_review_pack_asks_for_the_video_to_be_watched(client, db_session, co
     P.import_bundle(db_session, bundle(content, media=(SVG, MP4_BYTES)))
     code = P.version_code(content)
     assert ("Some lessons have a video" in client.post("/api/learning/review-packs", data={"codes": [code]}).text) is said
+
+
+# --- details found missing by deliberate faults ------------------------------------------------------
+
+N = len(MP4_BYTES)
+
+
+@pytest.mark.parametrize("asked, status, body, where", [
+    ("bytes=0-0", 206, MP4_BYTES[:1], "0-0"), (f"bytes={N - 1}-", 206, MP4_BYTES[-1:], f"{N - 1}-{N - 1}"),
+    ("bytes=0-" + "9" * 5000, 200, MP4_BYTES, None), ("bytes=-" + "9" * 5000, 200, MP4_BYTES, None)])
+def test_the_smallest_part_and_absurd_numbers(client, asked, status, body, where):
+    sha = video(MP4_BYTES)["sha256"]
+    P.store_media(sha, MP4_BYTES)
+    r = client.get(f"/api/learning/media/{sha}", headers={"Range": asked})
+    assert (r.status_code, r.content) == (status, body)
+    assert r.headers.get("content-range") == (where and f"bytes {where}/{N}")
+    assert r.headers["content-type"] == "video/mp4"
+    assert r.headers["content-security-policy"] == "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
+
+def test_the_ready_page_reads_the_ai_check_and_the_parents_approval(db_session):
+    def found():
+        return next(c.problems for c in ready.report(db_session) if "checked by a teacher or by AI" in c.title)
+    code = add(db_session)
+    P.record_ai_check(db_session, ai_report(ok(code)))
+    approve(db_session, code, teacher=False)
+    assert ready.released_without_teacher(db_session) == 0
+    P.release(db_session, code)
+    assert ready.released_without_teacher(db_session) == 1 and found() == []
+    db_session.query(LearningApproval).filter_by(package_code=code, role="parent").delete()
+    assert found() == [f"M03 {P.short_code(code)} was not."]
+
+
+def test_a_revoked_item_takes_no_approval_and_no_role_approves_twice(db_session):
+    code = add(db_session)
+    approve(db_session, code, teacher=False)
+    with pytest.raises(P.PackageError, match="already has this approval"):
+        P.approve_as_parent(db_session, code, name="A. Parent")
+    gone = add(db_session, check("M03-F02"))
+    P.revoke(db_session, gone, reason="other")
+    for who, message in (({"parent": False}, "revoked"), ({"teacher": False}, "revoked, not a draft")):
+        with pytest.raises(P.PackageError, match=message):
+            approve(db_session, gone, **who)
+    assert not P.approvals(db_session, gone)
+
+
+def test_the_details_of_a_report(client, db_session):
+    a, b, d = add(db_session), add(db_session, check("M03-F02")), add(db_session, check("M03-F03"))
+    c = add(db_session, lesson())
+    approve(db_session, d, parent=False)
+    text = client.post("/api/learning/ai-checks", files={"report": ("r.json", ai_report(
+        ok(a, notes="<b>x</b>"), ok(b, answer="o1", notes="Unclear picture."), ok(c, verdict="fix", answer=None),
+        ok(d, notes=" " + "n" * 6000), ok("0" * 64), checked_on=yesterday(), checker="AI: Test"))}).text
+    assert "AI check of 2 that passed. 1 are not imported here." in text and "Nothing new" not in text
+    assert "another answer. Unclear picture." in text and "M03 lesson (" in text and "no reason given" in text
+    given = P.approvals(db_session, d)
+    assert set(given) == {"educator", "ai_check"} and given["ai_check"].approved_on.isoformat() == yesterday()
+    assert given["ai_check"].reply == "n" * 5000 and given["ai_check"].name == "AI: Test"
+    page = client.get(f"{URL}/{a}").text
+    assert "&lt;b&gt;x" in page and "<b>x</b>" not in page
+    assert "asks you to look" not in client.get(f"{URL}/{b}").text
+
+
+def test_one_bad_line_in_a_report_undoes_the_good_ones(client, db_session):
+    code = add(db_session)
+    for last in (ok("b", verdict="fine"), ok("c", notes=None)):
+        r = client.post("/api/learning/ai-checks", files={"report": ("r.json", ai_report(ok(code), last))})
+        assert r.status_code == 422 and not P.approvals(db_session, code)
+
+
+def test_a_video_tag_has_what_a_tablet_and_a_screen_reader_need(client, db_session):
+    content = lesson(scenes=[{"scene_id": "s1", "kind": "teach", "text": "Watch.", "narration": "Watch.",
+                              "media": [video(MP4_BYTES, alt="A wheel turning")]}])
+    P.import_bundle(db_session, bundle(content, media=(MP4_BYTES,)))
+    page = client.get(f"{URL}/{P.version_code(content)}").text
+    tag = re.search(r"<video [^>]*>", page)[0]
+    assert " controls" in tag and " playsinline" in tag and "Video: A wheel turning · Rights: Test video" in page
+
+
+def test_an_item_in_use_that_failed_comes_back_from_a_restore_as_a_draft(db_session):
+    kept, failed = released(db_session), add(db_session, check("M03-F02"))
+    P.record_ai_check(db_session, ai_report(ok(failed), checked_on=yesterday()))
+    approve(db_session, failed, teacher=False)
+    P.release(db_session, failed)
+    P.record_ai_check(db_session, failing(failed))
+    backup.lock_after_restore(db_session)
+    assert [P.get_package(db_session, c).status for c in (kept, failed)] == ["approved", "draft"]
+
+
+def test_a_report_that_lost_a_race_is_a_clean_error(client, monkeypatch):
+    def lost(*a):
+        raise IntegrityError("x", {}, Exception("x"))
+    monkeypatch.setattr(P, "record_ai_check", lost)
+    r = client.post("/api/learning/ai-checks", files={"report": ("r.json", b"{}")})
+    assert r.status_code == 422 and "another tab" in r.text

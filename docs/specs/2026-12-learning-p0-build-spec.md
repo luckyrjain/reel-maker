@@ -71,7 +71,7 @@ This section defines what a child can be served. Nothing else can be served.
 - **PKG-6** Every check has exactly three options and exactly one correct option.
 - **PKG-7** Options are shuffled when shown and the order is stored. Answers are recorded by option id.
 
-States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. The only backward step is `RELEASED → APPROVED` after a restore (BAK-5).
+States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. There are two backward steps: `RELEASED → APPROVED` after a restore (BAK-5), and `APPROVED → DRAFT` when an AI check adds something that the parent has to read first (APP-4).
 
 ## 5. Educator approval, offline
 
@@ -83,7 +83,7 @@ States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. The o
 - **APP-1** A package can be released only with a parent approval and either an educator approval or an AI check, all for its exact code.
 - **APP-2** The educator must be a different person from the parent. This is a procedure, not something the software can prove, and the screen says so.
 - **APP-3** The parent must open the exact package preview before approving it.
-- **APP-4** An AI check can stand in for the educator **for the owner's own child only** (DEC-13). It is stored as `ai_check` with the checker's name, never as an educator or a parent, and every screen says so. The checker answers each question without seeing the key; the app compares the answers with the key itself, and a question answered differently is not approved whatever the checker's verdict. Before anyone else's child uses the content, an educator approval is needed. It can be added after release. That the child is the owner's own, and that the checker did not see the key, are procedures, not something the software can prove (the import files and the review pack contain the key). A check that did not pass is kept as `ai_failed` and shown; it takes an earlier AI pass away, also from a released item, which stays in use until the parent revokes it. A note or a failure undoes the parent's approval of an item that is not released yet, so that the parent reads it first. The report is JSON: `{"report": "ai-check-1", "checker": "...", "checked_on": "2026-12-30", "items": [{"code": "<full version code>", "verdict": "ok" or "fix", "answer": "<option id>" or null, "notes": "..."}]}`.
+- **APP-4** An AI check can stand in for the educator **for the owner's own child only** (DEC-13). It is stored as `ai_check` with the checker's name, never as an educator or a parent, and every screen says so. The checker answers each question without seeing the key; the app compares the answers with the key itself, and a question answered differently is not approved whatever the checker's verdict. Before anyone else's child uses the content, an educator approval is needed. It can be added after release. That the child is the owner's own, and that the checker did not see the key, are procedures, not something the software can prove (the import files and the review pack contain the key). A check that did not pass is kept as `ai_failed` and shown; it takes an earlier AI pass away, also from a released item, which stays in use until the parent revokes it. A note or a failure undoes the parent's approval of an item that is not released yet, so that the parent reads it first. The report is JSON: `{"report": "ai-check-1", "checker": "...", "checked_on": "2026-12-30", "items": [{"code": "<full version code>", "verdict": "ok", "answer": "o2", "notes": ""}]}`. `verdict` is `ok` or `fix`; `answer` is null for a lesson. A report never undoes a later one, and of a pass and a failure on the same day the failure counts.
 
 ## 6. Sessions and questions
 
@@ -150,7 +150,7 @@ If no unseen released check exists for the required role, show "Needs new questi
 | `kls_device` | Child, token hash, expiry, revoked at |
 | `kls_pairing_code` | Child, code hash, expiry, used at |
 | `kls_package` | Version code, type, skill, role, family, content JSON, state |
-| `kls_approval` | Version code, role (educator, ai_check or parent), name, qualification, date, reply |
+| `kls_approval` | Version code, role (educator, ai_check, ai_failed or parent), name, qualification, date, reply |
 | `kls_shown` | Child, package, option order, shown at. Unique per child and family for checks |
 | `kls_event` | Child, sequence, type (`open`, `finish`, `hint`, `answer`, `skip`), package, option, correct, assisted, time |
 
@@ -319,9 +319,9 @@ Besides the automated tests, `tests/learning_stack.py` runs on GitHub for every 
 | DEC-7 | Where the spare child keys are kept | The parent chooses when downloading the key: a USB stick or a password manager. Owner to say which |
 | DEC-9 | A new sitting starts after 30 minutes with no activity | Proposed, owner to confirm |
 | DEC-10 | The details in section 8 | Proposed, owner to confirm |
-| DEC-13 | An AI check plus the parent may release content for the owner's own child, without waiting for the educator | Owner, 30 December 2026 |
 | DEC-11 | Computer voice from the Edge browser, for use at home during the pilot only (section 13) | Owner chose the voice on 28 December 2026; limits proposed |
 | DEC-12 | The second theme waits until after the pilot. The pilot starts with the neutral theme only | Proposed, owner to confirm |
+| DEC-13 | An AI check plus the parent may release content for the owner's own child, without waiting for the educator | Owner, 30 December 2026 |
 | DEC-8 | Data-protection position before anyone outside the family uses it | Open, needs counsel |
 
 ## 18. Pilot entry (B9)

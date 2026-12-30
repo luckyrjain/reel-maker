@@ -322,6 +322,7 @@ class AiCheckResult:
     repeated: int = 0  # says nothing new, or is about a revoked item
     unknown: int = 0   # not imported here
     reopened: int = 0  # the parent had approved it, and has to read this first
+    noted_in_use: int = 0  # passed with a new note, and children use it already
 
 
 def _read_ai_report(data: bytes) -> tuple[str, date, dict[str, tuple]]:
@@ -345,7 +346,7 @@ def _read_ai_report(data: bytes) -> tuple[str, date, dict[str, tuple]]:
         raise PackageError("this is not a readable AI check report") from e
     if on > clock.today():
         raise PackageError("the date of the check is in the future")
-    return _clean(checker, "The checker's name", 150), on, rows
+    return _clean(checker.strip().removeprefix("AI:"), "The checker's name", 150), on, rows
 
 
 def record_ai_check(db: Session, data: bytes) -> AiCheckResult:
@@ -367,32 +368,39 @@ def record_ai_check(db: Session, data: bytes) -> AiCheckResult:
         if package.type == "CHECK" and chosen != package.content["correct_option_id"]:
             problem = f"the checker {'gave no' if chosen is None else 'chose another'} answer. {notes}".strip()
         passed, failed = given.get("ai_check"), given.get("ai_failed")
-        note = (problem or notes)[:5000] or None
-        if package.status == "revoked":
-            known_already = True
+        note = (problem or notes)[:5000]
+        older = any(a and on < a.approved_on for a in (passed, failed))  # never undoes a newer report
+        if package.status == "revoked" or older:
+            new = False
         elif problem:
-            known_already = bool(failed) and (failed.reply, failed.approved_on) == (note, on)
-        else:
-            known_already = bool(passed and note in (None, passed.reply)) or bool(failed and on < failed.approved_on)
-        if known_already:
-            result.repeated += 1
-        else:
+            new = not (failed and failed.approved_on == on and note in failed.reply)
+        else:  # of a pass and a failure on the same day, the failure counts
+            new = not (failed and failed.approved_on == on) and not (passed and note in (passed.reply or ""))
+        if new:
+            before = failed if problem else passed
+            if before and before.reply and before.approved_on == on:
+                note = f"{before.reply}\n{note}"[:5000]
             for old in (passed, failed if problem else None):
                 if old is not None:
                     db.delete(old)
             db.flush()
             db.add(LearningApproval(package_code=code, role="ai_failed" if problem else "ai_check",
-                                    name=f"AI: {checker}", approved_on=on, reply=note))
+                                    name=f"AI: {checker}", approved_on=on, reply=note or None))
             db.flush()
-            if package.status != "released" and note:
+            if package.status == "released":
+                result.noted_in_use += bool(note and not problem)
+            elif note:
                 result.reopened += _parent_must_look_again(db, package, given.get("parent"))
             if package.status == "draft" and may_be_released(approvals(db, code)):
                 transition(package, "approved", PACKAGE_TRANSITIONS)
-            if not problem:
-                result.recorded += 1
-        if problem and package.status != "revoked" and "ai_check" not in approvals(db, code):
+            result.recorded += not problem
+        else:
+            result.repeated += 1
+        on_record = not new and failed is not None and passed is not None and note in failed.reply
+        if problem and package.status != "revoked" and not on_record:
             in_use = " It is in use now: open it, and revoke it if this is right." if package.status == "released" else ""
-            result.failed.append(f"{package.skill} {package.family or 'lesson'} ({short_code(code)}): {problem}{in_use}")
+            than = f" This is from {on}, before the check on record." if older else ""
+            result.failed.append(f"{package.skill} {package.family or 'lesson'} ({short_code(code)}): {problem}{than}{in_use}")
     db.commit()
     result.failed.sort()
     return result
@@ -412,7 +420,7 @@ def _parent_must_look_again(db: Session, package: LearningPackage, given: Learni
 def approve_as_parent(db: Session, code: str, *, name: str) -> None:
     package = get_package(db, code, lock=True)
     if package.previewed_at is None:
-        raise PackageError("open the preview before approving")  # APP-3
+        raise PackageError("check this preview before approving: it is new to you, or an AI check has added something to it")  # APP-3
     _approve(db, package, role="parent", name=_clean(name, "Your name", 200), approved_on=clock.today())
     db.commit()
 

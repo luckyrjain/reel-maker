@@ -11,7 +11,7 @@ For the parent running it. The rules behind it are in [the build spec](specs/202
    docker compose run --rm api alembic upgrade head
    docker compose up -d
    ```
-2. Open `http://localhost:8000/api/learning/packages` and import the six `_with_video.zip` files. If you imported older bundles, items marked **older version** have been replaced: open those, and only those, and revoke them ("Another reason"). Revoking cannot be undone, and a question that did not change is shared by both bundles.
+2. Open `http://localhost:8000/api/learning/packages` and import the six `_with_video.zip` files. If you imported older bundles, items marked **older version** have been replaced: open those, and only those, and revoke them ("Another reason"). Check first that the one you keep is the lesson with the video. Revoking cannot be undone, and a question that did not change is shared by both bundles.
 3. Get the content checked, in one of two ways:
    - **For your own child:** choose `ai-check-report.json` under "Import an AI check report". Items with a note need a closer look from you. An item marked "AI: not passed" cannot be released without a teacher. An AI can miss what a person would see, so do not skip the next step.
    - **With a teacher:** record the reply there exactly as it was written. You need this before anyone else's child uses the app. It can also be added later.

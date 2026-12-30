@@ -64,7 +64,7 @@
                 <td>{{ p.skill }}</td>
                 <td>{% if p.type == "LESSON" %}Lesson, {{ p.theme }}{% else %}{{ p.family }}, {{ p.role|lower }}: {{ p.content.prompt|truncate(60) }}{% endif %}</td>
                 <td>{{ p.status }}{% if p.code in older %}, older version{% endif %}</td>
-                <td>{{ ["teacher" if "educator" in approved, "AI" ~ (", with a note" if approved.ai_check.reply else "") if "ai_check" in approved, "AI: not passed" if "ai_failed" in approved and "ai_check" not in approved]|select|join(" and ") or "no one" }}</td>
+                <td>{{ ["teacher" if "educator" in approved, "AI" ~ (", with a note" if approved.ai_check.reply else "") ~ (", after an earlier failure" if "ai_failed" in approved else "") if "ai_check" in approved, "AI: not passed" if "ai_failed" in approved and "ai_check" not in approved]|select|join(" and ") or "no one" }}</td>
                 <td>{{ "yes" if "parent" in approved else "no" }}</td>
             </tr>
             {% endfor %}
