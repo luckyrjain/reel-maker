@@ -23,7 +23,7 @@ SHOWS = ("points", "steps", "big", "count", "tens")
 _FONTS = Path("/usr/share/fonts/truetype")
 _EMOJI = _FONTS / "noto/NotoColorEmoji.ttf"
 _EMOJI_PX = 109  # the one size this font has
-_SPOKEN = ((r"\s*−\s*(?=\d)|\s−\s", " minus "), (r"\s*\+\s*", " plus "), (r"\s*×\s*", " times "), (r"\s*÷\s*", " divided by "),
+_SPOKEN = ((r"\s*−\s*", " minus "), (r"\s*\+\s*", " plus "), (r"\s*×\s*", " times "), (r"\s*÷\s*", " divided by "),
            (r"\s*=\s*", " equals "))
 
 
@@ -36,25 +36,9 @@ def operators(text: str) -> str:
     return re.sub(r"(?<=\d)\s+/\s+(?=\d)", " ÷ ", re.sub(r"(?<=\d)\s*[xX*]\s*(?=\d)", " × ", text))
 
 
-_NUMBER = r"\d+(?:,\d{3})*(?:\.\d+)?"
-_CALCULATION = re.compile(rf"(\b(?:what|how much) is\s+)?(?<!\d)(?<!\d[.,:])({_NUMBER}(?:\s*[-–−+×÷]\s*{_NUMBER})+)(?=(\s*=)?)", re.I)
-
-
-def _hyphens(m: re.Match) -> str:
-    """12-5 and 3+4-5 are sums; 7-9, 1939-1945 and 2024-25 are ranges: they go up, and nothing says that it is a sum."""
-    chain = m[2]
-    numbers = [float(n.replace(",", "")) for n in re.findall(_NUMBER, chain)]
-    if re.fullmatch(r"\d{4}-\d\d-\d\d", chain):
-        return m[0]  # a date
-    a_sum = (m[1] or m[3] or re.search(r"[−+×÷]|\s-\s", chain) or len(numbers) > 2
-             or (numbers[0] >= numbers[1] and not re.fullmatch(r"[12]\d{3}\s*[-–]\s*\d\d", chain)))
-    return (m[1] or "") + re.sub(r"\s*[-–]\s*", " − " if a_sum else " to ", chain)
-
-
 def spoken(text: str) -> str:
-    """The words the voice should say for sums."""
-    text = re.sub(r"(?<=\d:\d\d)\s*[-–]\s*(?=\d{1,2}:\d\d)", " to ", operators(text))
-    text = _CALCULATION.sub(_hyphens, text)
+    """The words the voice should say for sums. A hyphen is not read as a sign: make_lesson.py accepts none between numbers."""
+    text = operators(text)
     for pattern, word in _SPOKEN:
         text = re.sub(pattern, word, text)
     return text.strip()

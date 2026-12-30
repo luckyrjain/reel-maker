@@ -183,7 +183,7 @@ def broken(**changes):
     broken(options=["a", "A", "b"]), broken(options="abc"), broken(prompt="Which is kite 2?"), broken(hint="क"), broken(hint="h" * 301),
     broken(options=[True, "a", "b"]), broken(prompt={"a": 1}),
     *(draft(scenes=draft()["scenes"][:3] + [{"say": "Hello.", "show": show}]) for show in (
-        None, {"kind": "film"}, {"kind": "big", "text": "w" * 21}, {"kind": "big"}, {"kind": "points", "items": [{"text": "one"}]}, {"kind": "points", "items": ["a", "b"]},
+        None, {"kind": "film"}, {"kind": "big", "text": "w" * 21}, {"kind": "points", "items": [{"text": "w" * 21}, {"text": "b"}]}, {"kind": "big"}, {"kind": "points", "items": [{"text": "one"}]}, {"kind": "points", "items": ["a", "b"]},
         {"kind": "count", "emoji": "🍎", "groups": [11]}, {"kind": "count", "emoji": "nope", "groups": [2]}, {"kind": "count", "emoji": "🍎", "groups": []},
         {"kind": "tens", "numbers": [100]}, {"kind": "tens", "numbers": [True]}, {"kind": "tens", "numbers": "12"})),
 ])
@@ -237,7 +237,9 @@ def test_text_that_cannot_be_read_aloud_in_one_go_is_rejected_before_any_recordi
     ("3 + 4 + 5 = 7 + 5 = 13", 1), ("2 × 3 = 3 + 3 = 7", 1), ("2 × 3 = 3 + 3 = 6", 0), ("7 ÷ 2 = 3 r1", 0), ("7 ÷ 2 = 3 R 1", 0),
     ("7 ÷ 2 = 3, remainder 1", 0), ("7 ÷ 2 = 3 and 1 left", 0), ("7 ÷ 2 = 3 (remainder 1)", 0),
     ("7 ÷ 2 = 3 and 1 is left over", 0), ("7 ÷ 2 = 3, leaving 1", 0), ("7 ÷ 2 = 3 with 1 sweet left over", 0), ("7 ÷ 2 = 4 with 1 left", 1),
-    ("7 ÷ 2 = 3. One is left", 1), ("3 + 4 = 8 are left", 1), ("5 = 5", 0), ("2 = 2 = 1 + 2", 1),
+    ("7 ÷ 2 = 3. One is left", 0), ("13 ÷ 4 = 3 with 1 leftover", 0), ("13 ÷ 4 = 3r1", 0), ("13 ÷ 4 = 3R1", 0),
+    ("13 ÷ 4 = 3, so nothing is left", 1), ("13 ÷ 4 = 3 remainder 3", 1), ("15 ÷ 4 = 3, so give the rest to a friend", 1), ("20 ÷ 6 = 3, look at the left side", 1),
+    ("23 ÷ 4 = 5 remainder 13", 1), ("6 ÷ 2 = 4 remainder 0", 1), ("12 ÷ 3 = 4", 0), ("3 + 4 = 8 are left", 1), ("5 = 5", 0), ("2 = 2 = 1 + 2", 1),
 ])
 def test_sums_are_worked_out_by_code(text, wrong):
     assert len(M.wrong_sums(text)) == wrong
@@ -673,16 +675,21 @@ def test_things_appear_when_the_voice_names_them():
     words = [("First", 0.0), ("egg,", 0.5), ("then", 1.0), ("caterpillar", 2.0), ("and", 3.0), ("wings", 4.0)]
     assert V.appear_at(show, words, 6.0) == [0.0, 2.0, 4.0]  # the last is never named: evenly spread
     assert V.captions("One two. Three!", [("One", 0.0), ("two", 0.4), ("Three", 1.0)], 2.0) == [(0.0, "One two."), (1.0, "Three!")]
-    assert V.spoken("12 - 5 = 7, a well-known sum: 2 × 3") == "12 minus 5 equals 7, a well-known sum: 2 times 3"
-    for text, said in {"Can you count 1-10?": "Can you count 1 to 10?", "In 1939-1945?": "In 1939 to 1945?", "10-5 is 5": "10 minus 5 is 5",
-                       "9-4": "9 minus 4", "What is 5-7?": "What is 5 minus 7?", "3 - 5 = 0": "3 minus 5 equals 0", "3 x 4": "3 times 4",
-                       "10 / 2": "10 divided by 2", "1/2": "1/2", "well-known": "well-known", "1-2 = 0": "1 minus 2 equals 0", "What is 3+4-5?": "What is 3 plus 4 minus 5?", "3+4-5+2 = 4": "3 plus 4 minus 5 plus 2 equals 4",
-                       "1,000 - 500 = 500": "1,000 minus 500 equals 500", "2.5 - 1.5 = 1": "2.5 minus 1.5 equals 1", "8:30-9:30": "8:30 to 9:30",
-                       "2024-25": "2024 to 25", "1-1.5 litres": "1 to 1.5 litres", "2026-12-30": "2026-12-30", "Rooms 5, 7-9": "Rooms 5, 7 to 9",
-                       "9 − 4": "9 minus 4", "1,200-1,500": "1,200 to 1,500"}.items():
+    for text, said in {"12 − 5 = 7, a well-known sum: 2 × 3": "12 minus 5 equals 7, a well-known sum: 2 times 3", "3+4−5": "3 plus 4 minus 5",
+                       "1,000 − 500": "1,000 minus 500", "₹50 − ₹20": "₹50 minus ₹20", "10 cm − 3 cm": "10 cm minus 3 cm", "3 x 4": "3 times 4",
+                       "10 / 2": "10 divided by 2", "1/2 of 6": "1/2 of 6"}.items():
         assert V.spoken(text) == said
-    assert V.spoken("For ages 7-9, in 7–10 days") == "For ages 7 to 9, in 7 to 10 days"
-    assert V.spoken("What is 12-5? 9-2-1 = 6") == "What is 12 minus 5? 9 minus 2 minus 1 equals 6" and V.spoken("9 − 2") == "9 minus 2"
+
+
+def test_a_hyphen_between_numbers_is_a_sum_or_goes_back_to_the_writer():
+    def read(text):
+        return M._string(text, "x", 300)
+    assert read("So 12-5 = 7 and 3+4 - 5=2.") == "So 12 − 5 = 7 and 3+4 − 5=2." and read("1,000 - 500 = 500") == "1,000 − 500 = 500"
+    for fine in ("A well-known 3-legged stool", "Ages 7 to 9", "At 8:30 we eat - then we play 2 games", "12 − 5", "In 1947 – a good year – 3 kites flew"):
+        assert read(fine) == fine
+    for unclear in ("What is 12-5?", "Ages 7-9", "1000 – 50 is 950", "2024-25", "8:30-9:30", "10 cm - 3 cm", "₹50 - ₹20", "1-1.5 litres", "2026-12-30"):
+        with pytest.raises(M.Rejected, match="write − for minus"):
+            read(unclear)
 
 
 def test_captions_stay_short_and_keep_every_word():
