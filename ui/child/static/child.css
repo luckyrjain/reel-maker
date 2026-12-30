@@ -23,6 +23,7 @@ button, .button { display: inline-block; min-height: 52px; padding: 12px 28px; b
 .options input { flex: none; width: 26px; height: 26px; }
 .options img { max-height: 160px; margin: 8px 0 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 20px 0; }
+.actions a:not(.button) { display: inline-flex; align-items: center; min-height: 52px; padding: 12px 8px; }
 .inline { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 20px; }
 .code, select { min-height: 52px; padding: 8px 14px; font: inherit; border: 2px solid #7b8794; border-radius: 10px; background: #fff; }
 .code { display: block; width: 100%; max-width: 320px; margin: 6px 0 16px; letter-spacing: .15em; text-transform: uppercase; }
