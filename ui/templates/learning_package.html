@@ -12,7 +12,7 @@
 <body>
 <main>
     <div class="page-nav"><a href="/api/learning/packages" class="back" style="margin-bottom:0;">← Learning content</a></div>
-    <h1>{{ package.skill }} {{ "lesson" if package.type == "LESSON" else "question" }}</h1>
+    <h1>{{ package.content.topic or package.skill }} {{ "lesson" if package.type == "LESSON" else "question" }}</h1>
     {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ error }}</p>{% endif %}
     <p>Status: <strong>{{ package.status }}</strong>{% if package.revoked_reason %} ({{ reasons[package.revoked_reason] }}){% endif %}</p>
     <p class="mono" style="overflow-wrap:anywhere;margin-bottom:16px;">Version code: {{ package.code }}</p>
@@ -22,7 +22,7 @@
 
     <h2 style="font-size:1.1rem;">Approvals</h2>
     <ul style="padding-left:20px;margin-bottom:16px;">
-        {% for role, title in (("ai_check", "AI check, not a teacher"), ("educator", "Teacher"), ("parent", "Parent")) %}
+        {% for role, title in (("ai_check", "AI check, not a teacher"), ("educator", "Teacher"), ("elder", "Knows this topic"), ("parent", "Parent")) if role != "elder" or package.content.topic %}
         <li>{{ title }}: {% if role in approvals %}{{ approvals[role].name }}{% if approvals[role].qualification %} ({{ approvals[role].qualification }}){% endif %}, {{ approvals[role].approved_on }}{% else %}not yet{% endif %}</li>
         {% endfor %}
     </ul>
@@ -33,6 +33,8 @@
     {% if package.status == "draft" and "parent" not in approvals %}
     <form method="post" action="/api/learning/packages/{{ package.code }}/approvals" style="margin-bottom:20px;">
         <label>Your name <input name="name" maxlength="200" value="{{ parent_name }}" required></label>
+        {% if ask_who_checked %}<label>Who knows this topic well and checked this version? <input name="checked_by" maxlength="200" required></label>
+        <p class="form-hint">For a family topic an AI check is not enough. Write a name only if that person has seen exactly this.</p>{% endif %}
         <button type="submit">I checked this version and approve it</button>
         <p class="form-hint">{{ waiting|length }} still to check, this one included.{% if waiting[0] != package.code %} <a href="/api/learning/packages/{{ waiting[0] }}">Go to the next one without approving</a>{% endif %}</p>
     </form>

@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5327 tests across 97 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5351 tests across 98 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -374,6 +374,9 @@ engine/
                       media.kind also accepts "video" (docs/specs/2026-12-29-learning-from-cut-video-design.md) —
                       media_type() sniffs an MP4 ftyp box, every_part_has_audio() treats a video item's baked-in
                       narration as satisfying the audio requirement
+    (family topics)   Skill codes T01-T99 (spec TOP-1 to TOP-4): the topic's name travels in the package (`topic`), so
+                      play.name_of(package) is the way to name a subject, never SKILL_NAMES[...]. Release needs the
+                      parent plus an `elder` or educator; an AI check does not count. Never name a real one in this repo
     from_cut.py       Builds a learning package bundle (one LESSON + 3 CHECKs) from an already-approved/published
                       Cut's own rendered video, with the check questions LLM-drafted from the Cut's vo_script
                       (docs/specs/2026-12-29-learning-from-cut-video-design.md). from_cut(db, cut_id) -> bytes feeds

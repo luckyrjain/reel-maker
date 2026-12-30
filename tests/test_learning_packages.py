@@ -509,7 +509,7 @@ def test_an_ai_check_and_the_parent_can_release_and_it_is_never_a_teacher(client
     assert "AI check, not a teacher: AI: Test model" in page and "Teacher: not yet" in page and "Look at the hint." in page
     approve(db_session, code, teacher=False)
     P.release(db_session, code)
-    assert "1 released item went out on an AI check, without a teacher" in client.get("/api/learning/ready").text
+    assert "1 released item went out without a teacher's approval, on an AI check" in client.get("/api/learning/ready").text
     approve(db_session, code, parent=False)  # a teacher can still look at it later
     assert set(P.approvals(db_session, code)) == {"ai_check", "educator", "parent"}
     assert P.get_package(db_session, code).status == "released"
@@ -779,7 +779,7 @@ def test_the_smallest_part_and_absurd_numbers(client, asked, status, body, where
 
 def test_the_ready_page_reads_the_ai_check_and_the_parents_approval(db_session):
     def found():
-        return next(c.problems for c in ready.report(db_session) if "checked by a teacher or by AI" in c.title)
+        return next(c.problems for c in ready.report(db_session) if "checked by someone else" in c.title)
     code = add(db_session)
     P.record_ai_check(db_session, ai_report(ok(code)))
     approve(db_session, code, teacher=False)

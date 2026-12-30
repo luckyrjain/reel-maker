@@ -11,13 +11,20 @@
  ],
  "$defs": {
   "skill": {
-   "enum": [
-    "M01",
-    "M03",
-    "M04",
-    "L02",
-    "L04",
-    "G01"
+   "anyOf": [
+    {
+     "enum": [
+      "M01",
+      "M03",
+      "M04",
+      "L02",
+      "L04",
+      "G01"
+     ]
+    },
+    {
+     "$ref": "#/$defs/family_topic"
+    }
    ]
   },
   "family": {
@@ -169,8 +176,32 @@
      "items": {
       "$ref": "#/$defs/scene"
      }
+    },
+    "topic": {
+     "$ref": "#/$defs/topic"
     }
-   }
+   },
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "skill": {
+        "$ref": "#/$defs/family_topic"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "topic"
+      ]
+     },
+     "else": {
+      "properties": {
+       "topic": false
+      }
+     }
+    }
+   ]
   },
   "check": {
    "type": "object",
@@ -253,6 +284,9 @@
        "ramp"
       ]
      }
+    },
+    "topic": {
+     "$ref": "#/$defs/topic"
     }
    },
    "if": {
@@ -266,7 +300,38 @@
     "required": [
      "covers"
     ]
-   }
+   },
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "skill": {
+        "$ref": "#/$defs/family_topic"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "topic"
+      ]
+     },
+     "else": {
+      "properties": {
+       "topic": false
+      }
+     }
+    }
+   ]
+  },
+  "family_topic": {
+   "type": "string",
+   "pattern": "^T(0[1-9]|[1-9][0-9])$"
+  },
+  "topic": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 60,
+   "pattern": "^\\S(.*\\S)?$"
   }
  }
 }

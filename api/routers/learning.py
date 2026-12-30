@@ -41,6 +41,7 @@ def _package_page(request: Request, db: Session, code: str, *, error: str = "", 
         "package": _get(db, code), "approvals": packages.approvals(db, code),
         "reasons": packages.REVOKE_REASONS, "error": error,
         "waiting": packages.waiting_for_parent(db, after=code), "parent_name": _last_parent_name(db),
+        "ask_who_checked": packages.needs_someone_who_knows(db, _get(db, code)),
         "older": code in packages.older_versions(packages.in_order(db)),
         "has_audio": packages.every_part_has_audio(_get(db, code).content),
     }, status_code=status_code)
@@ -110,8 +111,8 @@ def preview_package(code: str, request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/packages/{code}/approvals", response_class=HTMLResponse)
-def approve_as_parent(code: str, request: Request, name: str = Form(""), db: Session = Depends(get_db)):
-    return _change(request, db, code, lambda: packages.approve_as_parent(db, code, name=name), go_on=True)
+def approve_as_parent(code: str, request: Request, name: str = Form(""), checked_by: str = Form(""), db: Session = Depends(get_db)):
+    return _change(request, db, code, lambda: packages.approve_as_parent(db, code, name=name, checked_by=checked_by), go_on=True)
 
 
 @router.post("/packages/{code}/release", response_class=HTMLResponse)
@@ -288,22 +289,22 @@ def progress(child_id: int, request: Request, db: Session = Depends(get_db)):
         child = children.get_child(db, child_id)
     except LookupError:
         raise HTTPException(status_code=404, detail="Not found")
-    plan, answers = play.plan(db, child), play.answers(db, child)
+    plan, answers, names = play.plan(db, child), play.answers(db, child), play.skill_names(db)
     skills = []
     for name in sorted(plan.released | answers.keys()):
         state, rows = plan.skills[name], answers.get(name, [])
         skills.append({
-            "id": name, "name": play.SKILL_NAMES[name], "stage": _STAGE_LABELS.get(state.stage, state.stage),
+            "id": name, "name": names[name], "stage": _STAGE_LABELS.get(state.stage, state.stage),
             "counts": play.counts(rows), "answers": rows, "needs_practice": state.needs_practice,
             "gap": plan.gaps.get(name), "missing_parts": sorted(state.missing_parts) if state.shown else [],
-            "waiting_for": [play.SKILL_NAMES[p] for p in evidence.PREREQUISITES[name]
+            "waiting_for": [names[p] for p in evidence.PREREQUISITES.get(name, ())
                             if plan.skills[p].independent_at is None],
             "due": state.delayed_due_at if state.delayed_due_at and state.delayed_due_at > clock.now() else None,
         })
     coming = play.next_activity(db, child, ignore_sitting=True)
     return templates.TemplateResponse(request, "learning_progress.html", {
         "child": child, "skills": skills, "offers": plan.offers, "next_code": coming and coming.code,
-        "names": play.SKILL_NAMES, "released": len(plan.released),
+        "names": names, "released": len(plan.released),
         "reached": sum(1 for s in plan.released if plan.skills[s].independent_at is not None),
         "confirm_band": children.band_needs_confirming(child), "day": clock.learning_day,
     })

@@ -32,6 +32,17 @@ MAX_ACQUIRE_PER_DAY = 2              # per skill and learning day (SES-3)
 OUTCOMES = ("answer", "skip")
 
 
+def name_of(package: LearningPackage) -> str:
+    """What the subject is called. A family topic brings its own name (TOP-1)."""
+    return package.content.get("topic") or SKILL_NAMES[package.skill]
+
+
+def skill_names(db: Session) -> dict[str, str]:
+    topics = db.query(LearningPackage).filter(LearningPackage.skill.notin_(SKILL_NAMES))
+    # The name in use wins over that of revoked items.
+    return SKILL_NAMES | {p.skill: name_of(p) for p in sorted(topics, key=lambda p: p.status != "revoked")}
+
+
 class Conflict(Exception):
     """This question already has its one answer or skip."""
 
@@ -88,7 +99,7 @@ def plan(db: Session, child: LearningChild) -> Plan:
     sent = {p.code: p for p in db.query(LearningPackage).filter(LearningPackage.code.in_(shown))}
     released = db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(
         LearningPackage.skill, LearningPackage.family, LearningPackage.code).all()
-    skills = evidence.replay(facts(events, sent))
+    skills = evidence.replay(facts(events, sent), {p.skill for p in released if p.skill not in SKILL_NAMES})
     current = sitting(events)
     ended = {e.shown_id for e in events if e.type in (*OUTCOMES, "finish")}
     seen_families = {row.family for row in shown.values() if row.family}
@@ -221,11 +232,11 @@ def view(db: Session, child: LearningChild, code: str) -> dict:
         raise LookupError("activity is not open")  # looking again later goes through open()
     content = package.content
     if package.type == "LESSON":
-        return {"code": code, "type": "LESSON", "skill": package.skill,
+        return {"code": code, "type": "LESSON", "name": name_of(package),
                 "scenes": [{k: s[k] for k in ("text", "media")} for s in content["scenes"]]}
     mine = {e.type: e for e in events if e.shown_id == row.id}
     by_id = {o["option_id"]: o for o in content["options"]}
-    page = {"code": code, "type": "CHECK", "skill": package.skill, "prompt": content["prompt"],
+    page = {"code": code, "type": "CHECK", "name": name_of(package), "prompt": content["prompt"],
             "media": content["media"],
             "options": [{k: by_id[i][k] for k in ("text", "media")} for i in row.option_order]}
     outcome = mine.get("answer") or mine.get("skip")
@@ -255,12 +266,12 @@ def themes(db: Session) -> list[str]:
 
 def journal(db: Session, child: LearningChild) -> list[tuple[date, list[str]]]:
     """DASH-D: what was practised on which day. Never how it went."""
-    skills = dict(db.query(LearningPackage.code, LearningPackage.skill).join(
-        LearningShown, LearningShown.package_code == LearningPackage.code).filter(LearningShown.child_id == child.id))
+    called = {p.code: name_of(p) for p in db.query(LearningPackage).join(
+        LearningShown, LearningShown.package_code == LearningPackage.code).filter(LearningShown.child_id == child.id)}
     days: dict[date, list[str]] = {}
     for event in reversed(_events(db, child.id)):
         names = days.setdefault(learning_day(event.at), [])
-        name = SKILL_NAMES[skills[event.package_code]]
+        name = called[event.package_code]
         if name not in names:
             names.append(name)
     return list(days.items())
