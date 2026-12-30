@@ -1,0 +1,447 @@
+"""Lessons made by the app and approved on one page (MAKE-1 to MAKE-6). The AI model and the voice are stand-ins, and
+every topic is invented: a real one does not belong in this repository."""
+# ruff: noqa: F811  (fixtures imported from the other learning tests)
+import copy
+import json
+import re
+import subprocess
+from datetime import timedelta
+
+import httpx
+import pytest
+from celery.exceptions import SoftTimeLimitExceeded
+
+from api.models import LearningChild, LearningLesson, LearningPackage
+from engine.learning import clock as K
+from engine.learning import lesson_video as V
+from engine.learning import make_lesson as M
+from engine.learning import packages as P
+from test_child_app import clock, device, offered  # noqa: F401
+from test_learning_packages import MP4_BYTES, _media_dir, add, check, client  # noqa: F401
+from worker.tasks import learning_lesson
+
+URL = "/api/learning/lessons"
+
+
+def question(n, role="ACQUIRE", **changes):
+    return {"role": role, "prompt": f"Which is kite {n}?", "options": [f"red {n}", f"blue {n}", f"green {n}"], "correct": n % 3 + 1,
+            "hint": "Look again.", "explanation": "Because the lesson said so."} | changes
+
+
+def draft(**changes):
+    roles = ["ACQUIRE"] * 4 + ["TRANSFER"] * 2 + ["DELAYED"] * 2
+    return {"scenes": [{"say": f"Kites fly, part {i}.", "show": {"kind": "big", "text": "Kites", "emoji": "🪁"}} for i in range(4)],
+            "remember": "Kites need wind.", "activity": "Draw a kite.",
+            "questions": [question(n, role) for n, role in enumerate(roles, 1)]} | changes
+
+
+class Model:
+    """Plays the writer, the solver and the reviewer. `drafts` are used in turn, the last one again and again."""
+    model = "test-model"
+
+    def __init__(self, *drafts, wrong=(), problems=()):
+        self.drafts, self.wrong, self.problems, self.asked = list(drafts) or [draft()], wrong, problems, []
+
+    def complete(self, messages, json_mode=True):
+        assert json_mode
+        self.asked.append(messages)
+        system = messages[0]["content"]
+        if system.startswith("You write"):
+            now = self.drafts.pop(0) if len(self.drafts) > 1 else self.drafts[0]
+            if isinstance(now, BaseException):
+                raise now
+            return now if isinstance(now, str) else json.dumps(now)
+        if system.startswith("A child"):
+            assert "correct" not in messages[2]["content"] and "explanation" not in messages[2]["content"]
+            written = json.dumps(self.drafts[0])
+            answers = []
+            for q in json.loads(messages[2]["content"]):
+                key = next(k for d in [json.loads(written)] for k in d["questions"] if k["prompt"] == q["prompt"])["correct"]
+                answers.append({"question": q["question"], "answer": key % 3 + 1 if q["question"] in self.wrong else key, "problem": ""})
+            return json.dumps({"answers": answers})
+        return json.dumps({"problems": [{"question": n, "problem": text} for n, text in self.problems]})
+
+    def kinds(self):
+        return [m[0]["content"][:7] for m in self.asked]
+
+
+@pytest.fixture(autouse=True)
+def studio(monkeypatch, tmp_path):
+    """No network, no ffmpeg: recordings and films are a few bytes that differ by text."""
+    monkeypatch.setattr("api.config.settings.asset_store_dir", str(tmp_path / "assets"))
+    said = []
+
+    def voice(text):
+        said.append(text)
+        path = tmp_path / f"{len(said)}.mp3"
+        path.write_bytes(b"ID3" + text.encode())
+        return path
+
+    def film(scenes, title, voice, out):
+        out.write_bytes(MP4_BYTES + json.dumps([title, scenes]).encode())
+        return out
+
+    monkeypatch.setattr(M, "_voice", voice)
+    monkeypatch.setattr(V, "make", film)
+    return said
+
+
+@pytest.fixture()
+def model(monkeypatch):
+    def use(*drafts, **behaviour):
+        fake = Model(*drafts, **behaviour)
+        monkeypatch.setattr(M, "get_enrichment_provider", lambda: fake)
+        return fake
+    use()
+    return use
+
+
+def made(db, topic="Kites", kind="S", brief=""):
+    row = M.request(db, topic=topic, kind=kind, brief=brief)
+    M.run(db, row.id)
+    return row
+
+
+def live(db, skill="S01"):
+    return P.of_skill(db, skill)
+
+
+def approve(client, skill="S01", **changes):
+    page = client.get(f"{URL}/{skill}").text
+    shown = re.search(r'name="shown" value="(\w+)"', page)
+    return client.post(f"{URL}/{skill}/approve", data={"shown": shown[1] if shown else "", "name": "A. Parent", "first": "true"} | changes)
+
+
+# --- the whole way ------------------------------------------------------------------------------------
+
+def test_from_a_topic_to_the_child_with_one_approval(client, db_session, model, monkeypatch, device):
+    model()
+    asha = device("Asha")
+    monkeypatch.setattr(learning_lesson.make_lesson, "delay", lambda lesson_id: M.run(db_session, lesson_id))
+    r = client.post(URL, data={"topic": "  Kites  of Oz ", "kind": "S", "brief": "Wind"})
+    assert (r.status_code, r.headers["location"]) == (303, f"{URL}/S01")
+    page = client.get(f"{URL}/S01").text
+    assert "Kites of Oz" in page and "Approve and release" in page and page.count("<audio") >= 8 and "<video" in page
+    assert "Nobody has checked" not in page and "who knows this topic" not in page.lower()
+    assert "Waiting for you" in client.get(URL).text
+    r = approve(client)
+    assert r.status_code == 200 and "In use now. It comes first for Asha." in r.text
+    rows = live(db_session)
+    assert len(rows) == 9 and {p.status for p in rows} == {"released"}
+    given = P.approvals(db_session, rows[0].code)
+    assert given["ai_check"].name == "AI: test-model" and "educator" not in given and given["parent"].name == "A. Parent"
+    assert offered(asha) == next(p.code for p in rows if p.type == "LESSON")
+    assert "Waiting for you" not in client.get(URL).text and "In use" in client.get(URL).text
+
+
+def test_the_model_gets_the_topic_and_the_notes_and_nothing_about_a_child(db_session, model):
+    db_session.add(LearningChild(alias="Asha-secret", band_confirmed_on=K.today()))
+    fake = model()
+    made(db_session, brief="Say that wind lifts\U000E0041 them")
+    text = json.dumps(fake.asked, ensure_ascii=False)
+    assert "The topic: Kites" in text and "Say that wind lifts them" in text and "Asha-secret" not in text
+    assert fake.kinds() == ["You wri", "A child", "You che"]
+
+
+def test_narration_says_every_option_and_reads_sums_as_words(db_session, model, studio):
+    model(draft(questions=[question(1, prompt="What is 3 + 4?", options=["7", "8", "6"], correct=1)] + draft()["questions"][1:]))
+    made(db_session)
+    assert "What is 3 plus 4? 7. Or: 8. Or: 6." in studio
+
+
+# --- MAKE-1: numbers and names ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bad", [dict(topic=""), dict(topic="x" * 61), dict(kind="G"), dict(kind=""), dict(topic="पतंग"), dict(brief="x" * 2001)])
+def test_a_wrong_request_makes_nothing(client, db_session, bad):
+    r = client.post(URL, data={"topic": "Kites", "kind": "S", "brief": ""} | bad)
+    assert r.status_code == 422 and "Not started" in r.text and db_session.query(LearningLesson).count() == 0
+
+
+def test_a_number_is_never_used_for_another_topic(db_session, model):
+    add(db_session, check("T01-F01", topic="Boats"))
+    with pytest.raises(P.PackageError, match="already a lesson called"):
+        M.request(db_session, topic="bOATS", kind="T")
+    assert M.request(db_session, topic="Kites", kind="T").skill == "T02"
+    assert made(db_session, topic="Kites of Oz").skill == "S01"
+    for p in live(db_session):
+        P.revoke(db_session, p.code, reason="other")
+    assert M.request(db_session, topic="Kites of Oz", kind="S").skill == "S02"  # its old answers stay under S01
+
+
+# --- MAKE-2: the shape of a draft ----------------------------------------------------------------------------
+
+def broken(**changes):
+    d = draft()
+    d["questions"][0] |= changes
+    return d
+
+
+@pytest.mark.parametrize("bad", [
+    {}, {"scenes": draft()["scenes"][:3]}, draft(scenes=draft()["scenes"] * 2), draft(scenes="x"), draft(scenes=[1, 2, 3, 4]),
+    draft(remember=""), draft(activity=None), draft(questions=draft()["questions"][:4]), draft(questions=None), draft(questions=[7] * 8),
+    broken(correct=0), broken(correct=4), broken(correct=True), broken(correct="1"), broken(role="OTHER"), broken(options=["a", "b"]),
+    broken(options=["a", "A", "b"]), broken(options="abc"), broken(prompt="Which is kite 2?"), broken(hint="क"), broken(hint="h" * 301),
+    broken(options=[True, "a", "b"]), broken(prompt={"a": 1}),
+    *(draft(scenes=draft()["scenes"][:3] + [{"say": "Hello.", "show": show}]) for show in (
+        None, {"kind": "film"}, {"kind": "big"}, {"kind": "points", "items": [{"text": "one"}]}, {"kind": "points", "items": ["a", "b"]},
+        {"kind": "count", "emoji": "🍎", "groups": [11]}, {"kind": "count", "emoji": "nope", "groups": [2]}, {"kind": "count", "emoji": "🍎", "groups": []},
+        {"kind": "tens", "numbers": [100]}, {"kind": "tens", "numbers": [True]}, {"kind": "tens", "numbers": "12"})),
+])
+def test_a_draft_of_the_wrong_shape_is_rejected(bad):
+    with pytest.raises(M.Rejected):
+        M.clean(copy.deepcopy(bad), family=False)
+
+
+def test_only_what_was_asked_for_is_kept():
+    d = draft(extra="x")
+    d["questions"][0] |= {"approved": True, "options": [1, 2, 3]}
+    clean = M.clean(d, family=False)
+    assert set(clean) == {"scenes", "questions", "remember", "activity"} and "approved" not in clean["questions"][0]
+    assert clean["questions"][0]["options"] == ["1", "2", "3"]
+
+
+@pytest.mark.parametrize("person", ["👩", "👶", "🧘", "😀", "🧑", "🏃", "🎅", "🧙", "🫅", "🤱", "👨\u200d👩\u200d👧"])
+def test_no_person_is_drawn_for_a_family_topic(person):
+    d = draft()
+    d["scenes"][0]["show"]["emoji"] = person
+    assert M.clean(d, family=True)["scenes"][0]["show"]["emoji"] is None
+    d["scenes"][0]["show"]["emoji"] = "🪷"
+    assert M.clean(d, family=True)["scenes"][0]["show"]["emoji"] == "🪷"
+
+
+# --- MAKE-3: the checks --------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text, wrong", [
+    ("3 + 4 = 7", 0), ("3 + 4 = 8", 1), ("12 − 5 = 7 and 12 - 5 = 6", 1), ("2 + 3 × 4 = 14", 0), ("2 + 3 × 4 = 20", 1), ("20 ÷ 5 = 4", 0),
+    ("20 − 5 − 5 = 10", 0), ("7 ÷ 0 = 0", 1), ("2.5 + 1 = 3.5", 0), ("3 + 4 = 4 + 3", 0), ("3 + 4 = 7.", 0), ("10 + 2 = 1", 1), ("no sums", 0),
+    ("1,000 + 1 = 1,001", 0),
+])
+def test_sums_are_worked_out_by_code(text, wrong):
+    assert len(M.wrong_sums(text)) == wrong
+
+
+def test_a_wrong_key_for_a_sum_is_found_even_if_the_model_agrees(db_session, model):
+    bad = question(1, prompt="What is 3 + 4?", options=["7", "8", "6"], correct=2)
+    found = M.check(Model(draft(questions=[bad] + draft()["questions"][1:])), draft(questions=[bad] + draft()["questions"][1:]))
+    assert "the key says 8" in found.questions[1][0] and list(found.questions) == [1]
+
+
+def test_a_question_the_checker_answers_differently_is_left_out(db_session, model):
+    fake = model(wrong=(2,))
+    row = made(db_session)
+    rows = live(db_session)
+    assert len(rows) == 8 and "Which is kite 2?" not in [p.content.get("prompt") for p in rows]
+    assert all("ai_check" in P.approvals(db_session, p.code) for p in rows)
+    assert len(row.draft["questions"]) == 7 and fake.kinds().count("You wri") == 1  # enough others: no second draft
+
+
+def test_problems_go_back_to_the_writer_and_what_stays_is_shown_to_the_parent(client, db_session, model):
+    fake = model(problems=[(None, "Kites are not alive."), (99, "Odd number.")])
+    made(db_session)
+    assert fake.kinds().count("You wri") == 3
+    assert "Kites are not alive." in fake.asked[3][-1]["content"]
+    page = client.get(f"{URL}/S01").text
+    assert "The AI check did not pass this: " in page and "Kites are not alive." in page
+    r = approve(client)
+    assert r.status_code == 409 and "Some of it is not in use: The lesson:" in r.text
+    lesson = next(p for p in live(db_session) if p.type == "LESSON")
+    assert lesson.status != "released"
+
+
+def test_a_draft_that_cannot_be_used_is_written_again_with_the_reason(db_session, model):
+    fake = model("I am sorry", broken(correct=7), "<think>{hm}</think>```json\n" + json.dumps(draft()) + "\n```", draft())
+    made(db_session)
+    writes = [m for m in fake.asked if m[0]["content"].startswith("You write")]
+    assert len(writes) == 3 and len(writes[0]) == 2
+    assert "not one JSON object" in writes[1][-1]["content"] and '"correct" must be 1, 2 or 3' in writes[2][-1]["content"]
+
+
+def test_three_useless_drafts_end_with_a_reason_the_parent_can_read(client, db_session, model):
+    model("nothing")
+    row = M.request(db_session, topic="Kites", kind="S")
+    with pytest.raises(P.PackageError):
+        M.run(db_session, row.id)
+    assert row.status == "failed" and db_session.query(LearningPackage).count() == 0
+    page = client.get(f"{URL}/S01").text
+    assert "did not write a usable lesson in 3 tries" in page and "Try again" in page and "Approve and release" not in page
+
+
+# --- a family topic -----------------------------------------------------------------------------------------------------
+
+def test_a_family_topic_needs_someone_who_knows_it(client, db_session, model):
+    fake = model()
+    made(db_session, topic="Kites", kind="T")
+    assert "belongs to the family" in fake.asked[0][0]["content"]
+    assert "Who knows this topic well" in client.get(f"{URL}/T01").text
+    r = approve(client, "T01")
+    assert r.status_code == 409 and {p.status for p in live(db_session, "T01")} != {"released"}
+    assert approve(client, "T01", checked_by="Grandma").status_code == 200
+    assert all("elder" in P.approvals(db_session, p.code) and p.status == "released" for p in live(db_session, "T01"))
+
+
+# --- MAKE-5: changes ------------------------------------------------------------------------------------------------------
+
+def test_a_change_makes_a_new_version_and_removes_the_old_one(client, db_session, model, monkeypatch):
+    model()
+    made(db_session)
+    old = {p.code for p in live(db_session)}
+    monkeypatch.setattr(learning_lesson.make_lesson, "delay", lambda lesson_id: None)
+    assert client.post(f"{URL}/S01/change", data={"note": "Easier please"}).status_code == 303
+    page = client.get(f"{URL}/S01").text
+    assert "Waiting to start" in page and "Approve and release" not in page and "refresh" in page
+    r = client.post(f"{URL}/S01/approve", data={"shown": P.pack_code(sorted(old)), "name": "A. Parent"})
+    assert r.status_code == 409 and "new version is being made" in r.text
+    assert client.post(f"{URL}/S01/change", data={"note": "Again"}).status_code == 409
+    assert {p.code for p in live(db_session)} == old
+    fake = model()  # the same words again: still a new version, with codes of its own
+    M.run(db_session, M.latest(db_session, "S01").id)
+    assert "asks for this change: Easier please" in fake.asked[0][1]["content"] and "Which is kite 1?" in fake.asked[0][1]["content"]
+    new = {p.code for p in live(db_session)}
+    assert len(new) == 9 and not new & old
+    assert {db_session.get(LearningPackage, c).status for c in old} == {"revoked"}
+    assert approve(client).status_code == 200
+    r = client.post(f"{URL}/S01/change", data={"note": "Once more"})
+    assert r.status_code == 409 and "in use" in r.text
+
+
+def test_a_failed_change_leaves_the_version_before_ready_to_approve(client, db_session, model):
+    made(db_session)
+    M.change(db_session, "S01", "Easier")
+    model(httpx.ConnectError("no"))
+    with pytest.raises(httpx.ConnectError):
+        M.run(db_session, M.latest(db_session, "S01").id)
+    page = client.get(f"{URL}/S01").text
+    assert "could not be reached" in page and "Approve and release" in page
+    assert approve(client).status_code == 200
+    assert client.post(f"{URL}/S01/retry").status_code == 409  # in use now
+
+
+def test_only_a_lesson_made_here_can_be_changed(client, db_session):
+    add(db_session, check("T01-F01", topic="Boats"))
+    assert "Make it again" not in client.get(f"{URL}/T01").text
+    assert client.post(f"{URL}/T01/change", data={"note": "x"}).status_code == 409
+    assert client.get(f"{URL}/T09").status_code == client.get(f"{URL}/nonsense").status_code == 404
+
+
+# --- MAKE-6: one approval ---------------------------------------------------------------------------------------------------
+
+def test_what_came_after_the_page_was_opened_is_not_approved(client, db_session, model):
+    made(db_session)
+    shown = re.search(r'name="shown" value="(\w+)"', client.get(f"{URL}/S01").text)[1]
+    late = add(db_session, check("S01-F77", topic="Kites"))
+    r = client.post(f"{URL}/S01/approve", data={"shown": shown, "name": "A. Parent"})
+    assert r.status_code == 409 and "has changed since you opened the page" in r.text
+    assert not any(p.status == "released" for p in live(db_session)) and "parent" not in P.approvals(db_session, late)
+
+
+def test_approving_twice_does_no_harm(client, db_session, model):
+    made(db_session)
+    shown = re.search(r'name="shown" value="(\w+)"', client.get(f"{URL}/S01").text)[1]
+    for _ in range(2):
+        assert client.post(f"{URL}/S01/approve", data={"shown": shown, "name": "A. Parent"}).status_code == 200
+    assert "Approve and release" not in client.get(f"{URL}/S01").text
+
+
+def test_an_imported_lesson_uses_the_same_page(client, db_session):
+    code = add(db_session, check("M03-F01"))
+    page = client.get(f"{URL}/M03").text
+    assert "Nobody has checked this yet" in page
+    assert approve(client, "M03").status_code == 409  # no teacher and no AI check
+    assert db_session.get(LearningPackage, code).status != "released" and "parent" in P.approvals(db_session, code)
+
+
+# --- when things stop --------------------------------------------------------------------------------------------------------
+
+def test_a_message_delivered_twice_makes_one_lesson(db_session, model):
+    row = made(db_session)
+    fake = model()
+    M.run(db_session, row.id)
+    M.run(db_session, 999)
+    assert fake.asked == [] and len(live(db_session)) == 9
+
+
+def test_a_run_that_was_cut_off_can_be_started_again(client, db_session, model, clock, monkeypatch):
+    row = M.request(db_session, topic="Kites", kind="S")
+    row.status = "working"
+    db_session.commit()
+    assert client.post(f"{URL}/S01/retry").status_code == 409
+    clock.at += M.STALE + timedelta(seconds=1)
+    assert "stopped half way" in client.get(f"{URL}/S01").text and "Stopped half way" in client.get(URL).text
+    monkeypatch.setattr(learning_lesson.make_lesson, "delay", lambda lesson_id: M.run(db_session, lesson_id))
+    assert client.post(f"{URL}/S01/retry").status_code == 303
+    assert row.status == "ready"
+    assert client.post(f"{URL}/S01/retry").status_code == 409
+
+
+def test_no_worker_is_said_at_once(client, db_session, monkeypatch):
+    def down(lesson_id):
+        raise ConnectionError
+    monkeypatch.setattr(learning_lesson.make_lesson, "delay", down)
+    client.post(URL, data={"topic": "Kites", "kind": "S"})
+    assert "background worker could not be reached" in client.get(f"{URL}/S01").text
+
+
+def test_a_time_limit_ends_the_run_and_is_not_swallowed(db_session, model):
+    model(SoftTimeLimitExceeded())
+    row = M.request(db_session, topic="Kites", kind="S")
+    with pytest.raises(SoftTimeLimitExceeded):
+        M.run(db_session, row.id)
+    assert row.status == "failed" and "took too long" in row.error
+
+
+@pytest.mark.parametrize("error, words", [
+    (httpx.HTTPStatusError("x", request=httpx.Request("POST", "https://x"), response=httpx.Response(401)), "refused the key"),
+    (httpx.HTTPStatusError("x", request=httpx.Request("POST", "https://x"), response=httpx.Response(404)), "does not have this model"),
+    (httpx.HTTPStatusError("x", request=httpx.Request("POST", "https://x"), response=httpx.Response(500)), "error 500"),
+    (httpx.ConnectError("x"), "start Ollama"), (KeyError("secret-detail"), "unexpected"), (V.FontMissing("Rebuild the app"), "Rebuild the app"),
+])
+def test_errors_are_told_in_plain_words(error, words):
+    assert words in M.explain(error) and "secret-detail" not in M.explain(error)
+
+
+def test_the_task_runs_where_a_worker_listens(monkeypatch, db_session, model):
+    from worker.celery_app import celery_app
+    assert celery_app.conf.task_routes[learning_lesson.make_lesson.name] == {"queue": "generation"}
+    assert learning_lesson.make_lesson.soft_time_limit < learning_lesson.make_lesson.time_limit < M.STALE.total_seconds()
+    row = M.request(db_session, topic="Kites", kind="S")
+    monkeypatch.setattr(learning_lesson, "SessionLocal", lambda: db_session)
+    learning_lesson.make_lesson(row.id)
+    assert db_session.query(LearningLesson).one().status == "ready"
+
+
+# --- the film ----------------------------------------------------------------------------------------------------------------
+
+def test_things_appear_when_the_voice_names_them():
+    show = {"kind": "steps", "items": [{"text": "Egg"}, {"text": "The caterpillar"}, {"text": "Butterfly"}]}
+    words = [("First", 0.0), ("egg,", 0.5), ("then", 1.0), ("caterpillar", 2.0), ("and", 3.0), ("wings", 4.0)]
+    assert V.appear_at(show, words, 6.0) == [0.0, 2.0, 4.0]  # the last is never named: evenly spread
+    assert V.captions("One two. Three!", [("One", 0.0), ("two", 0.4), ("Three", 1.0)], 2.0) == [(0.0, "One two."), (1.0, "Three!")]
+    assert V.spoken("12 - 5 = 7, a well-known sum: 2 × 3") == "12 minus 5 equals 7, a well-known sum: 2 times 3"
+
+
+@pytest.mark.parametrize("value, drawn", [("🦋", "🦋"), ("☀️", "☀"), ("A", None), ("🦋🦋", None), ("", None), (None, None), (7, None)])
+def test_only_a_single_drawing_is_used(value, drawn):
+    assert V.one_emoji(value) == drawn
+
+
+def test_a_film_with_every_kind_of_slide_is_really_made(tmp_path, monkeypatch):
+    monkeypatch.undo()
+    voice = tmp_path / "v.mp3"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=0.5", str(voice)], check=True)
+    items = [{"emoji": "🥚", "text": "Egg"}, {"emoji": None, "text": "A longer label with words"}]
+    shows = [{"kind": "big", "text": "Kites", "emoji": "🪁"}, {"kind": "points", "items": items}, {"kind": "steps", "items": items},
+             {"kind": "count", "emoji": "🍎", "groups": [3, 10]}, {"kind": "tens", "numbers": [23, 7], "sign": "−"}]
+    out = V.make([{"say": "One. Two.", "show": s} for s in shows], "Kites", lambda text: voice, tmp_path / "film.mp4")
+    probe = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(out)],
+                                      capture_output=True, check=True).stdout)
+    assert [s["codec_name"] for s in probe["streams"]] == ["h264", "aac"] and 8 < float(probe["format"]["duration"]) < 10
+    assert P.media_type(out.read_bytes()) == "video/mp4" and [f.name for f in tmp_path.glob("*.part.mp4")] == []
+    with pytest.raises(RuntimeError):
+        V.make([{"say": "x", "show": shows[0]}], "K", lambda text: tmp_path / "missing.mp3", tmp_path / "bad.mp4")
+    assert not (tmp_path / "bad.mp4").exists()
+
+
+def test_the_child_app_cannot_load_the_maker():
+    import sys
+    code = "import sys, api.child_app; print([m for m in sys.modules if 'make_lesson' in m or 'lesson_video' in m or 'engine.generation' in m])"
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "[]"

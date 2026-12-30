@@ -1651,6 +1651,7 @@ def test_ph_g1_real_tree_non_vacuity():
             used_outside[path] = names
     assert used_outside == {
         OAUTH_PATH: ["QueryParams"],
+        "engine/learning/make_lesson.py": ["HTTPError", "HTTPStatusError"],  # to explain an error, never to send
         "worker/tasks/common.py": ["HTTPStatusError", "TransportError"],
     }
     for path in (YOUTUBE_PATH, INSTAGRAM_PATH, METRICS_PATH):

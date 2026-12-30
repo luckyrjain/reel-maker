@@ -22,6 +22,10 @@ For the parent running it. The rules behind it are in [the build spec](specs/202
 7. On **Backups and spare keys**, download the child's key and store it away from this computer.
 8. Open **Ready for the trial?** and work through what it lists.
 
+### Making your own lessons
+
+Open **Lessons** (`http://localhost:8000/api/learning/lessons`), type a topic and press **Make the lesson**. This needs an AI model: set `NVIDIA_API_KEY` in `.env`, or run Ollama with the model named there. After some minutes one page shows the video, the questions and what the AI check found. Watch and listen to all of it, then press **Approve and release** once, or write what should be different. An AI wrote it and an AI checked it, so facts can be wrong. For a family topic someone who knows it looks at the page too. An imported lesson can be approved on such a page as well.
+
 ## 2. Check by hand (once)
 
 | Check | How | Test |

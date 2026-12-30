@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% if busy %}<meta http-equiv="refresh" content="15">{% endif %}
+    <title>Lessons — Reel Maker</title>
+    <link rel="stylesheet" href="/static/main.css">
+</head>
+<body>
+<main style="max-width:900px;">
+    <div class="page-nav"><a href="/" class="back" style="margin-bottom:0;">← New reel</a> · <a href="/api/learning/children">Children and devices</a> · <a href="/api/learning/packages">Every item, and imports</a> · <a href="/api/learning/ready">Ready for the trial?</a></div>
+    <h1>Lessons</h1>
+    {% if message %}<p role="status" style="background:#dcfce7;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ message }}</p>{% endif %}
+    {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ error }}</p>{% endif %}
+
+    {% if not busy %}
+    <form method="post" action="/api/learning/lessons" style="margin-bottom:32px;">
+        <h2 style="font-size:1.1rem;">Make a lesson</h2>
+        <label>Topic <input name="topic" maxlength="60" value="{{ form.topic }}" placeholder="How a butterfly grows" required></label>
+        <label>Kind
+            <select name="kind" required>{% for key, text in kinds.items() %}<option value="{{ key }}"{% if form.kind == key %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
+        <label>What it should teach (optional) <textarea name="brief" rows="4" maxlength="2000" placeholder="Facts to use, words to explain, what to leave out">{{ form.brief }}</textarea></label>
+        <p class="form-hint">What you write here goes to the AI service set in .env, and the lesson's words go to the voice service. Do not write anything about your child.</p>
+        <button type="submit">Make the lesson</button>
+    </form>
+    {% else %}<p class="form-hint" style="margin-bottom:24px;">A lesson is being made. You can ask for the next one when it is done.</p>{% endif %}
+
+    {% if subjects %}
+    <table class="reel-list">
+        <thead><tr><th>Lesson</th><th>Status</th></tr></thead>
+        <tbody>
+        {% for s in subjects %}
+        <tr><td><a href="/api/learning/lessons/{{ s.skill }}">{{ s.name }}</a></td>
+            <td>{% if s.lesson and s.lesson.status in ("queued", "working") %}{{ "Stopped half way" if s.stuck else s.lesson.step ~ "…" }}
+                {% elif s.lesson and s.lesson.status == "failed" %}Could not be made{% if s.waiting %}. The version before is still there{% endif %}
+                {% elif s.waiting %}<strong>Waiting for you</strong>{% if s.in_use %}, partly in use{% endif %}
+                {% else %}In use{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}<p class="empty-state">No lessons yet.</p>{% endif %}
+</main>
+</body>
+</html>

@@ -61,8 +61,13 @@ def short_code(code: str) -> str:
     return code[:SHORT_CODE_LENGTH]
 
 
+def is_own_topic(skill: str) -> bool:
+    """TOP-1: a subject added by the parent. Its name comes with the content; the app knows none of them."""
+    return skill[0] in "ST"
+
+
 def is_family_topic(skill: str) -> bool:
-    """TOP-1: a subject the family brings itself. Its name comes with the content; the app knows none of them."""
+    """TOP-3: an own topic that only someone who knows it can vouch for."""
     return skill.startswith("T")
 
 
@@ -457,6 +462,33 @@ def approve_as_parent(db: Session, code: str, *, name: str, checked_by: str = ""
         db.flush()
     _approve(db, package, role="parent", name=_clean(name, "Your name", 200), approved_on=clock.today())
     db.commit()
+
+
+def of_skill(db: Session, skill: str) -> list[LearningPackage]:
+    """What the page of one subject shows: everything not revoked, without versions that a later one replaced."""
+    rows = [p for p in in_order(db) if p.skill == skill and p.status != "revoked"]
+    older = older_versions(rows)
+    return [p for p in rows if p.code not in older]
+
+
+def approve_and_release(db: Session, skill: str, *, shown: str, name: str, checked_by: str = "") -> tuple[int, list[str]]:
+    """MAKE-6. One decision about one page: `shown` is the pack code of exactly what was on it, so that nothing that
+    came later is approved unseen. Returns how many are now in use, and one sentence for each that is not."""
+    rows = of_skill(db, skill)
+    if shown != pack_code([p.code for p in rows]):
+        raise PackageError("this lesson has changed since you opened the page: please look at it again")
+    for p in rows:
+        if p.status == "draft" and "parent" not in approvals(db, p.code):
+            approve_as_parent(db, p.code, name=name, checked_by=checked_by)
+    problems = []
+    for code in [p.code for p in rows if p.status != "released"]:
+        try:
+            release(db, code)
+        except PackageError as e:
+            db.rollback()
+            p = get_package(db, code)
+            problems.append(f"{p.family or 'The lesson'}: {e}.")
+    return sum(p.status == "released" for p in of_skill(db, skill)), problems
 
 
 def needs_someone_who_knows(db: Session, package: LearningPackage) -> bool:

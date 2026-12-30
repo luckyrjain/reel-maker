@@ -11,7 +11,7 @@ One parent, one or more children aged 7–9, English, home network, one develope
 | In P0 | Later |
 |---|---|
 | Six skills: M01, M03, M04, L02, L04, G01 | The other 61 skills |
-| Hand-written lessons and checks | AI generation |
+| Hand-written lessons and checks, and lessons the app makes from a topic the parent types (section 5) | Automatic lessons without a request |
 | Interactive player | MP4 export (a lesson may contain a ready-made MP4) |
 | Parent and child progress views | Weekly plans, printable reports |
 | Offline educator approval, or an AI check for the owner's own child. For family topics, someone who knows the topic | Reviewer accounts |
@@ -89,10 +89,20 @@ States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. There
 
 A family can add subjects of its own, such as a hobby, a language or its traditions. This repository is public, so nothing in it names one.
 
-- **TOP-1** A family topic has the skill code `T01` to `T99`, and every one of its packages carries its name in `topic`. School skills may not have a `topic`.
+- **TOP-1** A family topic has the skill code `T01` to `T99`. A school topic that the parent adds has `S01` to `S99`: for it an AI check counts, as for the six school skills. Every package of both carries its name in `topic`. The six school skills may not have a `topic`.
 - **TOP-2** One code has one name. An import that gives a known code another name is refused, also after its items were revoked: what a child did stays under the code, so another subject needs another number.
-- **TOP-3** Release needs the parent and someone who knows the topic, whom the parent names when approving (stored as `elder`), or an educator. An AI check may be recorded but does not count towards release, and the app refuses "AI" as that person's name. The parent types the name for every item; it is never filled in. As with an AI check, this is for the family's own child: anyone else's child needs an educator's approval. That it is a person, and that they saw exactly this version, is a procedure, not something the software can prove.
+- **TOP-3** Release needs the parent and someone who knows the topic, whom the parent names when approving (stored as `elder`), or an educator. An AI check may be recorded but does not count towards release, and the app refuses "AI" as that person's name. The parent types the name for every item, or once for a page that shows all of them (MAKE-6); it is never filled in. As with an AI check, this is for the family's own child: anyone else's child needs an educator's approval. That it is a person, and that they saw exactly this version, is a procedure, not something the software can prove.
 - **TOP-4** A topic has no prerequisites and is not part of the "six skills" on the Ready page. Everything else is the same: evidence, limits, order, backup. In the order of section 8 topics come after school skills of the same rank, and the parent can move one to the front.
+
+### Lessons made by the app
+
+- **MAKE-1** The parent types a topic, its kind (`S` or `T`) and, if wanted, what it should teach. The topic gets a number of its own, which is never used for another. The topic and the notes go to the AI service set in `.env`, and the lesson's words go to the voice service (section 13). Nothing about a child is sent.
+- **MAKE-2** The AI model writes 4 to 7 scenes, a recap, a paper activity and 8 questions. Code accepts only the expected shape, lengths, letters and slide types. At least 3 questions for now, 1 in a new situation and 1 for later must remain, because without them a child cannot get through (section 7). For a family topic no drawing of a person is used.
+- **MAKE-3** Code works out every sum of whole numbers that is written out. Then the model answers the questions without the key, and in a third call reads the whole for mistakes. The app compares the answers with the key (APP-4). The same model writes and checks, so it can miss its own mistaken beliefs: the parent is the real check.
+- **MAKE-4** A draft with problems is written again, three times at most. A question with a problem is left out while enough others remain. What is still wrong after that is shown to the parent and cannot be released on an AI check.
+- **MAKE-5** "Make it again with this change" makes a new version, with codes of its own, and revokes the one before when the new one is there. If it fails, the version before stays. A lesson in use is not changed: it is stopped, or a new one is made.
+- **MAKE-6** One page shows everything of a lesson that is not revoked, and one approval covers exactly that: if anything came or changed since the page was opened, nothing is approved. Release then follows APP-1 and TOP-3 item by item, and the page says which items are not in use and why.
+- **MAKE-7** The work is a row in `kls_lesson`, not backed up: what it made is. A run that was cut off can be started again after 65 minutes.
 
 ## 6. Sessions and questions
 
@@ -209,6 +219,8 @@ Operator app, all under `/api/learning`:
 | `GET, POST /packages` · `GET /packages/{code}` | List, import, preview |
 | `POST /packages/{code}/approvals` · `/release` · `/revoke` | Approval steps. After an approval the next item to check opens |
 | `POST /releases` | Release every approved item; of two versions, only the later one |
+| `GET, POST /lessons` · `GET /lessons/{skill}` | Ask for a lesson; one page with all of it |
+| `POST /lessons/{skill}/approve` · `/change` · `/retry` | One approval and release, a new version, another try |
 | `GET /ready` | What is still missing before a child can start (section 18) |
 | `POST /educator-approvals` | Record a teacher's reply |
 | `POST /ai-checks` | Import an AI check report (APP-4) |
@@ -320,7 +332,7 @@ Besides the automated tests, `tests/learning_stack.py` runs on GitHub for every 
 | ID | Decision | Status |
 |---|---|---|
 | DEC-1 | No VPN; educator reviews offline | Follows from owner's constraint |
-| DEC-2 | Six skills, no AI generation, no MP4 export in P0 | Proposed, owner to confirm |
+| DEC-2 | Six skills, no MP4 export in P0. It also said "no AI generation": replaced by DEC-14 | Proposed, owner to confirm |
 | DEC-3 | Two themes plus neutral, teaching scenes only | Proposed, owner to confirm |
 | DEC-4 | Per-child backup keys replace the deny journal | Proposed, owner to confirm |
 | DEC-5 | Keep the Independent rule but show it as "Early evidence" | Proposed, educator to confirm |
@@ -331,6 +343,7 @@ Besides the automated tests, `tests/learning_stack.py` runs on GitHub for every 
 | DEC-11 | Computer voice from the Edge browser, for use at home during the pilot only (section 13) | Owner chose the voice on 28 December 2026; limits proposed |
 | DEC-12 | The second theme waits until after the pilot. The pilot starts with the neutral theme only | Proposed, owner to confirm |
 | DEC-13 | An AI check plus the parent may release content for the owner's own child, without waiting for the educator | Owner, 30 December 2026 |
+| DEC-14 | The app makes lessons itself and the parent approves each on one page | Owner, 30 December 2026 |
 | DEC-8 | Data-protection position before anyone outside the family uses it | Open, needs counsel |
 
 ## 18. Pilot entry (B9)

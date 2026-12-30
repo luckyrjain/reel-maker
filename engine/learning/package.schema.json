@@ -23,7 +23,7 @@
      ]
     },
     {
-     "$ref": "#/$defs/family_topic"
+     "$ref": "#/$defs/own_topic"
     }
    ]
   },
@@ -186,7 +186,7 @@
      "if": {
       "properties": {
        "skill": {
-        "$ref": "#/$defs/family_topic"
+        "$ref": "#/$defs/own_topic"
        }
       }
      },
@@ -306,7 +306,7 @@
      "if": {
       "properties": {
        "skill": {
-        "$ref": "#/$defs/family_topic"
+        "$ref": "#/$defs/own_topic"
        }
       }
      },
@@ -323,9 +323,9 @@
     }
    ]
   },
-  "family_topic": {
+  "own_topic": {
    "type": "string",
-   "pattern": "^T(0[1-9]|[1-9][0-9])(?!\\n)$"
+   "pattern": "^[ST](0[1-9]|[1-9][0-9])(?!\\n)$"
   },
   "topic": {
    "type": "string",

@@ -13,6 +13,7 @@ celery_app = Celery(
         "worker.tasks.maintenance",
         "worker.tasks.metrics",
         "worker.tasks.learning_backup",
+        "worker.tasks.learning_lesson",
     ],
 )
 
@@ -52,6 +53,7 @@ celery_app.conf.update(
         # "celery" queue, which neither documented worker consumes.
         "worker.tasks.maintenance.reap_stuck_jobs":         {"queue": "generation"},
         "worker.tasks.learning_backup.back_up_learning":    {"queue": "generation"},
+        "worker.tasks.learning_lesson.make_lesson":         {"queue": "generation"},
     },
 
     # Celery beat schedule for periodic maintenance.

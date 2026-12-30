@@ -340,6 +340,24 @@ class LearningPackage(Base):
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
 
 
+class LearningLesson(Base):
+    """One attempt to make a lesson from a topic (engine/learning/make_lesson.py). Not backed up: what it made is."""
+    __tablename__ = "kls_lesson"
+
+    id = Column(Integer, primary_key=True)
+    skill = Column(String(10), nullable=False, index=True)   # S01 to S99, T01 to T99
+    topic = Column(String(60), nullable=False)
+    brief = Column(Text)
+    note = Column(Text)                                      # the change the parent asked for
+    version = Column(Integer, nullable=False, default=0)
+    draft = Column(JSON(none_as_null=True))                  # as the writer made it; the version before, until this one is ready
+    status = Column(String(10), nullable=False)              # queued | working | ready | failed
+    step = Column(String(100))
+    error = Column(Text)
+    updated_at = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
 class LearningApproval(Base):
     __tablename__ = "kls_approval"
     __table_args__ = (UniqueConstraint("package_code", "role", name="uq_kls_approval_package_role"),)
