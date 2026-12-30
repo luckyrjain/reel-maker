@@ -50,6 +50,7 @@ One row per platform per reel. All generated content for a platform lives here.
 | `subtitle_path` | varchar(500), nullable | Absolute path to the SRT caption file `composite_cut()` writes alongside the MP4 (Whisper `.segments`, or the proportional vo_script-sentence-split fallback when Whisper isn't installed). `None` when the render produced nothing to caption (e.g. silent voiceover_mode) or the cut predates this feature. Written by `render_output.record()` (called from `render_cut`), replaced wholesale on re-render — see `engine/render/srt.py`. |
 | `duration_s` | float | Actual rendered duration in seconds |
 | `status` | enum `CutStatus` | See state machine |
+| `approved_at` | timestamptz | Set by Approve, cleared by Back-to-review and by a new render. Publishing requires it: `status` alone cannot say whether a `failed` cut was ever approved, since that state is reached both by a failed publish and by a failed re-render (migration `0020`) |
 | `published_at` | timestamptz | Set when publish completes |
 | `platform_post_id` | varchar(255) | YouTube video ID or IG media ID |
 | `views` | integer | Latest pull from `pull_publish_metrics()`; `null` until first pull |

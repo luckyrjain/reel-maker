@@ -42,15 +42,27 @@ def client():
     app.dependency_overrides.clear()
 
 
-def _make_cut(session_factory, status, video_path="/data/videos/1/youtube_shorts.mp4"):
+#: The statuses a cut can only be in because someone pressed Approve. The fixture stamps
+#: `approved_at` for them so it builds states the system can actually reach — `failed` is left to
+#: each test, because whether that cut was ever approved is the entire question.
+_APPROVED_STATES = {
+    models.CutStatus.approved, models.CutStatus.scheduled,
+    models.CutStatus.publishing, models.CutStatus.published,
+}
+
+
+def _make_cut(session_factory, status, video_path="/data/videos/1/youtube_shorts.mp4",
+              approved=None):
     db = session_factory()
     try:
         reel = models.Reel(context="x", status=models.ReelStatus.guide_ready)
         db.add(reel)
         db.flush()
+        was_approved = status in _APPROVED_STATES if approved is None else approved
         cut = models.Cut(
             reel_id=reel.id, platform=models.CutPlatform.youtube_shorts,
             status=status, video_path=video_path,
+            approved_at=datetime(2026, 1, 1, tzinfo=timezone.utc) if was_approved else None,
         )
         db.add(cut)
         db.commit()
@@ -82,6 +94,68 @@ def _reel_of(client, cut_id):
     db = client._session_factory()
     try:
         return db.get(models.Cut, cut_id).reel_id
+    finally:
+        db.close()
+
+
+def test_a_cut_that_was_never_approved_cannot_be_published(client):
+    """THE invariant: nothing reaches a platform without a person approving it.
+
+    The hole this closes: a cut renders, sits in `in_review`, is re-rendered, and the RE-RENDER
+    fails. It lands in `failed` still holding the first render's video_path, with fingerprints that
+    still match it — and `trigger_publish` used to promote any `failed` cut straight to `approved`,
+    so "Retry publish" shipped a video nobody had ever approved."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=False)
+
+    resp = client.post(f"/api/cuts/{cut_id}/publish", headers=_HX)
+    assert resp.status_code == 409
+    assert "not been approved" in resp.json()["detail"]
+
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).status == models.CutStatus.failed, "it must not advance"
+    finally:
+        db.close()
+
+    # And the card does not offer the button in the first place.
+    html = client.get(f"/api/reels/{_reel_of(client, cut_id)}").text
+    assert f'hx-post="/api/cuts/{cut_id}/publish"' not in html
+    assert "has not been approved" in html, "and it says why, rather than just hiding the button"
+
+
+def test_approving_stamps_the_approval_and_a_re_render_withdraws_it(client):
+    """`status` cannot carry this on its own: `failed` is reached both by a failed publish (approved)
+    and by a failed re-render (maybe never approved)."""
+    cut_id = _guide_cut(client, models.CutStatus.in_review)
+
+    assert client.post(f"/api/cuts/{cut_id}/approve").status_code == 200
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).approved_at is not None
+    finally:
+        db.close()
+
+    # Back to review withdraws it...
+    assert client.post(f"/api/cuts/{cut_id}/unapprove").status_code == 200
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).approved_at is None
+    finally:
+        db.close()
+
+    # ...and so does a re-render, because it replaces the video the approval was given for.
+    assert client.post(f"/api/cuts/{cut_id}/approve").status_code == 200
+    db = client._session_factory()
+    try:
+        db.get(models.Cut, cut_id).status = models.CutStatus.in_review
+        db.commit()
+    finally:
+        db.close()
+    with patch("api.routers.cuts.render_cut"):
+        assert client.post(f"/api/cuts/{cut_id}/render").status_code == 200
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).approved_at is None
     finally:
         db.close()
 
@@ -221,7 +295,7 @@ def test_publish_from_approved_enqueues_job(client):
 
 def test_publish_retries_from_failed_via_approved(client):
     """A publish failure retries straight from 'approved', no re-render needed."""
-    cut_id = _make_cut(client._session_factory, models.CutStatus.failed)
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=True)
     with patch("api.routers.cuts.publish_cut") as mock_task:
         resp = client.post(f"/api/cuts/{cut_id}/publish")
     assert resp.status_code == 200
@@ -334,7 +408,7 @@ def test_failed_posted_cut_offers_publish_but_not_render(client):
 
 
 def test_failed_unposted_cut_still_offers_both_retries(client):
-    cut_id = _make_cut(client._session_factory, models.CutStatus.failed)
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=True)
     db = client._session_factory()
     reel_id = db.get(models.Cut, cut_id).reel_id
     db.close()
@@ -407,7 +481,7 @@ def test_the_trigger_routes_lock_the_cut_row_so_a_double_click_serialises(client
 
 def test_failed_unposted_cut_warns_to_check_the_platform_before_retrying(client):
     """max_retries=0 only turns an automatic double post into a manual one unless the operator knows."""
-    cut_id = _make_cut(client._session_factory, models.CutStatus.failed)
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=True)
     db = client._session_factory()
     reel_id = db.get(models.Cut, cut_id).reel_id
     db.close()

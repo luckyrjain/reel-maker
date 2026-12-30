@@ -238,6 +238,8 @@ Transition a cut to `publishing` and enqueue `publish_cut`. The three publish-ti
 
 **Valid from statuses:** `approved`, `scheduled`, `failed` (auto-resets to `approved` first — a publish failure doesn't need a re-render, unlike a render failure).
 
+**Requires `approved_at`.** Nothing is published unapproved, and `status` cannot carry that on its own: `failed` is reached both by a failed publish (the cut *was* approved) and by a failed re-render (it may never have been) while still pointing at the previous render's video. The `failed → approved` shortcut is gated on a real approval existing, and a second check covers any state reached another way; `publish_cut` checks again before any credential lookup or upload. See `docs/known-limitations.md`'s invariant section.
+
 If the cut already has a `platform_post_id` (a previous run posted it but didn't finish recording that — reaped, or shut down before the done-stamp), the task finalizes without uploading again, and none of the three gates run on that branch.
 
 **Response:** `text/html` — `fragments/publish_status.html` with an HTMX polling trigger.
@@ -245,7 +247,7 @@ If the cut already has a `platform_post_id` (a previous run posted it but didn't
 **Errors:**
 - `404` — cut not found
 - `422` — cut has no rendered video
-- `409` — cut is already `publishing`, or is in a non-publishable status
+- `409` — the cut has no `approved_at` (never approved, or the approval was withdrawn by an edit or a re-render); cut is already `publishing`, or is in a non-publishable status
 - `503` — the job could not be queued (broker unreachable); the job and cut are rolled back so it can be retried at once
 
 ---

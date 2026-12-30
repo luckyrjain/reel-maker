@@ -332,7 +332,7 @@
       publish directly if the rendered video is fine.
       {% endif %}
     </p>
-    {% if cut.video_path and not cut.platform_post_id %}
+    {% if cut.video_path and not cut.platform_post_id and cut.approved_at %}
     <p class="error" style="margin-bottom:8px;"><strong>Before retrying publish:</strong> if the
       failure was a timeout during upload, open the platform and check — the upload may already have
       gone through, and retrying would post it a second time.</p>
@@ -341,6 +341,11 @@
       re-render succeeds.</p>
     {% endif %}
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      {% if cut.video_path and not cut.approved_at and not cut.platform_post_id %}
+      <p class="field-hint" style="width:100%;margin-bottom:8px;">The last video that rendered
+        successfully is still here, but this version has not been approved — re-render, review it,
+        and approve it before publishing.</p>
+      {% endif %}
       {% if not cut.platform_post_id %}
       <div id="render-section-{{ cut.id }}" role="status" aria-live="polite">
         <button class="btn-render"
@@ -351,7 +356,10 @@
         </button>
       </div>
       {% endif %}
-      {% if cut.video_path %}
+      {# Only offer it when there is a real approval to go back to: a cut that reached `failed` by
+         way of a FAILED RE-RENDER still points at the previous render's video and may never have
+         been approved. #}
+      {% if cut.video_path and cut.approved_at %}
       <div id="publish-section-{{ cut.id }}" role="status" aria-live="polite">
         <button class="btn-approve"
             hx-post="/api/cuts/{{ cut.id }}/publish"

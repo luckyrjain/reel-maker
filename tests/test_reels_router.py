@@ -58,6 +58,18 @@ def _make_reel(session_factory, **overrides):
             target_length_s=45.0,
             status=overrides.get("cut_status", models.CutStatus.draft),
             video_path=overrides.get("video_path"),
+            # A cut only reaches these through Approve, so the fixture builds a state the system can
+            # actually be in. `failed` is included because every test here that uses it means a
+            # failed PUBLISH; a failed RE-RENDER is the approved=False case, tested in
+            # tests/test_cuts_publish_router.py.
+            approved_at=overrides.get(
+                "approved_at",
+                datetime(2026, 1, 1, tzinfo=timezone.utc)
+                if overrides.get("cut_status") in (
+                    models.CutStatus.approved, models.CutStatus.scheduled,
+                    models.CutStatus.publishing, models.CutStatus.published, models.CutStatus.failed,
+                ) else None,
+            ),
         )
         db.add(cut)
         db.commit()

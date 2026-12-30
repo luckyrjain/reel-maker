@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
@@ -144,6 +146,8 @@ def trigger_render(cut_id: int, request: Request, db: Session = Depends(get_db))
     if current not in ("draft", "in_review"):
         raise HTTPException(status_code=409, detail=f"Cannot render from status '{current}'")
 
+    # A re-render replaces the video the approval was given for, so the approval does not carry.
+    cut.approved_at = None
     transition(cut, "rendering", CUT_TRANSITIONS)
 
     job = models.Job(
@@ -252,6 +256,7 @@ def approve_cut(cut_id: int, request: Request, db: Session = Depends(get_db)):
             status_code=409, detail=f"Cannot approve from status '{cut.status.value}'"
         )
     transition(cut, "approved", CUT_TRANSITIONS)
+    cut.approved_at = datetime.now(timezone.utc)   # the only writer — see Cut.approved_at
     db.commit()
     return _cut_card(request, cut, db)
 
@@ -319,6 +324,7 @@ def unapprove_cut(cut_id: int, request: Request, db: Session = Depends(get_db)):
             detail="This is already posted — editing it here would not change the live post",
         )
     transition(cut, "in_review", CUT_TRANSITIONS)
+    cut.approved_at = None
     db.commit()
     return _cut_card(request, cut, db)
 
@@ -336,13 +342,25 @@ def trigger_publish(cut_id: int, request: Request, db: Session = Depends(get_db)
     if current == "publishing":
         raise HTTPException(status_code=409, detail="Publish already in progress")
     if current == "failed":
-        # A publish failure (bad credentials, network error) doesn't need a
-        # re-render — retry straight from "approved". A render failure is
-        # retried via /render instead, which reverts to "draft" itself.
+        # A publish failure (bad credentials, network error) doesn't need a re-render — retry
+        # straight from "approved". A RENDER failure reaches the same state, and that cut still
+        # points at the previous render's video_path and may never have been approved at all, so
+        # the shortcut is gated on there being a real approval to go back to.
+        if not cut.approved_at:
+            raise HTTPException(
+                status_code=409,
+                detail="This version has not been approved — review and approve it before publishing",
+            )
         transition(cut, "approved", CUT_TRANSITIONS)
         current = "approved"
     if current not in ("approved", "scheduled"):
         raise HTTPException(status_code=409, detail=f"Cannot publish from status '{current}'")
+    # Belt and braces for a state reached some other way: nothing is published unapproved.
+    if not cut.approved_at:
+        raise HTTPException(
+            status_code=409,
+            detail="This version has not been approved — review and approve it before publishing",
+        )
 
     transition(cut, "publishing", CUT_TRANSITIONS)
 

@@ -61,6 +61,14 @@ which endpoint the operator hits next, not tracked on the `Cut` itself. See CLAU
 status 'failed' is ambiguous by design" for the reasoning, and §5 below for why this ambiguity
 needed its own staleness gates.
 
+**What a status cannot carry:** `failed` is reached both by a failed publish and by a failed
+re-render, and the second kind of cut still points at the previous render's video. No amount of
+transition discipline distinguishes them, so "was this version ever approved" is its own column
+(`Cut.approved_at`), written only by Approve and cleared by anything that returns the cut to
+editing. Publishing requires it, in the router and again in the task. This is the shape of the
+general lesson: a state machine says what may happen next, not what has already happened — a fact the system
+needs to *remember* belongs in a field, not in an enum value.
+
 Pointers: `api/state.py`, `tests/test_state.py`.
 
 ---

@@ -108,7 +108,7 @@ OTHER_SEED = {
 
 NOT_RENDER_OUTPUT = frozenset({
     "id", "reel_id", "platform", "target_length_s", "guide", "caption", "hashtags", "hook_variants", "status",
-    "published_at", "platform_post_id", "views", "likes", "comments", "metrics_updated_at",
+    "approved_at", "published_at", "platform_post_id", "views", "likes", "comments", "metrics_updated_at",
 })
 
 CAND_A = Path("/out/9/thumb_a.jpg")
@@ -581,7 +581,7 @@ def _ledger_problems(actual, render, other):
 
 def test_G_A_every_cut_column_is_classified_exactly_once():
     actual = {c.name for c in models.Cut.__table__.columns}
-    assert len(NOT_RENDER_OUTPUT) == 15
+    assert len(NOT_RENDER_OUTPUT) == 16
     assert len(RENDER_ARTIFACT_COLUMNS) == len(set(RENDER_ARTIFACT_COLUMNS)) == 8
     assert _ledger_problems(actual, set(RENDER_ARTIFACT_COLUMNS), set(NOT_RENDER_OUTPUT)) == []
     # the mapped attribute keys are the column names, so attribute history in G-B speaks about the same set

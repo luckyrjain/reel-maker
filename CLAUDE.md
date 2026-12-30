@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5240 tests across 96 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5244 tests across 96 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -957,6 +957,8 @@ migrations/
     0017_learning_children.py  kls_child, kls_pairing_code, kls_device, kls_shown, kls_event tables
     0018_learning_next_pick.py  kls_child.next_code (the parent's pick of the next activity)
     0019_learning_backup_keys.py  kls_child.key_code + key_saved_at
+    0020_cut_approved_at.py  Cut.approved_at, backfilled from the statuses only Approve can
+                      reach (`failed` deliberately NOT backfilled — see Key conventions)
 
 tests/
   test_evaluator.py           47 tests (3 added in Phase 7w: clip-availability credits a short-particle name, throughline sees the player in an interrogative hook, and its callback is case-insensitive — each mutation-tested at its call site) — all 17 evaluator axes + helpers, multi-platform dedupe,
@@ -2180,6 +2182,20 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 - **Paid-call budget cap**: `metered_llm.enforce_budget()` (was `generate._enforce_paid_call_budget()` until Phase 8l) checks `paid_call_count(db, reel.id) < Settings.max_paid_llm_calls_per_reel` at task entry and before each standard-path attempt (the first included); best-effort stages are skipped instead (`metered_call(best_effort=True)`). It counts metered stages billed as NVIDIA, not calls: a visuals stage of up to 3 calls or an enrich stage of n/3 batches counts once (`detail["calls"]` shows the real number); the structured path's stages are not gated. It's a lifetime-per-reel count (no per-job scoping) — not exploitable today since nothing re-triggers a `generate` Job for a reel that already has one, but a future "regenerate guide" flow would need an explicit reset path, not just raising the global setting.
 - **Cost estimates come from real history, not guessed token counts**: `engine/generation/estimate.py::estimate_generation()` averages actual `StageEvent.cost_usd` from past reels on the same generation path — reels where the structured path fell through to standard (`job.meta["structured_fallback"]`) are excluded from the "standard" bucket so they don't inflate it with wasted structured-attempt cost. Reports "no history yet" rather than fabricating a number.
 - **Cut status "failed" is ambiguous by design**: it covers both a failed render and a failed publish. `CUT_TRANSITIONS["failed"]` allows both `"draft"` (retry render) and `"approved"` (retry publish) — which target applies is decided by which endpoint the operator hits (`/render` vs `/publish`), not tracked on the Cut itself.
+- **Nothing is published unapproved, and `status` cannot carry that on its own.** `Cut.approved_at`
+  (migration `0020`) is written by exactly one place (`approve_cut`), cleared by anything that sends
+  the cut back toward editing (`unapprove_cut`, and `trigger_render` — a re-render replaces the very
+  video the approval was given for), and required by `trigger_publish` (twice: gating the
+  `failed → approved` shortcut, and again as a belt-and-braces check) and by `publish_cut` before any
+  credential lookup or upload. The hole it closes: a cut reaches `failed` both from a failed PUBLISH
+  (it was approved) and from a failed RE-RENDER (it may never have been) while still pointing at the
+  previous render's `video_path` with fingerprints that still match it — and `trigger_publish` used to
+  promote any `failed` cut straight to `approved`, so "Retry publish" shipped a video nobody had ever
+  approved. A fixture that builds a cut in `approved`/`scheduled`/`publishing`/`published` must stamp
+  this column, because those states are reachable only through the Approve button; `failed` is the one
+  status where a test has to say which kind of failure it means. Guards in
+  `tests/test_cuts_publish_router.py` and `tests/test_publish_task.py`, all mutation-tested — the
+  router's two checks are deliberately redundant, so only removing BOTH fails the test.
 - **Approve is reversible until it is posted.** `CUT_TRANSITIONS` carries `approved → in_review` and
   `POST /api/cuts/{id}/unapprove` uses it, refused once `platform_post_id` is set: past a live post an
   edit does not correct it, it produces a different video from the one that is published. The edge was
