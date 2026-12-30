@@ -15,6 +15,7 @@ from engine.generation.script_parser import _MAX_LINE_CHARS, derive_on_screen
 from engine.render.captions import CaptionSegment
 
 _SENTENCE_END = re.compile(r"[.!?…][\"'”’)]*$")
+_SHORT_FORM = re.compile(r"^(?:Dr|Mr|Mrs|Ms|St|vs|e\.g|i\.e)\.$", re.IGNORECASE)
 _PAUSE_END = re.compile(r"[,;:—–]$")
 _HAS_SOUND = re.compile(r"\w")
 
@@ -53,7 +54,8 @@ def split_captions(vo: str) -> list[list[str]]:
             line = []
         line.append(word)
         text = " ".join(line)
-        if _SENTENCE_END.search(word) or (_PAUSE_END.search(word) and len(text) >= _MAX_LINE_CHARS // 2):
+        ends = _SENTENCE_END.search(word) and not _SHORT_FORM.match(word)
+        if ends or (_PAUSE_END.search(word) and len(text) >= _MAX_LINE_CHARS // 2):
             pieces.append(line)
             line = []
     if line:

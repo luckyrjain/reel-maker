@@ -721,3 +721,36 @@ def test_latest_failed_job_for_cut_ignores_a_non_terminal_job(db_session):
     db_session.commit()
 
     assert latest_failed_job_for_cut(db_session, cut) is None
+
+
+def _save_beat(client, before, **form):
+    cut_id = _make_cut_with_guide(client._session_factory, {"platform": "youtube_shorts", "beats": [before]})
+    data = {"beat_0_vo_script": before["vo_script"], "beat_0_on_screen_text": "\r\n".join(before["on_screen_text"])}
+    assert client.patch(f"/api/cuts/{cut_id}", data=data | form).status_code == 200
+    db = client._session_factory()
+    try:
+        return db.get(models.Cut, cut_id).guide["beats"][0]
+    finally:
+        db.close()
+
+
+_OLD_BEAT = {"index": 0, "type": "body", "duration_s": 5, "visual_direction": "reef",
+             "vo_script": "An octopus has two hearts.", "on_screen_text": ["An octopus has two hearts"]}
+
+
+def test_changing_only_the_voice_text_does_not_keep_the_old_on_screen_text(client):
+    """The form sends every field back, so the old on-screen lines arrive with the new voice text.
+    They used to win: the video then showed the old words while the new ones were spoken."""
+    beat = _save_beat(client, _OLD_BEAT, beat_0_vo_script="An octopus has three hearts.")
+    assert beat["on_screen_text"] == ["An octopus has three hearts"]
+
+
+def test_new_on_screen_lines_win_when_both_fields_were_changed(client):
+    beat = _save_beat(client, _OLD_BEAT, beat_0_vo_script="An octopus has three hearts.",
+                      beat_0_on_screen_text="3 HEARTS!")
+    assert (beat["vo_script"], beat["on_screen_text"]) == ("An octopus has three hearts.", ["3 HEARTS!"])
+
+
+def test_changing_only_the_on_screen_lines_keeps_the_voice_text(client):
+    beat = _save_beat(client, _OLD_BEAT, beat_0_on_screen_text="2 HEARTS?")
+    assert (beat["vo_script"], beat["on_screen_text"]) == (_OLD_BEAT["vo_script"], ["2 HEARTS?"])

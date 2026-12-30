@@ -220,6 +220,17 @@ def _ffmpeg_font() -> str:
     return ""
 
 
+def _fit_font_size(line: str) -> int:
+    """The normal size, or smaller for a line (capitals, mostly) that would not fit the width."""
+    font = _ffmpeg_font()
+    if not font:
+        return _FONT_SIZE
+    from PIL import ImageFont
+    width = ImageFont.truetype(font, _FONT_SIZE).getlength(line)
+    limit = TARGET_W * 0.95
+    return _FONT_SIZE if width <= limit else max(1, int(_FONT_SIZE * limit / width))
+
+
 def _escape_drawtext(text: str) -> str:
     """Escape text for FFmpeg drawtext filter.
 
@@ -439,7 +450,7 @@ def _build_text_filter(
                 f":text='{escaped}'"
                 f":expansion=none"
                 f"{font_clause}"
-                f":fontsize={_FONT_SIZE}:fontcolor={text_color}"
+                f":fontsize={_fit_font_size(line)}:fontcolor={text_color}"
                 f":shadowcolor=black@0.85:shadowx=2:shadowy=2"
                 f":x=(w-text_w)/2:y={_TEXT_Y}"
             )

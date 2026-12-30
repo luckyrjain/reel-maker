@@ -184,3 +184,53 @@ def test_edge_voice_is_the_default_for_reels_that_chose_none(tmp_path, monkeypat
     monkeypatch.setattr("engine.render.tts.settings.tts_provider", "edge")
     monkeypatch.setattr("engine.render.tts.settings.edge_voice", default)
     assert get_tts_provider(tmp_path, voice=chosen).voice == used
+
+
+@pytest.mark.parametrize("vo, first", [
+    ("Dr. Rao has a pet octopus.", ["Dr.", "Rao", "has", "a", "pet", "octopus."]),
+    ("See e.g. the reef.", ["See", "e.g.", "the", "reef."]),
+    ("No. It is not.", ["No."]),
+])
+def test_a_short_title_does_not_end_a_sentence(vo, first):
+    assert split_captions(vo)[0] == first
+
+
+def test_a_wide_line_is_made_smaller_so_that_it_fits_the_frame():
+    if not compositor._ffmpeg_font():
+        pytest.skip("no font on this machine")
+    from PIL import ImageFont
+    wide = "THE BIGGEST MAMMOTH WALKED"
+    size = compositor._fit_font_size(wide)
+    assert ImageFont.truetype(compositor._ffmpeg_font(), size).getlength(wide) <= compositor.TARGET_W
+    assert size < compositor._FONT_SIZE
+    assert compositor._fit_font_size("short line") == compositor._FONT_SIZE
+    text = compositor._build_text_filter([{"on_screen_text": [wide]}], [2.0])
+    assert f":fontsize={size}:" in text
+
+
+def test_a_rendered_video_and_its_subtitle_file_use_the_word_times(tmp_path, monkeypatch):
+    """Through composite_cut() itself, with a real ffmpeg render."""
+    import shutil
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    import numpy as np
+    import soundfile as sf
+    for name in ("TARGET_W", "TARGET_H", "_FONT_SIZE", "_TEXT_Y"):
+        monkeypatch.setattr(compositor, name, getattr(compositor, name) // 4)
+    vo_path = tmp_path / "a.wav"
+    sf.write(str(vo_path), np.zeros(24000 * 2, dtype=np.float32), 24000)
+    words_path(vo_path).write_text(json.dumps([["One", .1], ["fish", .3], ["Two", 1.25], ["fish", 1.5]]))
+    beat = {"duration_s": 2.0, "vo_script": "One fish. Two fish.", "on_screen_text": ["One fish", "Two fish"]}
+    filters = []
+    build = compositor._build_text_filter
+    monkeypatch.setattr(compositor, "_build_text_filter", lambda *a, **k: filters.append(build(*a, **k)) or filters[-1])
+    _, _, srt = compositor.composite_cut([beat, beat], [[None], [None]], [vo_path, vo_path],
+                                         tmp_path / "o.mp4", tmp_path / "t.jpg")
+    assert "between(t,1.250,2.000)" in filters[0] and "between(t,3.250,4.000)" in filters[0]
+    assert "00:00:01,250 --> 00:00:02,000\nTwo fish." in srt.read_text()
+    assert "00:00:03,250 --> 00:00:04,000\nTwo fish." in srt.read_text()
+
+
+def test_a_word_the_service_splits_starts_with_its_first_part():
+    cues = spoken_captions("They won. 2-0 was fair.", 4.0, [("They", .1), ("won", .4), ("2", 1.5), ("0", 1.9), ("was", 2.3), ("fair", 2.6)])
+    assert [c.start_s for c in cues] == [0.0, 1.5]
