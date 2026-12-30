@@ -425,10 +425,20 @@ engine/
                       child's own key, kept in LEARNING_KEYS_DIR, apart from LEARNING_BACKUP_DIR; deleting a child deletes
                       the key, which makes every copy of their old backups unreadable. Tables come from the models: a new
                       kls_ table with a child_id is backed up and deleted without a change here. The child app must never
-                      import it. Restore is command line only: `python -m engine.learning.backup restore <folder>`
+                      import it. Restore is command line only: `python -m engine.learning.backup restore <folder>`.
+                      delete_child() returns a RECEIPT (row count per table, backup files removed, the destroyed
+                      key code), counted inside the same transaction and row lock as the delete, so the number
+                      reported is the number that went; the router shows it on the next page with the child's
+                      nickname deliberately kept OUT of the URL (the one page whose URL must not put their name
+                      in browser history). There is no time-based pruning of a child's events and should not be:
+                      EV-1 makes a stage the replay of EVERY event, so deleting old ones regresses the child's
+                      stages rather than trimming their record, and the volume is ~1,500 rows over two years.
+                      See docs/product.md
     clock.py          now(), today(), learning_day(): the household's day, never the server's UTC day. Tests patch clock.now
     evidence.py       Stages (ticket B5, spec section 7): replay() folds a child's events, in order, into one Skill per
-                      skill. Pure: no database, no clock, nothing stored. Change a rule here and in the test file's
+                      skill. Pure: no database, no clock, nothing stored. EV-1 ("a stage is always the result of
+                      replaying the events in order") is what makes a retention prune incoherent rather than merely
+                      unnecessary -- see backup.py above and docs/product.md. Change a rule here and in the test file's
                       oracle(), a second implementation compared with it on random histories
     play.py           What a child is offered and how answers are scored (tickets B4 and B5).
                       SKILL_NAMES says what was TESTED, for the parent's screens and the teacher's
