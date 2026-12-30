@@ -59,12 +59,12 @@
             <tbody>
             {% for p, approved in packages %}
             <tr>
-                <td><input type="checkbox" name="codes" value="{{ p.code }}" aria-label="Pick {{ p.code|short_code }}" style="width:auto;"{% if p.status != "revoked" and "educator" not in approved %} checked{% endif %}></td>
+                <td><input type="checkbox" name="codes" value="{{ p.code }}" aria-label="Pick {{ p.code|short_code }}" style="width:auto;"{% if p.status != "revoked" and "educator" not in approved and p.code not in older %} checked{% endif %}></td>
                 <td class="mono"><a href="/api/learning/packages/{{ p.code }}">{{ p.code|short_code }}</a></td>
                 <td>{{ p.skill }}</td>
                 <td>{% if p.type == "LESSON" %}Lesson, {{ p.theme }}{% else %}{{ p.family }}, {{ p.role|lower }}: {{ p.content.prompt|truncate(60) }}{% endif %}</td>
-                <td>{{ p.status }}</td>
-                <td>{{ "teacher" if "educator" in approved else "AI" if "ai_check" in approved else "no one" }}{% if approved.ai_check and approved.ai_check.reply %}, with a note{% endif %}</td>
+                <td>{{ p.status }}{% if p.code in older %}, older version{% endif %}</td>
+                <td>{{ ["teacher" if "educator" in approved, "AI" ~ (", with a note" if approved.ai_check.reply else "") if "ai_check" in approved, "AI: not passed" if "ai_failed" in approved and "ai_check" not in approved]|select|join(" and ") or "no one" }}</td>
                 <td>{{ "yes" if "parent" in approved else "no" }}</td>
             </tr>
             {% endfor %}

@@ -1,5 +1,5 @@
 {# The whole content of one package. `src(sha256)` supplies the media URL. Shared by the parent's
-   preview and the teacher's pack, so both approve the same thing. #}
+   preview and the teacher's pack, so both see the same thing (a printed pack has no sound or video). #}
 {% macro media(items, src, max_height=300) %}
 {% for m in items %}
 {% if m.kind == "image" %}<img src="{{ src(m.sha256) }}" alt="{{ m.alt }}" style="max-width:100%;max-height:{{ max_height }}px;display:block;margin:6px auto;">

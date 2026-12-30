@@ -24,9 +24,10 @@ CUT_TRANSITIONS: dict[str, set[str]] = {
 
 # Learning content (engine/learning/packages.py). "revoked" is final. released -> approved exists
 # only for a restore from backup, after which every package must be released again (BAK-5).
+# approved -> draft: an AI check said something the parent has to read before approving again (APP-4).
 PACKAGE_TRANSITIONS: dict[str, set[str]] = {
     "draft": {"approved", "revoked"},
-    "approved": {"released", "revoked"},
+    "approved": {"released", "revoked", "draft"},
     "released": {"approved", "revoked"},
     "revoked": set(),
 }

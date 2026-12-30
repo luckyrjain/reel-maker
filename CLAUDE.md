@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5297 tests across 97 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5309 tests across 97 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -421,7 +421,9 @@ engine/
                       are due (SES-6)
     package.schema.json  The shape of a package (PKG-1); unknown fields are rejected
     (approvals)       release() needs the parent plus a teacher OR an AI check (`ai_check`, APP-4). record_ai_check()
-                      compares the checker's blind answers with the key itself. Never store an AI check as an educator
+                      compares the checker's blind answers with the key itself. Never store an AI check as an educator.
+                      A failure is stored as `ai_failed` (allows nothing) and removes an earlier `ai_check`; a new note or
+                      failure undoes the parent's approval of an unreleased item (approved -> draft)
   hidden_text.py      strip_tag_chars(text) (Phase 8c) — removes Unicode TAG characters (U+E0000-E007F) from
                       operator-supplied text that is shown to a person AND fed to an LLM: they are invisible in a
                       browser, mirror ASCII, and an LLM reads them ("ASCII smuggling"). The ONLY exception is an

@@ -346,7 +346,7 @@ class LearningApproval(Base):
 
     id = Column(Integer, primary_key=True)
     package_code = Column(String(64), ForeignKey("kls_package.code"), nullable=False)
-    role = Column(String(10), nullable=False)  # educator | ai_check | parent
+    role = Column(String(10), nullable=False)  # educator | ai_check | ai_failed | parent
     name = Column(String(200), nullable=False)
     qualification = Column(String(300))
     approved_on = Column(Date, nullable=False)
