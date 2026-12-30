@@ -449,6 +449,8 @@ for the narrative version of the same history.
 - `docs/data-model.md` — table definitions and state-machine diagrams.
 - `docs/evaluation.md` — the full 17-axis scorer table and tuning guide.
 - `docs/roadmap.md` — phase-by-phase build log.
+- `docs/product.md` — what the two products are, the boundary between them, and the decisions
+  that settle whether a given weakness is a defect or an accepted trade-off.
 - `docs/known-limitations.md` — what this system does NOT guarantee, with each finding from the
   external design review checked against the implementation.
 - `CLAUDE.md` — the authoritative source for every design rationale summarized above, in full

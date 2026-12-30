@@ -126,16 +126,21 @@ clicking Approve is the only thing standing between a low-scoring guide and a pl
 
 ## Open questions
 
-Answers belong in `docs/product.md`, which does not exist yet. Listed here so the absence is explicit,
-and because the answers decide which items above are defects and which are accepted trade-offs:
+`docs/product.md` now exists and carries the answers; the two that are settled are recorded there as
+decisions. These are the four still open, listed here because the answers decide which items above
+are defects and which are accepted trade-offs:
 
-1. Is the product a reel generator, a children's learning platform, or both? Most of the tensions
-   above resolve differently depending on the answer.
-2. ~~Will anything ever publish or reach a child without a person approving it?~~ **Answered: no.**
-   See the invariant above. ARCH-01 and ARCH-03 therefore stay accepted trade-offs rather than
-   blocking defects — ARCH-01 because a person reviews every cut, ARCH-03 because it is about
-   duplication of approved content, not about unapproved content shipping.
-3. Which safety and quality failures are non-waivable?
-4. What may be sent to an external AI provider about a child?
-5. What are the retention and deletion guarantees for a child's learning record?
-6. What level of educational-accuracy verification is mandatory before a child sees a lesson?
+1. Which safety and quality failures are non-waivable? (Today: none — every signal is weighted.)
+2. What may be sent to an external AI provider about a child? (Today: nothing, by construction rather
+   than by policy.)
+3. What are the retention and deletion guarantees for a child's learning record? (Partly built,
+   undocumented; no retention period at all.)
+4. What level of educational-accuracy verification is mandatory before a child sees a lesson?
+   (Today: two human approvals, neither of which checks a fact.)
+
+**Answered:** *Will anything ever publish or reach a child without a person approving it?* — **No**,
+and it is now enforced rather than assumed (see the invariant above). This is why ARCH-01 and ARCH-03
+stay accepted trade-offs: a person stands between the system and the outcome in both. *Is the product
+a reel generator, a children's learning platform, or both?* — **Both**, with the learning platform
+using the reel generator's components to make the videos a child watches, and the dependency
+direction enforced by `tests/test_product_boundary.py` so a split stays possible.
