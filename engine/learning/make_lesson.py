@@ -47,7 +47,7 @@ _CHAIN = r"\d{1,9}(?:\s*[+\-−–×÷]\s*\d{1,9})"
 _SUM = re.compile(rf"(?<![\d.,/])(?<![+\-−–×÷=])(?<![+\-−–×÷=]\s){_CHAIN}*(?:\s*=\s*{_CHAIN}*)+(?!\d|[.,/]\d|\s*[+\-−–×÷=]\s*\d)")
 # What may follow 7 ÷ 2 = 3: "remainder 1", "with 1 left over", "and 1 sweet is left". The writer is told to use the first.
 _REMAINDER = re.compile(r"[\s,(]*(?:and\s+|with\s+)?(?:a\s+)?(?:remainder\s*(?:of\s+|is\s+)?(\d+)|leaving\s+(\d+)"
-                        r"|(\d+)(?:\s+\w+){0,2}\s+left(?:over)?\b)(?![\d.,/]*\d|\s*=)", re.I)
+                        r"|(\d+)(?:\s+\w+){0,2}\s+left(?:over)?\b)(?![\d.,/]*[\d½¼¾]|\s*=)", re.I)
 # The voice cannot know whether a hyphen between numbers means "minus" or "to".
 _HYPHEN_SUM = re.compile(r"(?<![\d.,:])\d[\d,.]*(?:\s*[-–—−+×÷]\s*\d[\d,.]*)+(?=\s*=)")
 _UNCLEAR = re.compile(r"[\d½¼¾)](?:\s?[A-Za-z%°]{1,3})?\s*[-–—]\s*[$₹(]*[\d½¼¾?]|^(?=.*[\d½¼¾]).*\s[-–—]\s")
@@ -377,7 +377,7 @@ def wrong_sums(text: str) -> list[str]:
         if division and len(sides) == 2 and values[0] is not None:
             whole, rest = divmod(int(division[1]), int(division[2]))
             said = _REMAINDER.match(text, m.end())
-            if said:
+            if said and (rest or said[1]):  # "10 ÷ 2 = 5, and 5 sweets are left" is no remainder
                 if values[1] != whole or int(next(filter(None, said.groups()))) != rest:
                     wrong.append(m[0] + said[0])
                 continue
