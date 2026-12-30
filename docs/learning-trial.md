@@ -15,6 +15,7 @@ For the parent running it. The rules behind it are in [the build spec](specs/202
 3. Get the content checked, in one of two ways:
    - **For your own child:** choose `ai-check-report.json` under "Import an AI check report". Items with a note need a closer look from you. An item marked "AI: not passed" cannot be released without a teacher. An AI can miss what a person would see, so do not skip the next step.
    - **With a teacher:** record the reply there exactly as it was written. You need this before anyone else's child uses the app. It can also be added later.
+   - **For a family topic** (a subject you added yourself, with a number like T01): someone who knows the topic looks at every item first. You type that person's name each time you approve one. An AI check does not count here.
 4. Choose **Check and approve the items one by one**. Listen to each recording and watch each video to the end. After each approval the next item opens.
 5. Press **Release the … approved items**.
 6. Connect the tablet: follow "Connecting a tablet" in section 3 of the spec. If Docker says that port 443 is already in use, another program on this computer holds it. Close that program, then run `docker compose --profile learning up -d --force-recreate proxy`. A plain second `up` can say "Started" and still leave the port closed.

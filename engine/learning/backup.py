@@ -288,7 +288,8 @@ def lock_after_restore(db: Session) -> None:
     for package in db.query(LearningPackage).filter(LearningPackage.status == "released"):
         transition(package, "approved", PACKAGE_TRANSITIONS)
         given = packages.approvals(db, package.code)
-        if not packages.may_be_released(package.skill, given):  # it failed an AI check while in use: the parent has to read that first
+        failed = "ai_failed" in given and "ai_check" not in given
+        if failed or not packages.may_be_released(package.skill, given):  # it failed an AI check while in use: the parent has to read that first
             package.previewed_at = None
             if "parent" in given:
                 db.delete(given["parent"])

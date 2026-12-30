@@ -43,7 +43,9 @@ def out(db, content):
     check("T07-F01"), lesson("T07-F01"),                          # a topic needs a name
     check("M03-F01", topic="Sums"), lesson("M03-F01", topic="Sums"),  # a school skill may not have one
     check("T07-F01", topic=""), check("T07-F01", topic=" Kites"), check("T07-F01", topic="k" * 61),
-    check("T07-F01", topic=7), check("T00-F01", topic="Kites"), check("X01-F01", topic="Kites"),
+    check("T07-F01", topic="Kites\n"), check("T07-F01", topic="\u200b"), check("T07-F01", topic="\u200d"),
+    check("T07-F01", topic="K\u202eites"), check("T07-F01", topic=7),
+    lesson(skill="T07\n", topic="Kites", scenes=[lesson()["scenes"][0]]), check("T00-F01", topic="Kites"), check("X01-F01", topic="Kites"),
     kite(family="T08-F01", skill="T07"),
 ])
 def test_a_wrong_code_or_name_is_refused(db_session, item):
@@ -51,7 +53,7 @@ def test_a_wrong_code_or_name_is_refused(db_session, item):
         P.import_bundle(db_session, bundle(item))
 
 
-def test_one_code_keeps_one_name_until_its_items_are_revoked(db_session):
+def test_one_code_keeps_one_name_for_good(db_session):
     other = check("T07-F02", topic="Boats")
     with pytest.raises(P.PackageError, match="T07 is already called"):
         P.import_bundle(db_session, bundle(kite(), other))
@@ -60,8 +62,8 @@ def test_one_code_keeps_one_name_until_its_items_are_revoked(db_session):
         add(db_session, other)
     assert P.import_bundle(db_session, bundle(check("T08-F02", topic="Boats"), kite())) == (1, 1)
     P.revoke(db_session, code, reason="other")
-    add(db_session, other)
-    assert play.skill_names(db_session)["T07"] == "Boats"
+    with pytest.raises(P.PackageError, match="another number"):  # the child's answers stay under T07
+        add(db_session, other)
 
 
 # --- TOP-3: who has to approve --------------------------------------------------------------------
@@ -80,9 +82,24 @@ def test_an_ai_check_does_not_replace_someone_who_knows_the_topic(client, db_ses
         P.release(db_session, code)
     r = client.post(f"{URL}/{code}/approvals", data={"name": "A. Parent", "checked_by": "Grandma"})
     assert r.status_code == 303 and P.get_package(db_session, code).status == "approved"
-    assert "Knows this topic: Grandma" in client.get(f"{URL}/{code}").text and "Grandma and AI" in client.get(URL).text
+    assert "Knows this topic: Grandma" in client.get(f"{URL}/{code}").text and "knows the topic: Grandma and AI" in client.get(URL).text
     P.release(db_session, code)
     assert ready.released_without_teacher(db_session) == 1
+
+
+@pytest.mark.parametrize("name", ["AI: Claude", "ai:x", "AI", " ai "])
+def test_an_ai_cannot_be_named_as_the_person_who_knows(db_session, name):
+    code = add(db_session, kite())
+    P.record_preview(db_session, code)
+    with pytest.raises(P.PackageError, match="AI is not a person"):
+        P.approve_as_parent(db_session, code, name="A. Parent", checked_by=name)
+
+
+def test_the_name_is_shown_escaped_in_the_list_and_the_review_pack(client, db_session):
+    code = add(db_session, kite())
+    pack = client.post("/api/learning/review-packs", data={"codes": code}).text
+    for page in (client.get(URL).text, pack):
+        assert SHOWN in page and TOPIC not in page
 
 
 def test_the_name_is_asked_for_every_item_and_only_for_topics(client, db_session):
@@ -197,6 +214,20 @@ def test_a_topic_survives_a_restore_as_approved(db_session):
     code = out(db_session, kite())
     B.lock_after_restore(db_session)
     assert P.get_package(db_session, code).status == "approved"
+
+
+def test_a_topic_that_failed_an_ai_check_in_use_has_to_be_read_again_after_a_restore(db_session):
+    code = out(db_session, kite())
+    P.record_ai_check(db_session, ai_report(ok(code, verdict="fix", notes="The hint is wrong.")))
+    B.lock_after_restore(db_session)
+    assert P.get_package(db_session, code).status == "draft"
+    assert set(P.approvals(db_session, code)) == {"elder", "ai_failed"}
+
+
+@pytest.mark.parametrize("skill", ["T01", "T10", "T99"])
+def test_every_number_and_script_can_be_used(db_session, skill):
+    add(db_session, check(f"{skill}-F01", topic="\u092a\u0924\u0902\u0917 \u0915\u094d\u200d\u0937"))
+    assert skill in play.skill_names(db_session)
 
 
 def test_a_topic_has_no_prerequisites():

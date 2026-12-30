@@ -99,6 +99,9 @@ def validate_content(content) -> None:
     if error:
         where = "/".join(str(p) for p in error.absolute_path) or "package"
         raise PackageError(f"{where}: {error.message[:200]}")
+    seen = content.get("topic", "x").replace("\u200c", "").replace("\u200d", "")  # joiners that some scripts need
+    if not seen.strip() or not seen.isprintable():
+        raise PackageError("topic must be a name that can be read")
     if any(not f.startswith(f"{content['skill']}-") for f in families(content)):
         raise PackageError("family does not belong to the skill")
     if kind == "LESSON":
@@ -199,8 +202,7 @@ def import_bundle(db: Session, data: bytes) -> tuple[int, int]:
     known, topics = set(), {}
     for row in db.query(LearningPackage).all():
         known.add(row.code)
-        if row.status != "revoked":
-            topics[row.skill] = row.content.get("topic")
+        topics[row.skill] = row.content.get("topic")
         used_in[row.type] |= families(row.content)
 
     new: dict[str, dict] = {}
@@ -215,8 +217,7 @@ def import_bundle(db: Session, data: bytes) -> tuple[int, int]:
                     raise PackageError(f"a media file is not {item['kind']}")
             name_in_use = topics.setdefault(content["skill"], content.get("topic"))
             if name_in_use != content.get("topic"):  # TOP-2
-                raise PackageError(f"{content['skill']} is already called \"{name_in_use}\": use another number, "
-                                   "or revoke those items first")
+                raise PackageError(f"{content['skill']} is already called \"{name_in_use}\": give this topic another number")
         except PackageError as e:
             raise PackageError(f"{name[:80]}: {e}") from e
         used_in[content["type"]] |= families(content)
@@ -271,6 +272,11 @@ def _person(name: str) -> str:
     return " ".join(name.split()).casefold().removeprefix("ai:").strip()
 
 
+def _is_ai(name: str) -> bool:
+    name = name.casefold()
+    return name == "ai" or name.startswith("ai:")
+
+
 def may_be_released(skill: str, roles) -> bool:
     """APP-1: the parent, and a teacher or an AI check. For a family topic an AI check is not enough: it takes
     someone who knows the topic, or a teacher (TOP-3)."""
@@ -299,7 +305,7 @@ def approve_as_educator(db: Session, codes: list[str], *, name: str, qualificati
     so an approval of an earlier version cannot be attached to a later one. Items that were revoked or
     approved since the pack was made are left out. Returns how many were recorded."""
     name = _clean(name, "Teacher's name", 200)
-    if name.casefold().startswith("ai:"):
+    if _is_ai(name):
         raise PackageError("an AI check is not a teacher's approval")  # APP-4
     qualification = _clean(qualification, "Qualification", 300)
     reply = _clean(reply, "The teacher's reply", 5000)
@@ -442,8 +448,10 @@ def approve_as_parent(db: Session, code: str, *, name: str, checked_by: str = ""
     if package.previewed_at is None:
         raise PackageError("check this preview before approving: it is new to you, or an AI check has added something to it")  # APP-3
     if needs_someone_who_knows(db, package):
-        _approve(db, package, role="elder", name=_clean(checked_by, "The name of the person who knows this topic and checked it", 200),
-                 approved_on=clock.today())
+        checked_by = _clean(checked_by, "The name of the person who knows this topic and checked it", 200)
+        if _is_ai(checked_by):
+            raise PackageError("an AI is not a person who knows this topic")  # TOP-3
+        _approve(db, package, role="elder", name=checked_by, approved_on=clock.today())
         db.flush()
     _approve(db, package, role="parent", name=_clean(name, "Your name", 200), approved_on=clock.today())
     db.commit()

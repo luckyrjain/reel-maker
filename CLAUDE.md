@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5351 tests across 98 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5365 tests across 98 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -368,7 +368,7 @@ engine/
     packages.py       Kids learning content (ticket B3, docs/specs/2026-12-learning-p0-build-spec.md): a package is one
                       lesson or question, its primary key is the hash of its content, and it is never edited.
                       import_bundle() is all-or-nothing over an untrusted zip; release() needs a parent approval
-                      and a teacher's approval or an AI check of that exact code; servable_package()/servable_media() are the ONLY lookups
+                      and a teacher's approval or an AI check of that exact code (family topics: see below); servable_package()/servable_media() are the ONLY lookups
                       child-facing code may use. Status moves go through state.py::PACKAGE_TRANSITIONS. This repo is
                       public: never commit real questions, answers or family data (tests use invented content).
                       media.kind also accepts "video" (docs/specs/2026-12-29-learning-from-cut-video-design.md) —
@@ -423,7 +423,7 @@ engine/
                       decides what a page may contain, so the hint, answer and explanation never leave it before they
                       are due (SES-6)
     package.schema.json  The shape of a package (PKG-1); unknown fields are rejected
-    (approvals)       release() needs the parent plus a teacher OR an AI check (`ai_check`, APP-4). record_ai_check()
+    (approvals)       release() needs the parent plus a teacher OR an AI check (`ai_check`, APP-4), except for family topics. record_ai_check()
                       compares the checker's blind answers with the key itself. Never store an AI check as an educator.
                       A failure is stored as `ai_failed` (allows nothing) and removes an earlier `ai_check`; a new note or
                       failure undoes the parent's approval of an unreleased item (approved -> draft)

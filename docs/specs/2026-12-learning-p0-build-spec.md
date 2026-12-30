@@ -14,7 +14,7 @@ One parent, one or more children aged 7–9, English, home network, one develope
 | Hand-written lessons and checks | AI generation |
 | Interactive player | MP4 export (a lesson may contain a ready-made MP4) |
 | Parent and child progress views | Weekly plans, printable reports |
-| Offline educator approval, or an AI check for the owner's own child | Reviewer accounts |
+| Offline educator approval, or an AI check for the owner's own child. For family topics, someone who knows the topic | Reviewer accounts |
 | Two themes plus neutral, teaching scenes only | Custom themes |
 | Export, delete, backup, restore | Import, adult handover |
 | Fixed difficulty | Challenge levels (R41), placement (R44) |
@@ -90,8 +90,8 @@ States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. There
 A family can add subjects of its own, such as a hobby, a language or its traditions. This repository is public, so nothing in it names one.
 
 - **TOP-1** A family topic has the skill code `T01` to `T99`, and every one of its packages carries its name in `topic`. School skills may not have a `topic`.
-- **TOP-2** One code has one name. An import that gives a code in use another name is refused until the old items are revoked.
-- **TOP-3** Release needs the parent and someone who knows the topic, whom the parent names when approving (stored as `elder`), or an educator. An AI check may be recorded but does not count towards release. The parent types the name for every item; it is never filled in. As with an AI check, this is for the family's own child: anyone else's child needs an educator's approval. That the person saw exactly this version is a procedure, not something the software can prove.
+- **TOP-2** One code has one name. An import that gives a known code another name is refused, also after its items were revoked: what a child did stays under the code, so another subject needs another number.
+- **TOP-3** Release needs the parent and someone who knows the topic, whom the parent names when approving (stored as `elder`), or an educator. An AI check may be recorded but does not count towards release, and an AI cannot be named as that person. The parent types the name for every item; it is never filled in. As with an AI check, this is for the family's own child: anyone else's child needs an educator's approval. That the person saw exactly this version is a procedure, not something the software can prove.
 - **TOP-4** A topic has no prerequisites and is not part of the "six skills" on the Ready page. Everything else is the same: evidence, limits, order, backup. In the order of section 8 topics come after school skills of the same rank, and the parent can move one to the front.
 
 ## 6. Sessions and questions
@@ -282,7 +282,7 @@ One check per row, one automated test each unless marked manual.
 | P0-11 | PKG-1 | A package with an unknown field or a missing answer is rejected |
 | P0-12 | PKG-2 | Changing one media byte changes the version code |
 | P0-13 | PKG-4 | Importing a check whose family appears in a lesson is rejected |
-| P0-14 | APP-1 | Release fails without the parent, with neither an educator approval nor a passed AI check, or if an approval is for another code |
+| P0-14 | APP-1 | Release fails without the parent, with neither an educator approval nor a passed AI check (for a family topic: neither an educator nor someone who knows it), or if an approval is for another code |
 | P0-15 | APP-1 | The review pack shows every item and its code, and no child data |
 | P0-16 | SES-9 | A revoked package cannot be opened, answered or streamed |
 | P0-17 | SES-6 | Before answering, no response, page, file name or alt text contains the answer |
@@ -335,6 +335,6 @@ Besides the automated tests, `tests/learning_stack.py` runs on GitHub for every 
 
 ## 18. Pilot entry (B9)
 
-The parent opens **Ready for the trial?** on the Learning content page. It checks what the app can see: six complete skills, a check by a teacher or AI and the parent's approval on every released item, a recording and intact files for each, a recent backup, stored spare keys, an address for the tablets, and a connected device.
+The parent opens **Ready for the trial?** on the Learning content page. It checks what the app can see: six complete skills, a check by a teacher or AI (for a family topic, by someone who knows it) and the parent's approval on every released item, a recording and intact files for each, a recent backup, stored spare keys, an address for the tablets, and a connected device.
 
 The rest is in [`docs/learning-trial.md`](../learning-trial.md): the checks by hand, how to run the trial, when to stop, and what to decide afterwards. The parent signs off by starting it.

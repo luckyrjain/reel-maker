@@ -15,7 +15,7 @@
     <h1>{{ package.content.topic or package.skill }} {{ "lesson" if package.type == "LESSON" else "question" }}</h1>
     {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ error }}</p>{% endif %}
     <p>Status: <strong>{{ package.status }}</strong>{% if package.revoked_reason %} ({{ reasons[package.revoked_reason] }}){% endif %}</p>
-    <p class="mono" style="overflow-wrap:anywhere;margin-bottom:16px;">Version code: {{ package.code }}</p>
+    <p class="mono" style="overflow-wrap:anywhere;margin-bottom:16px;">{% if package.content.topic %}Topic number: {{ package.skill }}<br>{% endif %}Version code: {{ package.code }}</p>
     {% if not has_audio %}<p role="note" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin-bottom:16px;">This has no recorded narration. Adding it later makes a new version that needs every approval again.</p>{% endif %}
 
     {{ show.content(package.content, src) }}

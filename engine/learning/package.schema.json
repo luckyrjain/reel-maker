@@ -325,7 +325,7 @@
   },
   "family_topic": {
    "type": "string",
-   "pattern": "^T(0[1-9]|[1-9][0-9])$"
+   "pattern": "^T(0[1-9]|[1-9][0-9])(?!\\n)$"
   },
   "topic": {
    "type": "string",

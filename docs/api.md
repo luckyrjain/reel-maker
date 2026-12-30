@@ -431,7 +431,7 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 | `POST /api/learning/packages` | Import a zip (`packages/*.json`, `media/*`), all or nothing |
 | `GET /api/learning/packages/{code}` | Preview; also records that the parent opened it |
 | `POST /api/learning/packages/{code}/approvals` | Parent approval (`name`, and for a family topic `checked_by`), then on to the next item to check |
-| `POST /api/learning/packages/{code}/release` | Release; needs the parent's approval of this exact version, and a teacher's approval or an AI check |
+| `POST /api/learning/packages/{code}/release` | Release; needs the parent's approval of this exact version, and a teacher's approval or an AI check. A family topic needs a teacher or someone who knows it instead |
 | `POST /api/learning/releases` | Release every approved item (of two versions, the later one); lists the ones it could not |
 | `GET /api/learning/ready` | What the app can check before the trial, and what it cannot |
 | `POST /api/learning/packages/{code}/revoke` | Final (`reason`: `content_error`, `rights`, `other`) |

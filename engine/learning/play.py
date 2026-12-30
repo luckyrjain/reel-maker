@@ -39,8 +39,7 @@ def name_of(package: LearningPackage) -> str:
 
 def skill_names(db: Session) -> dict[str, str]:
     topics = db.query(LearningPackage).filter(LearningPackage.skill.notin_(SKILL_NAMES))
-    # The name in use wins over that of revoked items.
-    return SKILL_NAMES | {p.skill: name_of(p) for p in sorted(topics, key=lambda p: p.status != "revoked")}
+    return SKILL_NAMES | {p.skill: name_of(p) for p in topics}  # one code, one name (TOP-2)
 
 
 class Conflict(Exception):
