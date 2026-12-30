@@ -47,10 +47,11 @@ invariant, not an emergent property, and it is now enforced rather than assumed 
 section below. Approval is the quality gate, the safety gate and the educational-accuracy gate. There
 is no unattended path, and the system is not designed to be safe if one is added: see ARCH-01.
 
-**Educational content is not fact-checked.** Generation is prompt-fenced against topic drift and the
-judge scores "factual accuracy" as one weighted dimension of five. Nothing verifies a claim against a
-reference, detects a hallucinated citation, or validates a question's answer independently of the
-model that wrote it.
+**Educational content is not fact-checked.** Generation is prompt-fenced against topic drift, and
+`factual_accuracy`/`hallucination_risk` are now floors rather than weights — a guide whose claims are
+not traceable to its source is refused. Nothing verifies a claim against an external reference,
+detects a hallucinated citation, or validates a question's answer independently of the model that
+wrote it, so a source that was wrong to begin with still passes.
 
 **A completed render is not a validated video.** FFmpeg exiting zero means a file was produced.
 `black_frame_beat_indices` records beats that found no media, and nothing else is checked: not
@@ -62,6 +63,11 @@ definition.
 `safe_to_publish` come from Wikimedia's own metadata, mapped conservatively (CC BY-SA counts as not
 safe). There is no provenance record of acquisition date, no checksum-pinned "this exact asset", and
 generated assets are marked publishable by fiat.
+
+**A child's learning record has no retention period.** `kls_event` and `kls_shown` are append-only and
+grow forever. Deletion, by contrast, is strong and undocumented: it hard-deletes the rows and destroys
+the per-child key that makes every existing backup readable. See the recommendation in
+`docs/product.md`.
 
 **No cost ceiling per reel beyond the paid-call count.** `max_paid_llm_calls_per_reel` bounds metered
 LLM *stages*, not spend, and nothing bounds render time or asset-generation cost.
@@ -130,12 +136,12 @@ clicking Approve is the only thing standing between a low-scoring guide and a pl
 decisions. These are the four still open, listed here because the answers decide which items above
 are defects and which are accepted trade-offs:
 
-1. What may be sent to an external AI provider about a child? (Today: nothing, by construction rather
-   than by policy.)
-2. What are the retention and deletion guarantees for a child's learning record? (Partly built,
-   undocumented; no retention period at all.)
-3. What level of educational-accuracy verification is mandatory before a child sees a lesson?
-   (Today: two human approvals, neither of which checks a fact. The floors below refuse a guide whose
+1. What are the retention and deletion guarantees for a child's learning record? A recommendation is
+   written out in `docs/product.md` — 24 months of raw events (the floor is set by the system's own
+   recall spacing, not by taste), the derived stage kept past that, and the deletion guarantee stated
+   as the three separate promises it actually is. Not decided, not implemented.
+2. What level of educational-accuracy verification is mandatory before a child sees a lesson?
+   (Today: two human approvals, neither of which checks a fact. The floors now refuse a guide whose
    claims are not traceable to its source; they cannot catch a source that was wrong to begin with.)
 
 **Answered:** *Will anything ever publish or reach a child without a person approving it?* — **No**,

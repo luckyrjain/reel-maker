@@ -116,6 +116,44 @@ dull-but-correct guide can no longer lose to an engaging-but-wrong one — but i
 and it cannot catch a claim that was already wrong in the source context. That is the remaining open
 question below.
 
+### A child's evidence may be sent to an AI provider; a child's identity may not
+
+**Decided 2026-12-31.** A parent may want help reading what their child is finding hard, and that
+analysis may use an external model. What leaves the household is bounded by kind, not by promise.
+
+**May be sent** — the evidence of learning:
+
+- skill codes (`M03`), and the package code of the item answered
+- whether each answer was right, and whether a hint was used (`correct`, `assisted`)
+- the order and timing of attempts (`seq`, `at`), and the derived stage per skill
+
+**Must never be sent** — anything that identifies the child:
+
+- `alias`. This is the only free text about a child anywhere in the system, and the only field that
+  names them.
+- `age_band`, `band_confirmed_on`, `theme` — an age and a preference, next to a learning history, is
+  a profile rather than evidence.
+- device tokens, pairing codes, backup key codes, `child_id` as a stable key across requests.
+
+**This is cheap to hold because the data is already shaped for it.** A child's answers are
+multiple-choice: `kls_event` stores an `option_id`, never anything the child wrote. There is no free
+text from a child in this system to leak, which is a property worth keeping — a future "explain your
+answer" field would change this decision, not just extend it.
+
+**Ask whether a model is needed at all first.** `engine/learning/evidence.py` already folds a child's
+events into a stage per skill (`Independent` / `Applied` / `Retained`) and a `needs_practice` flag,
+locally, with no LLM, and the parent's progress page already shows it. An external model adds
+narrative and suggestions on top of an answer the system can already compute. Where the analysis can
+stay local — the enrichment provider falls back to a local Ollama — it should, because the safest
+version of this decision is the one where nothing leaves the machine.
+
+**Operational rules.** Parent-initiated, never automatic or scheduled. Anything a model suggests comes
+back to the *parent* as advice; it cannot become content a child sees without the two approvals that
+already gate `release()`. And it belongs on the parent's side of the boundary: the child's app imports
+nothing, and any module that reaches into `engine.generation` for this is the second crossing of the
+product boundary, which `tests/test_product_boundary.py` will refuse until it is added there
+deliberately.
+
 ### Both products, one repository, one direction
 
 **Decided 2026-12-31.** As above. The learning platform needs the reel generator's components to
@@ -129,16 +167,40 @@ that a split remains a choice rather than a rewrite.
 Carried from `docs/known-limitations.md`. Each is load-bearing for a decision someone will otherwise
 make casually, in a pull request, without noticing a line was crossed.
 
-**What may be sent to an external AI provider about a child?** Today: nothing, by construction rather
-than by policy. `from_cut()` drafts questions from a Cut's voiceover, which contains no child data,
-and the child's app cannot reach the internet. The first feature that wants to personalise to a
-child's level would cross this silently.
+**What are the retention and deletion guarantees for a child's learning record?**
+**Recommended, not yet decided or implemented.** What exists today is a strong deletion mechanism and
+no retention policy at all.
 
-**What are the retention and deletion guarantees for a child's learning record?** Partly built,
-undocumented. Deleting a child destroys their encryption key, which makes every existing backup of
-their data unreadable — a strong guarantee that is written down nowhere, including whether it is
-recoverable, what happens to shared content, and what remains in logs. There is no retention period
-at all: `kls_event` is append-only forever.
+*What is already true.* Deleting a child hard-deletes their rows and destroys their per-child
+encryption key, which makes every existing backup of their data unreadable wherever the copies are —
+a genuinely strong guarantee, written down nowhere. `kls_event` and `kls_shown` are append-only and
+grow forever. A parent can export everything about a child as JSON before deleting.
+
+*What I would commit to, in order:*
+
+1. **Keep raw events for 24 months, then delete the rows.** The floor is set by the system's own
+   recall rules, not by taste: `evidence.RETENTION_GAP` is 168 hours and a `DELAYED` question is
+   scheduled from it, so "Retained" needs months of history to mean anything. 24 months clears the
+   longest spacing with room, and a six-week trial does not come close to it. **Keep the derived
+   per-skill stage** past that: it is what the parent reads, it is ~6 rows per child, and it carries
+   no answers.
+2. **State the deletion guarantee as three separate promises**, because they are genuinely different
+   strengths and today they read as one: rows are **deleted immediately and irrecoverably**; backups
+   become **unreadable** (not erased — the ciphertext may still exist on a USB stick, and the key that
+   opened it does not); and anything the parent already **exported themselves is theirs to delete** —
+   the app cannot recall it. Say all three on the delete screen, which today says the first and
+   implies the second.
+3. **Make deletion verifiable.** After deleting, show what went: row counts per table, the key code
+   that was destroyed, the backup files that are now unreadable. A deletion nobody can check is a
+   promise, not a guarantee.
+4. **Do not retain anything in logs.** Worth an explicit check rather than an assumption — the child
+   app logs no answers today, and that should be a test, not a habit.
+5. **Leave the learning media alone.** A lesson is content the parent made, not a record of the
+   child, and it is shared across children. Deleting a child should not delete lessons.
+
+*What I would not do:* no soft delete, no grace period, no "archived" state. A parent deleting their
+child's record is the one operation where the system should not keep a copy it did not mention, and
+the export already exists for anyone who wants one.
 
 **What level of educational-accuracy verification is mandatory before a child sees a lesson?** Today:
 a teacher approval and a parent approval of a specific version, neither of which checks a fact. An
