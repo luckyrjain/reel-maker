@@ -417,7 +417,7 @@ def test_generate_success_saves_the_guide_moves_the_reel_and_records_the_score()
         patch("worker.tasks.generate.get_enrichment_provider", return_value=MagicMock()),
         patch("worker.tasks.generate._enrich_standard_path_guide"),
         patch("worker.tasks.generate.score_guide", return_value=(90, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("engine.observability.record_stage"),
     ):
         generate_guide(job_id)

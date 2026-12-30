@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5244 tests across 96 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5260 tests across 97 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -2182,6 +2182,20 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 - **Paid-call budget cap**: `metered_llm.enforce_budget()` (was `generate._enforce_paid_call_budget()` until Phase 8l) checks `paid_call_count(db, reel.id) < Settings.max_paid_llm_calls_per_reel` at task entry and before each standard-path attempt (the first included); best-effort stages are skipped instead (`metered_call(best_effort=True)`). It counts metered stages billed as NVIDIA, not calls: a visuals stage of up to 3 calls or an enrich stage of n/3 batches counts once (`detail["calls"]` shows the real number); the structured path's stages are not gated. It's a lifetime-per-reel count (no per-job scoping) — not exploitable today since nothing re-triggers a `generate` Job for a reel that already has one, but a future "regenerate guide" flow would need an explicit reset path, not just raising the global setting.
 - **Cost estimates come from real history, not guessed token counts**: `engine/generation/estimate.py::estimate_generation()` averages actual `StageEvent.cost_usd` from past reels on the same generation path — reels where the structured path fell through to standard (`job.meta["structured_fallback"]`) are excluded from the "standard" bucket so they don't inflate it with wasted structured-attempt cost. Reports "no history yet" rather than fabricating a number.
 - **Cut status "failed" is ambiguous by design**: it covers both a failed render and a failed publish. `CUT_TRANSITIONS["failed"]` allows both `"draft"` (retry render) and `"approved"` (retry publish) — which target applies is decided by which endpoint the operator hits (`/render` vs `/publish`), not tracked on the Cut itself.
+- **Two judge dimensions are FLOORS, not weights** (`engine/generation/llm_judge.py::FLOORS`:
+  `factual_accuracy` and `hallucination_risk`, 12/20 each). Everything else the quality system
+  produces is weighted, so an engaging-but-wrong guide could outscore a dull-but-correct one and
+  best-of-N would ship the least-bad of three refusals. `judge()` returns a `Judgement` carrying the
+  per-dimension scores (`judge_guide()` is the (score, issues) view for callers that do not gate);
+  `_combined_score()` returns `(score, issues, floor_failures)` and the retry loop refuses a
+  floor-failing candidate OUTRIGHT — it is not eligible for best-of-N, and three such attempts raise
+  rather than accepting the highest-scoring one. A structured-path floor failure falls through to the
+  standard path like a low score. **Fails open when the judge did not run**: a neutral-50 fallback has
+  no dimensions, no dimensions means no floor was measured, and refusing every guide during a provider
+  outage would be worse than the thing being guarded against. Only those two dimensions, because they
+  are the two already scored against the SOURCE — a floor on an uncalibrated dimension rejects good
+  content at a rate nobody can predict. A test that stubs `_combined_score` must return a 3-tuple, and
+  one that patches the judge must patch `judge` (not `judge_guide`) with a `Judgement`.
 - **Nothing is published unapproved, and `status` cannot carry that on its own.** `Cut.approved_at`
   (migration `0020`) is written by exactly one place (`approve_cut`), cleared by anything that sends
   the cut back toward editing (`unapprove_cut`, and `trigger_render` — a re-render replaces the very

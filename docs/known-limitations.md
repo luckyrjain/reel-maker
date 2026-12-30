@@ -15,7 +15,7 @@ verdict column below is the result of that check, not the review's own severity.
 
 | ID | Finding | Verdict |
 |---|---|---|
-| ARCH-01 | Best-of-three accepts a guide that cleared no quality threshold | **Real.** `_run_standard_path_attempts` returns the best of three even when all three scored below `QUALITY_THRESHOLD`, and `score_guide`/`judge_guide` are one weighted number, so an engaging-but-wrong guide can outscore a dull-but-correct one. There is no non-waivable gate: factual accuracy and hallucination risk are two of five *weighted* judge dimensions. The operator reviewing every cut before approval is the only real gate, which is adequate for a single-operator tool and is **not** adequate for unattended publishing or for anything that reaches a child unreviewed |
+| ARCH-01 | Best-of-three accepts a guide that cleared no quality threshold | **Was real; the dangerous half is fixed.** It still accepts the best of three below `QUALITY_THRESHOLD` — a deliberate trade, since a merely-unpolished guide is the operator's call. What it can no longer do is accept a guide that failed a FLOOR: `factual_accuracy` and `hallucination_risk` are now gates rather than weights (`llm_judge.FLOORS`, 12/20), checked per attempt, and a floor-failing candidate is not eligible for best-of-N at all — three such attempts produce no guide and a failure naming the dimension. Fails open when the judge itself did not run. Still not fact-checking: it refuses claims not traceable to the source, not a source that was wrong to begin with. See `docs/product.md` |
 | ARCH-02 | A missing render fingerprint is treated as publishable | **Real, and deliberate.** `assert_pins_not_stale`/`assert_guide_not_stale` return early when the stored fingerprint is `None`. Chosen so the gate could ship without retroactively blocking every already-rendered cut; `EMPTY_PINS_FINGERPRINT` closed the one case where `None` was ambiguous. It is still fail-open for a row rendered before migration `0012`/`0014`. Closing it properly means a backfill or a forced re-render, and a backfill computed from *current* pins would bless exactly the state the gate exists to catch |
 | ARCH-03 | A publish whose outcome is unknown can be retried blindly | **Real.** `publish_cut` is `max_retries=0` and commits `platform_post_id` the moment the post is live, so an *automatic* double-post cannot happen. A manual "Retry publish" after an upload that timed out *after* the platform accepted it can. Today the only defence is the warning text on the failed card telling the operator to check the platform first. There is no reconciliation against the platform and no `outcome_unknown` state |
 | ARCH-04 | Fencing protects database writes, not filesystem writes | **Was real; the concrete half is fixed.** The reaper can resume a `render` job while the original process is alive, and both intermediates were named per *cut* (`.notxt.mp4`, `.tmp.mp4`) — the same shared-temp-name bug `asset_sourcer._tmp_path_for` already existed to prevent. Both are now scoped to the attempt. Residual: `os.replace` onto `video_path` is still last-writer-wins. The loser's database writes roll back at the fenced done-stamp, so the row stays consistent, and both runs render from identical pinned inputs — but the bytes on disk are whichever finished last |
@@ -130,17 +130,19 @@ clicking Approve is the only thing standing between a low-scoring guide and a pl
 decisions. These are the four still open, listed here because the answers decide which items above
 are defects and which are accepted trade-offs:
 
-1. Which safety and quality failures are non-waivable? (Today: none — every signal is weighted.)
-2. What may be sent to an external AI provider about a child? (Today: nothing, by construction rather
+1. What may be sent to an external AI provider about a child? (Today: nothing, by construction rather
    than by policy.)
-3. What are the retention and deletion guarantees for a child's learning record? (Partly built,
+2. What are the retention and deletion guarantees for a child's learning record? (Partly built,
    undocumented; no retention period at all.)
-4. What level of educational-accuracy verification is mandatory before a child sees a lesson?
-   (Today: two human approvals, neither of which checks a fact.)
+3. What level of educational-accuracy verification is mandatory before a child sees a lesson?
+   (Today: two human approvals, neither of which checks a fact. The floors below refuse a guide whose
+   claims are not traceable to its source; they cannot catch a source that was wrong to begin with.)
 
 **Answered:** *Will anything ever publish or reach a child without a person approving it?* — **No**,
 and it is now enforced rather than assumed (see the invariant above). This is why ARCH-01 and ARCH-03
-stay accepted trade-offs: a person stands between the system and the outcome in both. *Is the product
-a reel generator, a children's learning platform, or both?* — **Both**, with the learning platform
+stay accepted trade-offs: a person stands between the system and the outcome in both. *Which safety and quality
+failures are non-waivable?* — **Factual accuracy and groundedness**, as per-dimension floors rather
+than weights (see ARCH-01 below). *Is the product a reel generator, a children's learning platform, or
+both?* — **Both**, with the learning platform
 using the reel generator's components to make the videos a child watches, and the dependency
 direction enforced by `tests/test_product_boundary.py` so a split stays possible.

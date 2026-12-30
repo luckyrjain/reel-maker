@@ -27,7 +27,7 @@ from engine.generation.llm import (
     unwrap_json_list,
 )
 from engine.generation.metered_llm import enforce_budget, metered_call
-from engine.generation.llm_judge import judge_guide
+from engine.generation.llm_judge import judge
 from engine.generation.niche import clean_niche, is_football_niche, structured_path_niche
 from engine.generation.postprocess import clean_guide
 from engine.generation.prompt import build_messages, build_visuals_messages
@@ -79,22 +79,36 @@ def _combined_score(
     db=None,
     reel_id: int | None = None,
     attempt: int | None = None,
-) -> tuple[int, list[str]]:
-    """Return (combined_score, all_issues). Calls LLM judge when rule score is strong enough."""
+) -> tuple[int, list[str], list[str]]:
+    """Return (combined_score, all_issues, floor_failures).
+
+    Calls the LLM judge when the rule score is strong enough. `floor_failures` is the non-waivable
+    part: every other signal here is a WEIGHT, so a guide that invents facts can make the loss up on
+    shareability. A dimension below its floor (engine/generation/llm_judge.py::FLOORS) means the
+    guide is refused outright, whatever the total — see docs/product.md.
+    """
     if rule < _JUDGE_RULE_MIN:
-        return rule, rule_issues
+        return rule, rule_issues, []     # the judge never ran, so no floor was measured
     enrichment_llm = get_enrichment_provider()
     if db and reel_id:
-        def judge(m):
-            score, reasons = judge_guide(context, guide, m)
-            m.score = score
-            m.detail["reasons"] = reasons
-            return score, reasons
-        llm_score, llm_issues = metered_call(db, reel_id, "judge", enrichment_llm, judge, attempt=attempt)
+        def run_judge(m):
+            judgement = judge(context, guide, m)
+            m.score = judgement.score
+            m.detail["reasons"] = judgement.issues
+            if judgement.dimensions is not None:
+                m.detail["dimensions"] = judgement.dimensions
+            failures = judgement.floor_failures()
+            if failures:
+                m.detail["floor_failures"] = failures
+            return judgement
+        judgement = metered_call(db, reel_id, "judge", enrichment_llm, run_judge, attempt=attempt)
     else:
-        llm_score, llm_issues = judge_guide(context, guide, enrichment_llm)
-    combined = int(rule * 0.4 + llm_score * 0.6)
-    return combined, rule_issues + llm_issues
+        judgement = judge(context, guide, enrichment_llm)
+    combined = int(rule * 0.4 + judgement.score * 0.6)
+    failures = judgement.floor_failures()
+    # The floor's own reason goes in the issues too: a refusal the operator cannot explain is not
+    # much better than the bad guide it replaced.
+    return combined, rule_issues + judgement.issues + failures, failures
 
 
 
@@ -474,14 +488,19 @@ def _try_structured_path(ctx: _GenerationContext, stubs: list[BeatStub]) -> Guid
         )
         clean_guide(guide, ctx.voiceover_mode)
         rule_s, rule_i = score_guide(ctx.effective_context, guide, ctx.max_target, ctx.axis_multipliers)
-        score, issues = _combined_score(
+        score, issues, floor_failures = _combined_score(
             rule_s, rule_i, guide, ctx.effective_context,
             db=ctx.db, reel_id=ctx.reel.id, attempt=1,
         )
         # Record path only after structured path succeeds
         ctx.job.meta = {**(ctx.job.meta or {}), "path": "structured", "stub_count": len(stubs) if stubs else 0}
         ctx.db.commit()
-        # Fall through to standard path if quality is too low
+        # Fall through to standard path if quality is too low, or if a non-waivable floor failed —
+        # a guide that invents facts is not improved by having scored well elsewhere.
+        if floor_failures:
+            ctx.job.meta = {**(ctx.job.meta or {}), "structured_score": score,
+                            "structured_fallback": True, "structured_floor_failures": floor_failures}
+            return GuideResult(None, score, issues, None)
         if score < ctx.quality_threshold:
             ctx.job.meta = {**(ctx.job.meta or {}), "structured_score": score, "structured_fallback": True}
             return GuideResult(None, score, issues, None)
@@ -512,6 +531,7 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
     feedback: list[str] = list(ctx.active_notes)
     best_guide: MasterGuide | None = None
     best_score = 0
+    all_floor_failures: list[tuple[int, list[str]]] = []
     last_exc: Exception | None = None
     last_score = 0
     last_issues: list[str] = []
@@ -556,17 +576,21 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
         metered_call(ctx.db, ctx.reel.id, "enrich", get_enrichment_provider(), enrich, attempt=attempt + 1)
 
         rule_s, rule_i = score_guide(ctx.effective_context, candidate, ctx.max_target, ctx.axis_multipliers)
-        last_score, last_issues = _combined_score(
+        last_score, last_issues, floor_failures = _combined_score(
             rule_s, rule_i, candidate, ctx.effective_context,
             db=ctx.db, reel_id=ctx.reel.id, attempt=attempt + 1,
         )
+        if floor_failures:
+            all_floor_failures.append((attempt + 1, floor_failures))
 
-        if last_score >= ctx.quality_threshold:
+        if last_score >= ctx.quality_threshold and not floor_failures:
             guide = candidate
             break
 
-        # Track best-of-N so we can accept it if all retries fail
-        if last_score > best_score:
+        # Track best-of-N so we can accept it if all retries fail. A candidate that failed a floor
+        # is NOT a candidate: best-of-N exists to avoid wasting a near-miss, not to resurrect a
+        # guide that was refused. Three attempts that all fail a floor must produce no guide.
+        if last_score > best_score and not floor_failures:
             best_score = last_score
             best_guide = candidate
 
@@ -577,6 +601,18 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
     if guide is None and best_guide is not None:
         guide = best_guide
         last_score = best_score
+
+    # Every attempt refused by a floor: fail with the reason, rather than shipping the least-bad of
+    # three guides that were each refused. This is the one failure mode best-of-N must not paper
+    # over — see docs/product.md ("Which safety and quality failures are non-waivable").
+    if guide is None and all_floor_failures:
+        detail = "; ".join(
+            f"attempt {n}: {', '.join(reasons)}" for n, reasons in all_floor_failures
+        )
+        raise ValueError(
+            f"No attempt met the non-waivable quality floors after {len(all_floor_failures)} "
+            f"attempt(s) — {detail}. Edit the context so the claims are traceable to it, and retry."
+        )
 
     # Owned by the STANDARD path only, matching the original inline nesting exactly (it
     # sat inside `if guide is None:`, never reached on a direct structured-path success) --

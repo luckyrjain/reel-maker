@@ -18,6 +18,7 @@ import pytest
 from api import models
 from api.config import settings
 from engine.generation.guide_schema import MasterGuide
+from engine.generation.llm_judge import Judgement
 from tests.test_llm_stage_events import (  # noqa: F401
     STRUCTURED_CONTEXT, _GUIDE, _FakeEndpoint, _reel_and_job, scenario, sf,
 )
@@ -51,6 +52,13 @@ def ctx(db_session):
 
 def _guide():
     return MasterGuide.model_validate(_GUIDE)
+
+
+#: Dimensions that clear every floor in llm_judge.FLOORS — for tests about something else.
+_PASSING_DIMENSIONS = {
+    "factual_accuracy": 20, "expertise_depth": 20, "natural_speech": 20,
+    "hallucination_risk": 20, "shareability": 20,
+}
 
 
 def _events(db, reel_id):
@@ -116,7 +124,7 @@ def test_the_judge_runs_and_is_recorded_even_when_the_budget_is_spent(ctx):
     from worker.tasks.generate import _combined_score
     with patch("engine.observability.paid_call_count", return_value=10**6), \
             patch("worker.tasks.generate.get_enrichment_provider", return_value=_Judge()):
-        combined, _ = _combined_score(90, [], _guide(), "c", db=ctx.db, reel_id=ctx.reel.id, attempt=2)
+        combined, _, _ = _combined_score(90, [], _guide(), "c", db=ctx.db, reel_id=ctx.reel.id, attempt=2)
     assert combined == int(90 * 0.4 + 75 * 0.6)
     (ev,) = _events(ctx.db, ctx.reel.id)
     assert (ev.stage, ev.score, ev.attempt) == ("judge", 75, 2)
@@ -131,7 +139,7 @@ def test_the_quality_threshold_follows_the_generation_label(scenario, sf):  # no
     endpoint = _FakeEndpoint()
     with patch("httpx.post", endpoint), \
             patch("worker.tasks.generate.score_guide", return_value=(90, [])), \
-            patch("worker.tasks.generate._combined_score", return_value=(70, [])):
+            patch("worker.tasks.generate._combined_score", return_value=(70, [], [])):
         generate_guide(job_id)
     attempts = [c[0] for c in endpoint.calls].count("generate")
     assert attempts == (3 if settings.use_nvidia_for_generation else 1)
@@ -258,7 +266,7 @@ def test_the_budget_is_enforced_before_every_standard_attempt_not_only_the_first
     counts = iter([0, 0] + [10**6] * 20)   # entry gate, attempt 1 gate, then spent
     with patch("httpx.post", endpoint), \
             patch("worker.tasks.generate.score_guide", return_value=(90, [])), \
-            patch("worker.tasks.generate._combined_score", return_value=(10, [])), \
+            patch("worker.tasks.generate._combined_score", return_value=(10, [], [])), \
             patch("engine.observability.paid_call_count", side_effect=lambda db, reel_id: next(counts)), \
             pytest.raises(ValueError, match="Paid LLM call budget exceeded"):
         generate_guide(job_id)
@@ -300,7 +308,7 @@ def test_attempt_1s_own_rows_spending_the_budget_refuse_attempt_2(scenario, sf, 
                                     models.ReelStatus.generating, models.JobType.generate)
     endpoint = _FakeEndpoint()
     with patch("httpx.post", endpoint), patch("worker.tasks.generate.score_guide", return_value=(90, [])), \
-            patch("worker.tasks.generate._combined_score", return_value=(10, [])), \
+            patch("worker.tasks.generate._combined_score", return_value=(10, [], [])), \
             pytest.raises(ValueError, match="Paid LLM call budget exceeded"):
         generate_guide(job_id)
     assert [c[0] for c in endpoint.calls].count("generate") == 1
@@ -316,12 +324,16 @@ def test_attempt_1s_own_rows_spending_the_budget_refuse_attempt_2(scenario, sf, 
 def test_the_judges_reasons_reach_the_retry_feedback_and_a_score_of_zero_is_recorded(ctx):
     from worker.tasks.generate import _combined_score
     with patch("worker.tasks.generate.get_enrichment_provider", return_value=_Judge()), \
-            patch("worker.tasks.generate.judge_guide",
-                  return_value=(0, ["judge: thin insight", "judge: flat hook", "judge: thin insight"])):
-        combined, issues = _combined_score(90, ["rule issue"], _guide(), "c", db=ctx.db, reel_id=ctx.reel.id)
+            patch("worker.tasks.generate.judge",
+                  return_value=Judgement(
+                      0, ["judge: thin insight", "judge: flat hook", "judge: thin insight"], None)):
+        combined, issues, floors = _combined_score(
+            90, ["rule issue"], _guide(), "c", db=ctx.db, reel_id=ctx.reel.id)
     # every reason, in order, repeats included (review round 14: one reason could not show truncation)
     reasons = ["judge: thin insight", "judge: flat hook", "judge: thin insight"]
     assert (combined, issues) == (int(90 * 0.4), ["rule issue", *reasons])
+    # No dimensions means nothing was measured, so no floor can have been failed.
+    assert floors == []
     (ev,) = _events(ctx.db, ctx.reel.id)
     assert (ev.score, ev.detail["reasons"]) == (0, reasons)
 
@@ -420,7 +432,7 @@ def test_a_body_beat_of_exactly_25_words_is_not_counted_as_shallow(ctx):
             patch("worker.tasks.generate.get_enrichment_provider", return_value=_Replies("{}")), \
             patch("worker.tasks.generate._enrich_standard_path_guide"), \
             patch("worker.tasks.generate.score_guide", return_value=(100, [])), \
-            patch("worker.tasks.generate.judge_guide", return_value=(100, [])), \
+            patch("worker.tasks.generate.judge", return_value=Judgement(100, [], _PASSING_DIMENSIONS)), \
             patch("worker.tasks.generate._maybe_regenerate_caption_hashtags"):
         _run_standard_path_attempts(ctx, None)
     (ev,) = [e for e in _events(ctx.db, ctx.reel.id) if e.stage == "enrich"]

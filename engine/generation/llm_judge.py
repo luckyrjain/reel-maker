@@ -12,6 +12,13 @@ Called from worker/tasks/generate.py after score_guide() passes the minimum rule
 Falls back to a neutral score (50) on any LLM/parse error so generation never blocks, except
 Celery's SoftTimeLimitExceeded, which is re-raised. The caller runs it through
 metered_llm.metered_call(), which records the StageEvent.
+
+Two of the five are also FLOORS, not just weights. Everything else here is a weighted signal, which
+means an engaging-but-wrong script can outscore a dull-but-correct one and best-of-N can ship the
+least-bad of three attempts that all failed — so "the operator should notice" was the only thing
+standing between a confidently wrong guide and a platform. `floor_failures()` reports the dimensions
+that fell below their floor; the caller refuses the guide outright rather than scoring it lower.
+See docs/product.md ("Which safety and quality failures are non-waivable").
 """
 
 import json
@@ -123,13 +130,54 @@ def build_judge_messages(context: str, guide: MasterGuide) -> list[dict]:
     ]
 
 
-def judge_guide(
+#: Per-dimension floors, out of 20. A guide failing either is refused, whatever its total.
+#: Only these two: they are the dimensions the judge is already asked to score against the SOURCE,
+#: so a floor here is grounded in a signal that has been in use. A floor on a dimension nobody has
+#: calibrated (age-appropriateness, say) would reject good content at a rate nobody can predict —
+#: that needs its own judged dimension and a calibration set first, not a number guessed here.
+FLOORS = {
+    "factual_accuracy": 12,
+    "hallucination_risk": 12,
+}
+
+
+class Judgement:
+    """A judge result the caller can gate on, not just a number.
+
+    `judge_guide` used to add the five dimensions into one 0–100 and throw the structure away, so the
+    data for a hard gate was already being produced and discarded. `dimensions` is None when the
+    judge did not run (an LLM or parse failure, which falls back to a neutral 50): no dimensions
+    means no floor was MEASURED, and `floor_failures()` is empty — deliberately fail-open, because
+    refusing every guide whenever the judge is unreachable would turn a provider outage into a total
+    outage, and a person still approves every cut.
+    """
+
+    __slots__ = ("score", "issues", "dimensions")
+
+    def __init__(self, score: int, issues: list[str], dimensions: dict[str, int] | None):
+        self.score = score
+        self.issues = issues
+        self.dimensions = dimensions
+
+    def floor_failures(self) -> list[str]:
+        """The dimensions that scored below their floor, as operator-readable strings."""
+        if self.dimensions is None:
+            return []
+        return [
+            f"{name.replace('_', ' ')} scored {self.dimensions[name]}/20, below the floor of {floor}"
+            for name, floor in FLOORS.items()
+            if name in self.dimensions and self.dimensions[name] < floor
+        ]
+
+
+def judge(
     context: str,
     guide: MasterGuide,
     provider: LLMProvider,
-) -> tuple[int, list[str]]:
-    """
-    Run the LLM quality judge. Returns (score 0–100, list of issue strings).
+) -> Judgement:
+    """Run the LLM quality judge and keep its per-dimension scores.
+
+    `judge_guide` below is the (score, issues) view of this, for callers that only need the number.
 
     On any LLM or parse failure, returns (50, [warning message]) so generation
     continues without blocking — the rule-based score still gates quality. Celery's
@@ -145,7 +193,8 @@ def judge_guide(
         # runtime-limit breach as "no result" and let the task run on past its limit.
         raise
     except Exception as exc:
-        return 50, [f"LLM judge unavailable (neutral score applied): {exc}"]
+        # No dimensions: nothing was measured, so no floor can have been failed. See Judgement.
+        return Judgement(50, [f"LLM judge unavailable (neutral score applied): {exc}"], None)
 
     score = (
         result.factual_accuracy
@@ -167,4 +216,24 @@ def judge_guide(
         if label
     ]
 
-    return max(0, min(100, score)), issues
+    return Judgement(
+        max(0, min(100, score)),
+        issues,
+        {
+            "factual_accuracy": result.factual_accuracy,
+            "expertise_depth": result.expertise_depth,
+            "natural_speech": result.natural_speech,
+            "hallucination_risk": result.hallucination_risk,
+            "shareability": result.shareability,
+        },
+    )
+
+
+def judge_guide(
+    context: str,
+    guide: MasterGuide,
+    provider: LLMProvider,
+) -> tuple[int, list[str]]:
+    """(score 0–100, issue strings) — the view callers that do not gate on dimensions still use."""
+    result = judge(context, guide, provider)
+    return result.score, result.issues

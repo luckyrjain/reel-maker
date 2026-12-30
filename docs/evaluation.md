@@ -367,13 +367,27 @@ deduction = clamp(round(overlap_ratio * 10), 0, 5)
 combined = int(rule_score * 0.4 + llm_score * 0.6)
 ```
 
-The `judge_guide()` LLM judge (5 semantic dimensions × 20 pts) is called when `rule_score ≥ 55`.
+The LLM judge (5 semantic dimensions × 20 pts) is called when `rule_score ≥ 55`.
 
-| Combined score | Outcome |
-|----------------|---------|
-| ≥ threshold | Guide accepted, saved to DB |
-| < threshold | Retry with prior issues as feedback (up to 3 attempts) |
+Two of those five are **floors, not weights** — `factual_accuracy` and `hallucination_risk`, 12/20
+each (`engine/generation/llm_judge.FLOORS`). Below a floor a guide is refused whatever its total,
+because every other signal here is weighted and an engaging-but-wrong script could otherwise outscore
+a dull-but-correct one. See `docs/product.md`.
+
+| Outcome of an attempt | What happens |
+|---|---|
+| A floor failed | **Refused outright.** Not eligible for best-of-N, whatever it scored |
+| ≥ threshold, no floor failed | Guide accepted, saved to DB |
+| < threshold, no floor failed | Retry with prior issues as feedback (up to 3 attempts) |
 | < threshold after 3 attempts | Best-of-3 accepted; score written to `job.meta["quality_score"]` |
+| Every attempt failed a floor | **No guide.** The job fails naming the dimension and the attempt |
+
+The floors are checked per attempt, so best-of-N cannot resurrect a refusal — it exists so a near-miss
+is not wasted, and a refused guide is not a near-miss. They fail **open** when the judge itself did not
+run: the neutral-50 fallback carries no dimensions, no dimensions means no floor was measured, and
+refusing every guide during a provider outage would be worse than the thing being guarded against. The
+per-dimension scores are persisted in the judge's `StageEvent.detail`, so a refusal is explainable
+afterwards.
 
 Threshold is **80** when main generation goes to NVIDIA (`is_nvidia_generation()`: `NVIDIA_API_KEY` set with `USE_NVIDIA_FOR_GENERATION=true`, or an `LLM_BASE_URL` containing "nvidia"), **65** for local Ollama (`QUALITY_THRESHOLD_LOCAL`). Feedback passed to retries strips `"Score breakdown — ..."` lines — the LLM doesn't understand internal axis notation.
 

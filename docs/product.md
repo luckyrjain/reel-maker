@@ -81,6 +81,41 @@ This is the decision that keeps several known weaknesses in the "accepted" colum
 retried into a double post (ARCH-03), and in both cases a person is standing between the system and
 the outcome. Remove the human and both become defects immediately.
 
+### Factual accuracy and groundedness are floors, not weights
+
+**Decided 2026-12-31.** Everything else the quality system produces is a weighted signal, which meant
+an engaging-but-wrong script could outscore a dull-but-correct one, and best-of-three would ship the
+least-bad of three attempts that had each failed. "The operator should notice" was the only thing
+between a confidently wrong guide and a platform.
+
+Two of the LLM judge's five dimensions are now **floors** (`engine/generation/llm_judge.py::FLOORS`,
+12/20 each): `factual_accuracy` and `hallucination_risk` — the two it is already asked to score
+against the source. Below a floor, the guide is refused whatever its total.
+
+- Applied **per attempt**, so three attempts that each fail a floor produce no guide and a failure
+  naming the dimension and the attempt, rather than the highest-scoring refusal.
+- A floor-failing candidate is not eligible for best-of-N at all. Best-of-N exists so a near-miss is
+  not wasted; a refused guide is not a near-miss.
+- On the structured path, a floor failure falls through to the standard path, the same as a low score.
+- The judge's per-dimension scores are persisted on its `StageEvent`, so a refusal can be explained
+  after the fact.
+
+**Only those two**, deliberately. Age-appropriateness was considered and held back: nothing currently
+asks the model about it, so a floor there would need its own judged dimension and a calibration set
+first — a floor on an uncalibrated signal rejects good content at a rate nobody can predict. The same
+reasoning is why the existing weighted dimensions stay weights.
+
+**Fails open when the judge does not run.** An LLM or parse failure yields a neutral 50 and no
+dimensions, and no dimensions means no floor was *measured*, so nothing is refused. Refusing every
+guide whenever the judge is unreachable would turn a provider outage into a total outage, and a person
+still approves every cut.
+
+**What this is not.** It refuses confidently-wrong content *as judged by an LLM reading the same
+source the guide came from*. That is a materially better gate than a weighted average — a
+dull-but-correct guide can no longer lose to an engaging-but-wrong one — but it is not fact-checking,
+and it cannot catch a claim that was already wrong in the source context. That is the remaining open
+question below.
+
 ### Both products, one repository, one direction
 
 **Decided 2026-12-31.** As above. The learning platform needs the reel generator's components to
@@ -93,11 +128,6 @@ that a split remains a choice rather than a rewrite.
 
 Carried from `docs/known-limitations.md`. Each is load-bearing for a decision someone will otherwise
 make casually, in a pull request, without noticing a line was crossed.
-
-**Which safety and quality failures are non-waivable?** Today: none. Every signal is weighted, so an
-engaging-but-wrong guide can outscore a dull-but-correct one, and best-of-three ships the least-bad
-attempt even when all three failed the threshold. Naming two or three hard gates — factual accuracy,
-age-appropriateness — turns "the operator should notice" into something the system refuses to make.
 
 **What may be sent to an external AI provider about a child?** Today: nothing, by construction rather
 than by policy. `from_cut()` drafts questions from a Cut's voiceover, which contains no child data,

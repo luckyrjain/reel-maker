@@ -1,4 +1,5 @@
 """Tests for the generate_guide task's failure handling — missing rows and retries."""
+from contextlib import ExitStack
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -578,8 +579,8 @@ def test_seeded_performance_notes_survive_past_attempt_1_on_retry():
 
     def _combined_score_side_effect(rule_s, rule_i, guide, context, db=None, reel_id=None, attempt=None):
         if attempt == 1:
-            return 30, ["Weak hook — add a question or direct address"]
-        return 90, []
+            return 30, ["Weak hook — add a question or direct address"], []
+        return 90, [], []
 
     with (
         patch("engine.observability.paid_call_count", return_value=0),
@@ -633,7 +634,7 @@ def test_active_performance_notes_text_is_correctly_extracted_and_seeded():
             return_value=[{"role": "system", "content": "x"}],
         ) as mock_build_messages,
         patch("worker.tasks.generate.score_guide", return_value=(0, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("worker.tasks.generate._enrich_standard_path_guide"),
         patch("worker.tasks.generate.generate_hook_variants", return_value=[]),
         patch("worker.tasks.generate._generate_caption_hashtags", return_value=("", [])),
@@ -690,7 +691,7 @@ def test_structured_path_success_does_not_nameerror_on_performance_notes():
         patch("worker.tasks.generate.resolve_generation_path", return_value="structured"),
         patch("worker.tasks.generate._generate_from_structured_script", return_value=structured_guide),
         patch("worker.tasks.generate.score_guide", return_value=(90, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("worker.tasks.generate.generate_hook_variants", return_value=[]),
         patch("worker.tasks.generate.build_messages") as mock_build_messages,
     ):
@@ -700,6 +701,73 @@ def test_structured_path_success_does_not_nameerror_on_performance_notes():
     assert job.status == models.JobStatus.done
     assert job.meta.get("performance_note_ids") == [7]
     assert job.meta.get("quality_score") == 90
+
+
+# ── the non-waivable floors, across the retry loop ───────────────────────────
+
+def _floor_ctx(floors):
+    """A context whose every attempt scores 100 and fails a floor: the score must not buy it off."""
+    reel = _reel()
+    llm = MagicMock()
+    llm.complete.return_value = _valid_guide_raw()
+    return _generation_context(reel, MagicMock(), llm=llm), (100, floors, floors)
+
+
+def _floor_patches(stack, scored):
+    """Enter the shared patches and return the caption-regeneration mock the tests assert on."""
+    for p in (
+        patch("engine.observability.paid_call_count", return_value=0),
+        patch("worker.tasks.generate.score_guide", return_value=(100, [])),
+        patch("worker.tasks.generate._combined_score", return_value=scored),
+        patch("worker.tasks.generate._enrich_standard_path_guide"),
+        patch("worker.tasks.generate.build_messages", return_value=[{"role": "system", "content": "x"}]),
+    ):
+        stack.enter_context(p)
+    return stack.enter_context(patch("worker.tasks.generate._maybe_regenerate_caption_hashtags"))
+
+
+def test_three_attempts_that_all_fail_a_floor_produce_no_guide():
+    """The failure mode best-of-N must not paper over.
+
+    Best-of-N exists so a near-miss is not wasted. A guide refused for inventing facts is not a
+    near-miss, and three of them are not three chances to ship one — so the task fails with the
+    reason rather than accepting the highest-scoring refusal."""
+    from worker.tasks.generate import _run_standard_path_attempts
+
+    ctx, scored = _floor_ctx(["factual accuracy scored 4/20, below the floor of 12"])
+    with ExitStack() as stack:
+        caption = _floor_patches(stack, scored)
+        with pytest.raises(ValueError, match="non-waivable quality floors"):
+            _run_standard_path_attempts(ctx, stubs=None)
+
+    caption.assert_not_called()   # nothing was accepted, so nothing should be polished
+
+
+def test_the_floor_failure_says_which_attempt_and_which_dimension():
+    """A refusal the operator cannot explain is not much better than the bad guide it replaced."""
+    from worker.tasks.generate import _run_standard_path_attempts
+
+    ctx, scored = _floor_ctx(["hallucination risk scored 3/20, below the floor of 12"])
+    with ExitStack() as stack:
+        _floor_patches(stack, scored)
+        with pytest.raises(ValueError) as caught:
+            _run_standard_path_attempts(ctx, stubs=None)
+
+    message = str(caught.value)
+    assert "attempt 1" in message and "attempt 3" in message
+    assert "hallucination risk scored 3/20" in message
+
+
+def test_a_guide_that_clears_the_floors_is_still_accepted():
+    """The control: the floors must refuse bad guides, not every guide."""
+    from worker.tasks.generate import _run_standard_path_attempts
+
+    ctx, _ = _floor_ctx([])
+    with ExitStack() as stack:
+        _floor_patches(stack, (100, [], []))
+        result = _run_standard_path_attempts(ctx, stubs=None)
+
+    assert result.guide is not None and result.score == 100
 
 
 def test_structured_path_success_does_not_regenerate_caption_hashtags_a_second_time():
@@ -748,7 +816,7 @@ def test_structured_path_success_does_not_regenerate_caption_hashtags_a_second_t
         patch("worker.tasks.generate.resolve_generation_path", return_value="structured"),
         patch("worker.tasks.generate._generate_from_structured_script", return_value=structured_guide),
         patch("worker.tasks.generate.score_guide", return_value=(90, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("worker.tasks.generate.generate_hook_variants", return_value=[]),
         patch("worker.tasks.generate.build_messages") as mock_build_messages,
         patch("worker.tasks.generate._generate_caption_hashtags") as mock_caption,
@@ -821,7 +889,7 @@ def test_stale_structured_fallback_does_not_leak_into_a_clean_success():
         patch("worker.tasks.generate.resolve_generation_path", return_value="structured"),
         patch("worker.tasks.generate._generate_from_structured_script", return_value=structured_guide),
         patch("worker.tasks.generate.score_guide", return_value=(90, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("worker.tasks.generate.generate_hook_variants", return_value=[]),
         patch("worker.tasks.generate.build_messages") as mock_build_messages,
     ):
@@ -876,8 +944,8 @@ def test_genuine_structured_fallback_still_recorded_after_the_strip():
 
     def _combined_score_side_effect(rule_s, rule_i, guide, context, db=None, reel_id=None, attempt=None):
         if attempt == 1:
-            return 30, ["Weak hook — add a question or direct address"]
-        return 90, []
+            return 30, ["Weak hook — add a question or direct address"], []
+        return 90, [], []
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
@@ -1102,7 +1170,7 @@ def test_hidden_text_in_a_stored_note_never_reaches_the_generation_prompt():
             return_value=[{"role": "system", "content": "x"}],
         ) as mock_build_messages,
         patch("worker.tasks.generate.score_guide", return_value=(0, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("worker.tasks.generate._enrich_standard_path_guide"),
         patch("worker.tasks.generate.generate_hook_variants", return_value=[]),
         patch("worker.tasks.generate._generate_caption_hashtags", return_value=("", [])),
