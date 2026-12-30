@@ -19,7 +19,7 @@ from api.learning_media import media_response
 from api.models import Cut, CutStatus, LearningApproval, LearningChild, LearningLesson, LearningPackage
 from engine.learning import backup, children, clock, evidence, packages, play, ready
 from engine.learning import from_cut as from_cut_module
-from engine.learning import make_lesson
+from engine.learning import make_lesson, suggestions
 from worker.tasks.learning_lesson import make_lesson as make_lesson_task
 
 router = APIRouter(prefix="/learning")
@@ -168,7 +168,8 @@ def _lessons_page(request: Request, db: Session, *, message: str = "", error: st
                 for s in sorted({p.skill for p in live} | {s for s, row in made.items() if row.status != "ready"})]
     subjects.sort(key=lambda s: -(made[s["skill"]].id if s["skill"] in made else 0))  # the newest work first
     return templates.TemplateResponse(request, "learning_lessons.html", {
-        "subjects": subjects, "kinds": make_lesson.KINDS, "form": form or {}, "message": message, "error": error,
+        "subjects": subjects, "suggested": suggestions.suggest(
+            {s["skill"]: s["name"] for s in subjects}, {s["skill"] for s in subjects if s["waiting"] or s["in_use"]}), "kinds": make_lesson.KINDS, "form": form or {}, "message": message, "error": error,
     }, status_code=status_code)
 
 

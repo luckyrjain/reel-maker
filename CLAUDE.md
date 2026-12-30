@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5581 tests across 99 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5586 tests across 100 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -382,6 +382,7 @@ engine/
                       worker/tasks/learning_lesson.py; its state is the kls_lesson row. It calls the provider directly and not
                       through metered_call(), whose StageEvent and budget belong to a reel; it is bounded instead: 9 calls at most
                       for each run, and only the parent starts one. Never import it from packages.py, play.py or children.py
+    suggestions.py    The fixed list of topics on the Lessons page, nine areas (MAKE-8): written by hand, the fewest-made area first
     lesson_video.py   Scenes -> MP4: Pillow slides, Noto Color Emoji drawings, things appear as the voice names them. The fonts are
                       installed by the Dockerfile and ci.yml
     (own topics)      S01-S99 school topics (an AI check counts) and T01-T99 family topics: packages.is_own_topic()
