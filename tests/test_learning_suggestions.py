@@ -8,7 +8,7 @@ from engine.learning import make_lesson as M
 from engine.learning import play
 from engine.learning import suggestions as S
 from test_child_app import clock  # noqa: F401
-from test_learning_make import URL, made, model, studio  # noqa: F401
+from test_learning_make import URL, approve, live, made, model, studio  # noqa: F401
 from test_learning_packages import _media_dir, client  # noqa: F401
 from worker.tasks import learning_lesson
 
@@ -16,7 +16,7 @@ TOPICS = [(t, brief) for area in S.AREAS for t, brief in area.topics]
 
 
 def test_every_suggestion_can_be_asked_for_as_it_is(db_session):
-    assert len({t.casefold() for t, _ in TOPICS}) == len(TOPICS) == 54 and len(S.AREAS) == 9
+    assert len({t.casefold() for t, _ in TOPICS}) == len(TOPICS) == 157 and len(S.AREAS) == 12
     assert {s for a in S.AREAS for s in a.skills} == set(play.SKILL_NAMES)
     for topic, brief in TOPICS:
         row = M.request(db_session, topic=topic, kind="S", brief=brief)
@@ -25,21 +25,21 @@ def test_every_suggestion_can_be_asked_for_as_it_is(db_session):
 
 def test_the_area_with_the_fewest_lessons_comes_first():
     first = S.suggest({}, set())
-    assert [s["area"] for s in first] == list(S.AREAS) and first[0]["next"]["topic"] == "Skip counting to times tables"
-    names = {"M01": "Count to 20", "S01": "skip counting to TIMES tables", "S02": "Kites"}
+    assert [s["area"] for s in first] == list(S.AREAS) and first[0]["next"]["topic"] == "Hundreds, tens and ones"
+    names = {"M01": "Count to 20", "S01": "hundreds, TENS and ones", "S02": "Kites"}
     some = S.suggest(names, set(names))
     numbers = some[-1]
-    assert numbers["area"].name == "Numbers" and numbers["made"] == 2 and numbers["next"]["topic"] == "Sharing equally"
-    names = {f"S{i}": t for i, (t, _) in enumerate(S.AREAS[4].topics + S.AREAS[0].topics[:5])} | {s: s for s in S.AREAS[0].skills}
+    assert numbers["area"].name == "Numbers" and numbers["made"] == 2 and numbers["next"]["topic"] == "Odd and even numbers"
+    names = {f"S{i}": t for i, (t, _) in enumerate(S.AREAS[5].topics + S.AREAS[0].topics[:11])} | {s: s for s in S.AREAS[0].skills}
     *_, numbers, full = S.suggest(names, set(names))
-    assert numbers["made"] == 8 and full["made"] == 6  # complete, so it is last although it has fewer
-    assert full["area"] is S.AREAS[4] and full["next"] is None and full["later"] == []
+    assert numbers["made"] == 14 and full["made"] == 13  # complete, so it is last although it has fewer
+    assert full["area"] is S.AREAS[5] and full["next"] is None and full["later"] == []
 
 
 def test_a_lesson_that_is_being_made_or_failed_is_not_suggested_and_not_counted(client, db_session):
-    M.request(db_session, topic="Skip counting to times tables", kind="S")
+    M.request(db_session, topic="Hundreds, tens and ones", kind="S")
     page = client.get(URL).text
-    assert 'value="Skip counting to times tables"' not in page and "Next: Sharing equally" in page and "1 lesson so far" not in page
+    assert 'value="Hundreds, tens and ones"' not in page and "Next: Odd and even numbers" in page and "1 lesson so far" not in page
 
 
 def test_one_press_makes_a_suggested_lesson_and_it_is_not_suggested_again(client, db_session, model, monkeypatch):
@@ -60,3 +60,14 @@ def test_a_lesson_that_was_removed_is_suggested_again(client, db_session, model)
     for p in packages.of_skill(db_session, "S01"):
         packages.revoke(db_session, p.code, reason="other")
     assert 'value="Day and night"' in client.get(URL).text
+
+
+def test_the_hundredth_lesson_works_like_the_first(client, db_session, model):
+    """There are more suggestions than two-digit numbers."""
+    db_session.add_all(LearningLesson(skill=f"S{n:02}", topic=f"Topic {n}", brief="", version=0, status="failed", step="", updated_at=play.clock.now())
+                       for n in range(1, 100))
+    db_session.commit()
+    row = made(db_session, topic="Magnets")
+    assert (row.skill, row.status) == ("S100", "ready")
+    assert client.get(f"{URL}/S100").status_code == 200 and approve(client, "S100").status_code == 200
+    assert {p.status for p in live(db_session, "S100")} == {"released"} and play.skill_names(db_session)["S100"] == "Magnets"

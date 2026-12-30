@@ -151,7 +151,7 @@ def release_everything_approved(request: Request, db: Session = Depends(get_db))
 # --- making lessons, and one page to approve each --------------------------------------------------
 
 def _skill(skill: str) -> str:
-    if not re.fullmatch(r"[A-Z][0-9]{2}", skill):
+    if not re.fullmatch(r"[A-Z][0-9]{2,3}", skill):
         raise HTTPException(status_code=404, detail="Lesson not found")
     return skill
 
@@ -425,7 +425,7 @@ def progress(child_id: int, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Not found")
     plan, answers, names = play.plan(db, child), play.answers(db, child), play.skill_names(db)
     skills = []
-    for name in sorted(plan.released | answers.keys()):
+    for name in sorted(plan.released | answers.keys(), key=packages.skill_order):
         state, rows = plan.skills[name], answers.get(name, [])
         skills.append({
             "id": name, "name": names[name], "stage": _STAGE_LABELS.get(state.stage, state.stage),

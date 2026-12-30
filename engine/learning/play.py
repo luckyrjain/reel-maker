@@ -96,8 +96,8 @@ def plan(db: Session, child: LearningChild) -> Plan:
     events = _events(db, child.id)
     shown = {row.package_code: row for row in db.query(LearningShown).filter(LearningShown.child_id == child.id)}
     sent = {p.code: p for p in db.query(LearningPackage).filter(LearningPackage.code.in_(shown))}
-    released = db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(
-        LearningPackage.skill, LearningPackage.family, LearningPackage.code).all()
+    released = sorted(db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(
+        LearningPackage.family, LearningPackage.code), key=lambda p: packages.skill_order(p.skill))
     skills = evidence.replay(facts(events, sent), {p.skill for p in released if p.skill not in SKILL_NAMES})
     current = sitting(events)
     ended = {e.shown_id for e in events if e.type in (*OUTCOMES, "finish")}
@@ -106,7 +106,7 @@ def plan(db: Session, child: LearningChild) -> Plan:
     result = Plan(skills=skills, offers=[], gaps={}, sitting=current, shown=shown,
                   released={p.skill for p in released},
                   in_sitting=Counter(sent[code].type for code, row in shown.items() if row.id in current))
-    names = [s for s in sorted(result.released) if evidence.is_open(s, skills)]
+    names = [s for s in sorted(result.released, key=packages.skill_order) if evidence.is_open(s, skills)]
 
     def offer(package: LearningPackage, reason: str) -> None:
         if all(o.package.skill != package.skill for o in result.offers):  # one step at a time per skill

@@ -104,9 +104,9 @@ def _add(db: Session, topic: str, kind: str, brief: str) -> LearningLesson:
     same = next((skill for skill, name in names.items() if name.casefold() == topic.casefold() and skill in live), None)
     if same:
         raise PackageError(f"there is already a lesson called \"{names[same]}\" ({same}): open it below, or choose another name")
-    number = next((n for n in range(1, 100) if f"{kind}{n:02}" not in names), None)
+    number = next((n for n in range(1, 1000) if f"{kind}{n:02}" not in names), None)
     if number is None:
-        raise PackageError("all 99 numbers for this kind of topic are used")
+        raise PackageError("all 999 numbers for this kind of topic are used")
     row = LearningLesson(skill=f"{kind}{number:02}", topic=topic, brief=brief, version=0, status="queued", step="Waiting to start",
                          updated_at=clock.now())
     db.add(row)

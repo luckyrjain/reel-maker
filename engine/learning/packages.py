@@ -75,6 +75,11 @@ def is_family_topic(skill: str) -> bool:
     return skill.startswith("T")
 
 
+def skill_order(skill: str) -> tuple[str, int]:
+    """S11 before S100."""
+    return skill[0], int(skill[1:])
+
+
 def pack_code(codes: list[str]) -> str:
     """One short code that stands for exactly this set of packages."""
     return short_code(hashlib.sha256("\n".join(sorted(codes)).encode()).hexdigest())
@@ -533,8 +538,8 @@ def needs_someone_who_knows(db: Session, package: LearningPackage) -> bool:
 
 def in_order(db: Session) -> list[LearningPackage]:
     """Skill by skill, the lesson first."""
-    return db.query(LearningPackage).order_by(LearningPackage.skill, LearningPackage.type.desc(),
-                                              LearningPackage.family, LearningPackage.created_at).all()
+    rows = db.query(LearningPackage).order_by(LearningPackage.type.desc(), LearningPackage.family, LearningPackage.created_at)
+    return sorted(rows, key=lambda p: skill_order(p.skill))
 
 
 def older_versions(rows: list[LearningPackage]) -> set[str]:

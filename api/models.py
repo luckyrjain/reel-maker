@@ -346,7 +346,7 @@ class LearningLesson(Base):
     __table_args__ = (UniqueConstraint("skill", "version"),)  # two requests at once cannot share a number
 
     id = Column(Integer, primary_key=True)
-    skill = Column(String(10), nullable=False, index=True)   # S01 to S99, T01 to T99
+    skill = Column(String(10), nullable=False, index=True)   # S01 to S999, T01 to T999
     topic = Column(String(60), nullable=False)
     brief = Column(Text)
     note = Column(Text)                                      # the change the parent asked for

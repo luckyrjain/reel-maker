@@ -36,7 +36,7 @@ def video(data=SVG, alt="A test video"):
 
 
 def check(family="M03-F01", **changes):
-    return {"type": "CHECK", "schema_version": 1, "skill": family[:3], "role": "ACQUIRE", "family": family,
+    return {"type": "CHECK", "schema_version": 1, "skill": family.split("-")[0], "role": "ACQUIRE", "family": family,
             "prompt": "Pick the test word.", "narration": "Pick the test word.", "media": [image()],
             "options": [{"option_id": f"o{i}", "text": f"word {i}", "media": []} for i in (1, 2, 3)],
             "correct_option_id": "o2", "hint": "A hint.", "explanation": "An explanation."} | changes
@@ -44,7 +44,7 @@ def check(family="M03-F01", **changes):
 
 def lesson(family="M03-F09", **changes):
     scene = {"kind": "teach", "text": "Text.", "narration": "Text.", "media": []}
-    return {"type": "LESSON", "schema_version": 1, "skill": family[:3], "theme": "neutral", "scenes": [
+    return {"type": "LESSON", "schema_version": 1, "skill": family.split("-")[0], "theme": "neutral", "scenes": [
         scene | {"scene_id": "s1"}, scene | {"scene_id": "s2", "kind": "worked_example", "family": family}]} | changes
 
 
