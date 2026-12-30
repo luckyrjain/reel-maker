@@ -16,7 +16,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from api.models import LearningChild, LearningEvent, LearningPackage, LearningShown
-from engine.learning import clock, evidence, packages
+from engine.learning import clock, courses, evidence, packages
 from engine.learning.children import get_child
 from engine.learning.clock import aware, learning_day
 
@@ -38,8 +38,7 @@ def name_of(package: LearningPackage) -> str:
 
 
 def skill_names(db: Session) -> dict[str, str]:
-    topics = db.query(LearningPackage).filter(LearningPackage.skill.notin_(SKILL_NAMES))
-    return SKILL_NAMES | {p.skill: name_of(p) for p in topics}  # one code, one name (TOP-2)
+    return SKILL_NAMES | packages.topic_names(db)  # one code, one name (TOP-2)
 
 
 class Conflict(Exception):
@@ -106,14 +105,21 @@ def plan(db: Session, child: LearningChild) -> Plan:
     result = Plan(skills=skills, offers=[], gaps={}, sitting=current, shown=shown,
                   released={p.skill for p in released},
                   in_sitting=Counter(sent[code].type for code, row in shown.items() if row.id in current))
-    names = [s for s in sorted(result.released, key=packages.skill_order) if evidence.is_open(s, skills)]
-
     def offer(package: LearningPackage, reason: str) -> None:
         if all(o.package.skill != package.skill for o in result.offers):  # one step at a time per skill
             result.offers.append(Offer(package, reason))
 
     def unseen(skill: str, role: str) -> list[LearningPackage]:
         return [p for p in released if p.skill == skill and p.role == role and p.family not in seen_families]
+
+    def left(skill: str, role: str | None) -> list[LearningPackage]:
+        mine = [p for p in released if p.skill == skill]
+        if role is None:
+            return [p for p in mine if p.type == "LESSON" and p.theme in (child.theme, "neutral")]
+        return unseen(skill, role) + [p for p in mine if p.role == role and p.code in shown and shown[p.code].id not in ended]
+
+    waits = courses.closed(courses.places(db), result.released, skills, left)
+    names = [s for s in sorted(result.released, key=packages.skill_order) if evidence.is_open(s, skills) and s not in waits]
 
     def offer_check(skill: str, role: str, reason: str) -> None:
         choices = unseen(skill, role)

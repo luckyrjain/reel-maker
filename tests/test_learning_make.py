@@ -301,7 +301,7 @@ def test_the_best_of_three_drafts_is_kept(monkeypatch):
     drafts = [draft(remember=f"Draft {n}.") for n in (1, 2, 3)]
     answers = {n: 1 for n in range(1, 9)}
     found = [M.Findings(["a", "b"], {}, answers), M.Findings(["a"], {}, answers), M.Findings(questions={n: ["x"] for n in range(1, 9)})]
-    monkeypatch.setattr(M, "check", lambda llm, d: found.pop(0))
+    monkeypatch.setattr(M, "check", lambda llm, d, level: found.pop(0))
     kept, _ = M.write(Model(*drafts), LearningLesson(skill="S01", topic="Kites", version=0))
     assert kept["remember"] == "Draft 2."
 
@@ -621,12 +621,12 @@ def test_a_version_put_in_use_meanwhile_is_not_replaced(client, db_session, mode
 def test_two_requests_at_once_get_two_numbers(db_session, monkeypatch):
     real, taken = M._add, iter([True])
 
-    def add_late(db, topic, kind, brief):
+    def add_late(db, topic, kind, brief, *more):
         if next(taken, False):  # the number was free when it was looked up, and another request took it
-            real(db, "Boats", kind, "")
+            real(db, "Boats", kind, "", *more)
             db.add(LearningLesson(skill="S01", topic=topic, version=0, status="queued", updated_at=K.now()))
             db.commit()
-        return real(db, topic, kind, brief)
+        return real(db, topic, kind, brief, *more)
 
     monkeypatch.setattr(M, "_add", add_late)
     assert M.request(db_session, topic="Kites", kind="S").skill == "S02"

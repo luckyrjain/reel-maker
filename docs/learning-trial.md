@@ -26,6 +26,10 @@ For the parent running it. The rules behind it are in [the build spec](specs/202
 
 Open **Lessons** (`http://localhost:8000/api/learning/lessons`), type a topic and press **Make the lesson**, or press **Make** beside one of the suggestions lower on the page. This needs an AI model: set `NVIDIA_API_KEY` in `.env`, or run Ollama with the model named there. After some minutes one page shows the video, the questions and what the AI check found. Watch and listen to all of it, then press **Approve and release** once, or write what should be different. An AI wrote it and an AI checked it, so facts can be wrong. For a family topic someone who knows it looks at the page too. An imported lesson can be approved on such a page as well.
 
+### Letting the lessons come by themselves
+
+On the same page, choose how many lessons should wait for you and press **Start**. The app then plans chapters for every subject, makes them one after the other, and goes on to a deeper level when your child has understood one. Press **Look at the next lesson**, watch it, approve it, and go on to the next. Nothing reaches your child without your approval. Try two or three lessons first, to see whether the AI model writes well enough. If many wait for you, choose a smaller number: a lesson approved without watching is a lesson nobody has checked. The computer and the worker and beat containers have to run.
+
 ## 2. Check by hand (once)
 
 | Check | How | Test |

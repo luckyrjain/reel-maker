@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -465,3 +465,13 @@ def test_the_child_app_cannot_reach_keys_or_backups():
 def test_new_child_tables_are_backed_up_and_deleted_without_a_change():
     assert timedelta(days=B.KEEP_DAYS) == timedelta(days=30)
     assert {t.name for t in B._CHILD_TABLES} == {t.name for t in CHILD_TABLES}
+
+
+def test_after_a_week_one_backup_of_each_week_is_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(K, "today", lambda: date(2027, 1, 31))
+    days = [date(2027, 1, 31) - timedelta(days=n) for n in range(40)]
+    for day in days:
+        (tmp_path / f"{day}_120000").mkdir()
+    B._prune(tmp_path)
+    kept = sorted(p.name[:10] for p in tmp_path.iterdir())
+    assert kept == [str(d) for d in (date(2027, 1, 3), date(2027, 1, 10), date(2027, 1, 17))] + sorted(map(str, days[:8]))

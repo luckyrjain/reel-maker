@@ -16,10 +16,10 @@ from sqlalchemy.orm import Session
 from api.config import settings
 from api.db import get_db
 from api.learning_media import media_response
-from api.models import Cut, CutStatus, LearningApproval, LearningChild, LearningLesson, LearningPackage
+from api.models import Cut, CutStatus, LearningApproval, LearningChild, LearningCourse, LearningLesson, LearningPackage
 from engine.learning import backup, children, clock, evidence, packages, play, ready
 from engine.learning import from_cut as from_cut_module
-from engine.learning import make_lesson, suggestions
+from engine.learning import courses, make_lesson, studio, suggestions
 from worker.tasks.learning_lesson import make_lesson as make_lesson_task
 
 router = APIRouter(prefix="/learning")
@@ -151,7 +151,7 @@ def release_everything_approved(request: Request, db: Session = Depends(get_db))
 # --- making lessons, and one page to approve each --------------------------------------------------
 
 def _skill(skill: str) -> str:
-    if not re.fullmatch(r"[A-Z][0-9]{2,3}", skill):
+    if not re.fullmatch(r"[A-Z][0-9]{2,4}", skill):
         raise HTTPException(status_code=404, detail="Lesson not found")
     return skill
 
@@ -166,8 +166,19 @@ def _lessons_page(request: Request, db: Session, *, message: str = "", error: st
                  "waiting": sum(p.skill == s and p.status != "released" for p in live),
                  "in_use": sum(p.skill == s and p.status == "released" for p in live)}
                 for s in sorted({p.skill for p in live} | {s for s, row in made.items() if row.status != "ready"}, key=packages.skill_order)]
+    course_rows, by_course, now = db.query(LearningCourse).order_by(LearningCourse.id).all(), {}, studio.state(db)
+    for chapter in courses.chapters(db):
+        by_course.setdefault(chapter.course_id, []).append((chapter, now.of(chapter)))
+    areas = {}
+    for course in course_rows:
+        areas.setdefault(course.area or "Your own", []).append((course, by_course.get(course.id, [])))
+    queue = studio.waiting(db)
     subjects.sort(key=lambda s: -(made[s["skill"]].id if s["skill"] in made else 0))  # the newest work first
     return templates.TemplateResponse(request, "learning_lessons.html", {
+        "studio": studio.settings_row(db), "stocks": studio.STOCKS, "queue": queue, "areas": areas, "together": {a.name: a.away for a in suggestions.AREAS}, "ages": courses.LEVELS,
+        "idle": bool(run := studio.settings_row(db)) and run.on and (
+            run.busy_until is None or clock.aware(run.busy_until) < clock.now()) and studio.next_step(db) is None,
+        "ahead": len(set(courses.places(db)) & set(queue)), "paused": (row := studio.settings_row(db)) and row.wait_until and clock.aware(row.wait_until) > clock.now(),
         "subjects": subjects, "suggested": suggestions.suggest(
             {s["skill"]: s["name"] for s in subjects}, {s["skill"] for s in subjects if s["waiting"] or s["in_use"]}), "kinds": make_lesson.KINDS, "form": form or {}, "message": message, "error": error,
     }, status_code=status_code)
@@ -191,6 +202,8 @@ def _lesson_page(request: Request, db: Session, skill: str, *, error: str = "", 
         "in_use": len(waiting) < len(rows), "note": note, "waits_long": busy and lesson.status == "queued" and (
             clock.now() - clock.aware(lesson.updated_at) > timedelta(minutes=2)),
         "can_change": lesson is not None and not busy and not make_lesson.is_stuck(lesson) and len(waiting) == len(rows) and bool(rows),
+        "place": courses.of_skill(db, skill), "ages": courses.LEVELS, "removed": not rows and lesson.status == "ready", "can_skip": (bool(rows) or lesson.status != "ready") and not busy and len(waiting) == len(rows),
+        "next": next((s for s in studio.waiting(db) if s != skill), None), "left": sum(s != skill for s in studio.waiting(db)),
         "message": message, "error": error}, status_code=status_code)
 
 
@@ -218,6 +231,42 @@ def request_lesson(request: Request, topic: str = Form(""), kind: str = Form("")
         return _lessons_page(request, db, error=f"Not started: {e}.", form={"topic": topic, "kind": kind, "brief": brief}, status_code=422)
     _start(db, lesson)
     return RedirectResponse(f"{_LESSONS}/{lesson.skill}", status_code=303)
+
+
+@router.post("/studio", response_class=HTMLResponse)
+def switch_studio(request: Request, on: bool = Form(False), stock: int = Form(10), db: Session = Depends(get_db)):
+    """COURSE-2. The beat task does the rest."""
+    try:
+        studio.start(db, stock) if on else studio.stop(db)
+    except (packages.PackageError, IntegrityError) as e:
+        db.rollback()
+        return _lessons_page(request, db, error=f"Not started: {e if isinstance(e, packages.PackageError) else 'this changed in another tab'}.", status_code=422)
+    return RedirectResponse(_LESSONS, status_code=303)
+
+
+@router.post("/courses", response_class=HTMLResponse)
+def add_course(request: Request, topic: str = Form(""), kind: str = Form(""), brief: str = Form(""), db: Session = Depends(get_db)):
+    try:
+        if kind != "S":  # COURSE-1: who knows a family topic has to see each lesson (TOP-3)
+            raise packages.PackageError("a course is for school topics: make the lessons of a family topic one by one")
+        course = studio.add_course(db, topic, brief)
+    except (packages.PackageError, IntegrityError) as e:
+        db.rollback()
+        return _lessons_page(request, db, error=f"Not added: {e if isinstance(e, packages.PackageError) else 'this changed in another tab'}.",
+                             form={"topic": topic, "kind": kind, "brief": brief}, status_code=422)
+    row = studio.settings_row(db)
+    return _lessons_page(request, db, message=f"Added the course \"{course.name}\". " + (
+        "Its chapters are planned next." if row and row.on else "Press Start above, and its chapters are planned and made."))
+
+
+@router.post("/courses/{course_id}/active", response_class=HTMLResponse)
+def switch_course(course_id: int, on: bool = Form(False), db: Session = Depends(get_db)):
+    course = db.get(LearningCourse, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found")
+    course.active = on
+    db.commit()
+    return RedirectResponse(_LESSONS, status_code=303)
 
 
 @router.get("/lessons/{skill}", response_class=HTMLResponse)
@@ -255,6 +304,15 @@ def retry_lesson(request: Request, skill: str = Depends(_skill), db: Session = D
     return RedirectResponse(f"{_LESSONS}/{skill}", status_code=303)
 
 
+@router.post("/lessons/{skill}/skip", response_class=HTMLResponse)
+def skip_lesson(request: Request, skill: str = Depends(_skill), db: Session = Depends(get_db)):
+    _, page = _on_lesson(request, db, skill, lambda: studio.skip(db, skill))
+    if page:
+        return page
+    following = next(iter(studio.waiting(db)), None)
+    return RedirectResponse(f"{_LESSONS}/{following}" if following else _LESSONS, status_code=303)
+
+
 @router.post("/lessons/{skill}/approve", response_class=HTMLResponse)
 def approve_lesson(request: Request, skill: str = Depends(_skill), shown: str = Form(""), name: str = Form(""), checked_by: str = Form(""),
                    first: bool = Form(False), db: Session = Depends(get_db)):
@@ -274,7 +332,8 @@ def approve_lesson(request: Request, skill: str = Depends(_skill), shown: str = 
         except (LookupError, IndexError):
             db.rollback()  # finished it already, or nothing of it can come next
     return _lesson_page(request, db, skill, message="In use now." + (
-        f" It comes first for {' and '.join(told)}." if told else "") + (
+        f" It comes first for {' and '.join(told)}." if told else
+        " It comes after the chapters before it." if first and courses.of_skill(db, skill) else "") + (
         f" Left out, because it has not passed a check: {', '.join(left_out)}." if left_out else ""))
 
 
