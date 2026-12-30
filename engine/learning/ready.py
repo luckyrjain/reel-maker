@@ -67,8 +67,8 @@ def released_without_teacher(db: Session) -> int:
 
 
 def report(db: Session) -> list[Check]:
-    released = db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(
-        LearningPackage.skill, LearningPackage.family).all()
+    released = sorted(db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(LearningPackage.family),
+                      key=lambda p: packages.skill_order(p.skill))
     return [
         Check("All six skills are complete and released", _content(released)),
         # P0-41. release() already insists on this: here it is read back from what is stored.

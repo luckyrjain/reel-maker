@@ -165,7 +165,7 @@ def _lessons_page(request: Request, db: Session, *, message: str = "", error: st
                  "stuck": s in made and make_lesson.is_stuck(made[s]),
                  "waiting": sum(p.skill == s and p.status != "released" for p in live),
                  "in_use": sum(p.skill == s and p.status == "released" for p in live)}
-                for s in sorted({p.skill for p in live} | {s for s, row in made.items() if row.status != "ready"})]
+                for s in sorted({p.skill for p in live} | {s for s, row in made.items() if row.status != "ready"}, key=packages.skill_order)]
     subjects.sort(key=lambda s: -(made[s["skill"]].id if s["skill"] in made else 0))  # the newest work first
     return templates.TemplateResponse(request, "learning_lessons.html", {
         "subjects": subjects, "suggested": suggestions.suggest(
