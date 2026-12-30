@@ -14,7 +14,7 @@ One parent, one or more children aged 7–9, English, home network, one develope
 | Hand-written lessons and checks | AI generation |
 | Interactive player | MP4 export |
 | Parent and child progress views | Weekly plans, printable reports |
-| Offline educator approval | Reviewer accounts |
+| Offline educator approval, or an AI check for the owner's own child | Reviewer accounts |
 | Two themes plus neutral, teaching scenes only | Custom themes |
 | Export, delete, backup, restore | Import, adult handover |
 | Fixed difficulty | Challenge levels (R41), placement (R44) |
@@ -80,10 +80,10 @@ States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. The o
 3. The teacher replies with the date and the codes approved, or with corrections.
 4. The parent records the teacher's name, qualification, date, codes and the reply text.
 
-- **APP-1** A package can be released only with an educator approval and a parent approval for its exact code.
+- **APP-1** A package can be released only with a parent approval and either an educator approval or an AI check, all for its exact code.
 - **APP-2** The educator must be a different person from the parent. This is a procedure, not something the software can prove, and the screen says so.
 - **APP-3** The parent must open the exact package preview before approving it.
-- **APP-4** AI review never counts as either approval.
+- **APP-4** An AI check can stand in for the educator **for the owner's own child only** (DEC-12). It is stored as `ai_check` with the checker's name, never as an educator or a parent, and every screen says so. The checker answers each question without seeing the key; the app compares the answers with the key itself, and a question answered differently is not approved whatever the checker's verdict. Before anyone else's child uses the content, an educator approval is needed. It can be added after release.
 
 ## 6. Sessions and questions
 
@@ -150,7 +150,7 @@ If no unseen released check exists for the required role, show "Needs new questi
 | `kls_device` | Child, token hash, expiry, revoked at |
 | `kls_pairing_code` | Child, code hash, expiry, used at |
 | `kls_package` | Version code, type, skill, role, family, content JSON, state |
-| `kls_approval` | Version code, role (educator or parent), name, qualification, date, reply |
+| `kls_approval` | Version code, role (educator, ai_check or parent), name, qualification, date, reply |
 | `kls_shown` | Child, package, option order, shown at. Unique per child and family for checks |
 | `kls_event` | Child, sequence, type (`open`, `finish`, `hint`, `answer`, `skip`), package, option, correct, assisted, time |
 
@@ -271,7 +271,7 @@ One check per row, one automated test each unless marked manual.
 | P0-11 | PKG-1 | A package with an unknown field or a missing answer is rejected |
 | P0-12 | PKG-2 | Changing one media byte changes the version code |
 | P0-13 | PKG-4 | Importing a check whose family appears in a lesson is rejected |
-| P0-14 | APP-1 | Release fails if either approval is missing or is for another code |
+| P0-14 | APP-1 | Release fails without the parent, without both an educator and an AI check, or if an approval is for another code |
 | P0-15 | APP-1 | The review pack shows every item and its code, and no child data |
 | P0-16 | SES-9 | A revoked package cannot be opened, answered or streamed |
 | P0-17 | SES-6 | Before answering, no response, page, file name or alt text contains the answer |
@@ -298,7 +298,7 @@ One check per row, one automated test each unless marked manual.
 | P0-38 | BAK-5 | After a restore no device works and no package is served |
 | P0-39 | BAK-7 | Manual: a clean machine is restored from backup, with the time recorded |
 | P0-40 | DATA-4, NET-6 | Recorded outbound traffic during a child session is empty, and the child app's container cannot reach the internet |
-| P0-41 | APP-1 | Manual: every released package has both approvals on file |
+| P0-41 | APP-1 | Manual: every released package has the approvals of APP-1 on file |
 | P0-42 | DASH-D | Manual: the child view shows no failures, percentages or other children |
 | P0-43 | EV-9 | G01 with axle and ramp correct but wheel never correct stays below Independent |
 
@@ -317,6 +317,7 @@ Besides the automated tests, `tests/learning_stack.py` runs on GitHub for every 
 | DEC-7 | Where the spare child keys are kept | The parent chooses when downloading the key: a USB stick or a password manager. Owner to say which |
 | DEC-9 | A new sitting starts after 30 minutes with no activity | Proposed, owner to confirm |
 | DEC-10 | The details in section 8 | Proposed, owner to confirm |
+| DEC-12 | An AI check plus the parent may release content for the owner's own child, without waiting for the educator | Owner, 30 December 2026 |
 | DEC-11 | Computer voice from the Edge browser, for use at home during the pilot only (section 13) | Owner chose the voice on 28 December 2026; limits proposed |
 | DEC-12 | The second theme waits until after the pilot. The pilot starts with the neutral theme only | Proposed, owner to confirm |
 | DEC-8 | Data-protection position before anyone outside the family uses it | Open, needs counsel |

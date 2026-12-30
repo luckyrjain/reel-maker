@@ -26,7 +26,10 @@ MAX_UNPACKED_BYTES = 100 * 1024 * 1024
 MAX_BUNDLE_FILES = 500
 SHORT_CODE_LENGTH = 12
 
-ROLES = ("educator", "parent")
+# Who can vouch for the content before the parent does (APP-1, APP-4). An AI check is recorded as an AI
+# check and never as a teacher, so what was released on it alone can always be told apart.
+REVIEWERS = ("educator", "ai_check")
+MAX_REPORT_BYTES = 2 * 1024 * 1024
 # Only "content_error" invalidates evidence (EV-5); B5 reads the stored reason.
 REVOKE_REASONS = {"content_error": "The content or answer is wrong", "rights": "Rights or licence problem",
                   "other": "Another reason"}
@@ -250,8 +253,15 @@ def _clean(value: str, name: str, limit: int) -> str:
     return value
 
 
+def may_be_released(roles) -> bool:
+    """APP-1: the parent, and before that a teacher or an AI check."""
+    return "parent" in roles and any(r in roles for r in REVIEWERS)
+
+
 def _approve(db: Session, package: LearningPackage, **fields) -> None:
-    if package.status != "draft":
+    # A teacher may still look at something that is already in use on an AI check.
+    late = fields["role"] == "educator" and package.status in ("approved", "released")
+    if package.status != "draft" and not late:
         raise PackageError(f"{short_code(package.code)} is {package.status}, not a draft")
     existing = approvals(db, package.code)
     if fields["role"] in existing:
@@ -260,7 +270,7 @@ def _approve(db: Session, package: LearningPackage, **fields) -> None:
         if " ".join(other.name.split()).casefold() == " ".join(fields["name"].split()).casefold():
             raise PackageError("the educator and the parent must be different people")  # APP-2
     db.add(LearningApproval(package_code=package.code, **fields))
-    if set(existing) | {fields["role"]} == set(ROLES):
+    if package.status == "draft" and may_be_released({*existing, fields["role"]}):
         transition(package, "approved", PACKAGE_TRANSITIONS)
 
 
@@ -288,6 +298,54 @@ def approve_as_educator(db: Session, codes: list[str], *, name: str, qualificati
     db.commit()
 
 
+def record_ai_check(db: Session, data: bytes) -> tuple[int, list[str], int]:
+    """Record an AI checker's report (APP-4). Returns (recorded, what did not pass, skipped).
+
+    The checker says which option it chose for each question without being shown the key. The app
+    compares that with the key itself, so a question it got wrong cannot pass, whatever its verdict."""
+    try:
+        if len(data) > MAX_REPORT_BYTES:
+            raise ValueError
+        report = json.loads(data.decode("utf-8"))
+        json.dumps(report, ensure_ascii=False).encode("utf-8")  # half a character cannot be stored, and neither
+        if b"\\u0000" in data:                                  # can this one: refuse them here
+            raise ValueError
+        checker, on, items = report["checker"], date.fromisoformat(report["checked_on"]), report["items"]
+        if report["report"] != "ai-check-1" or not isinstance(checker, str) or not isinstance(items, list):
+            raise ValueError
+        rows = {}
+        for item in items:
+            code, verdict, chosen, notes = item["code"], item["verdict"], item.get("answer"), item.get("notes", "")
+            if verdict not in ("ok", "fix") or code in rows or not isinstance(notes, str):
+                raise ValueError
+            rows[code] = verdict, chosen, notes.strip()[:5000]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
+        raise PackageError("this is not a readable AI check report") from e
+    checker = _clean(checker, "The checker's name", 150)
+    if on > clock.today():
+        raise PackageError("the date of the check is in the future")
+
+    done, problems, skipped = 0, [], 0
+    for package in in_order(db):
+        if package.code not in rows:
+            continue
+        verdict, chosen, notes = rows.pop(package.code)
+        package = get_package(db, package.code, lock=True)
+        if package.status != "draft" or "ai_check" in approvals(db, package.code):
+            skipped += 1
+            continue
+        name = f"{package.skill} {package.family or 'lesson'}"
+        if package.type == "CHECK" and chosen != package.content["correct_option_id"]:
+            problems.append(f"{name}: the checker chose another answer. {notes}".strip())
+        elif verdict != "ok":
+            problems.append(f"{name}: {notes or 'no reason given'}")
+        else:
+            _approve(db, package, role="ai_check", name=f"AI: {checker}", approved_on=on, reply=notes or None)
+            done += 1
+    db.commit()
+    return done, problems, skipped + len(rows)
+
+
 def approve_as_parent(db: Session, code: str, *, name: str) -> None:
     package = get_package(db, code, lock=True)
     if package.previewed_at is None:
@@ -311,8 +369,8 @@ def waiting_for_parent(db: Session, *, after: str = "") -> list[str]:
 
 def release(db: Session, code: str) -> None:
     package = get_package(db, code, lock=True)
-    if set(approvals(db, code)) != set(ROLES):  # APP-1, checked again and not inferred from the status
-        raise PackageError("release needs both the educator's and the parent's approval of this version")
+    if not may_be_released(approvals(db, code)):  # APP-1, checked again and not inferred from the status
+        raise PackageError("release needs a teacher's approval or an AI check, and the parent's approval, of this version")
     if package.status != "approved":
         raise PackageError(f"this package is {package.status}")
     for item in media_items(package.content):

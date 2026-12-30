@@ -431,13 +431,14 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 | `POST /api/learning/packages` | Import a zip (`packages/*.json`, `media/*`), all or nothing |
 | `GET /api/learning/packages/{code}` | Preview; also records that the parent opened it |
 | `POST /api/learning/packages/{code}/approvals` | Parent approval (`name`), then on to the next item to check |
-| `POST /api/learning/packages/{code}/release` | Release; needs both approvals of this exact version |
-| `POST /api/learning/releases` | Release every item that has both approvals; lists the ones it could not |
+| `POST /api/learning/packages/{code}/release` | Release; needs the parent's approval of this exact version, and a teacher's approval or an AI check |
+| `POST /api/learning/releases` | Release every approved item; lists the ones it could not |
 | `GET /api/learning/ready` | What the app can check before the trial, and what it cannot |
 | `POST /api/learning/packages/{code}/revoke` | Final (`reason`: `content_error`, `rights`, `other`) |
 | `POST /api/learning/educator-approvals` | Record a teacher's reply for `codes`; it must quote the pack code or every item code |
+| `POST /api/learning/ai-checks` | Import an AI checker's report (`report`, JSON). Records `ai_check` for each item that passed; lists the rest |
 | `POST /api/learning/review-packs` | Download one self-contained HTML page for the teacher |
-| `GET /api/learning/media/{sha256}` | Preview one media file |
+| `GET /api/learning/media/{sha256}` | Preview one media file; answers `Range` requests |
 | `GET, POST /api/learning/children` | List children and devices, add a child (`alias`, `confirmed`) |
 | `POST /api/learning/children/{id}/status` | `active` or `paused`; a paused child's devices stop working at once |
 | `POST /api/learning/children/{id}/pairing-code` | Shows a one-use, 10-minute code; only its hash is stored |

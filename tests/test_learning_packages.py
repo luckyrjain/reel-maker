@@ -254,7 +254,7 @@ def test_every_part_has_audio_still_rejects_no_audio_or_video():
 def test_release_needs_both_approvals(db_session, teacher, parent):
     code = add(db_session)
     approve(db_session, code, teacher, parent)
-    with pytest.raises(P.PackageError, match="both"):
+    with pytest.raises(P.PackageError, match="release needs"):
         P.release(db_session, code)
     assert P.get_package(db_session, code).status == "draft"
 
@@ -263,7 +263,7 @@ def test_release_needs_approvals_even_if_the_status_says_approved(db_session):
     code = add(db_session)
     P.get_package(db_session, code).status = "approved"
     db_session.commit()
-    with pytest.raises(P.PackageError, match="both"):
+    with pytest.raises(P.PackageError, match="release needs"):
         P.release(db_session, code)
 
 
@@ -448,3 +448,111 @@ def test_the_review_pack_is_complete_and_self_contained(client, db_session):
     assert "data:image/svg+xml;base64," in r.text
     assert not re.findall(r'(?:src|href)="(?!data:)', r.text)
     assert client.post("/api/learning/review-packs").status_code == 422
+
+
+# --- parts of a file, which iPhones and iPads need to play a video ------------------------------------
+
+@pytest.mark.parametrize("asked,status,body,where", [
+    ("bytes=0-1", 206, MP4_BYTES[:2], "0-1"), ("bytes=4-", 206, MP4_BYTES[4:], f"4-{len(MP4_BYTES) - 1}"),
+    ("bytes=-3", 206, MP4_BYTES[-3:], f"{len(MP4_BYTES) - 3}-{len(MP4_BYTES) - 1}"),
+    ("bytes=0-99999", 206, MP4_BYTES, f"0-{len(MP4_BYTES) - 1}"), ("bytes=-99999", 206, MP4_BYTES, f"0-{len(MP4_BYTES) - 1}"),
+    (f"bytes={len(MP4_BYTES)}-", 416, b"", "*"), ("bytes=-0", 416, b"", "*"),
+    (None, 200, MP4_BYTES, None), ("bytes=5-2", 200, MP4_BYTES, None), ("bytes=-", 200, MP4_BYTES, None),
+    ("bytes=0-1,3-4", 200, MP4_BYTES, None), ("lines=0-1", 200, MP4_BYTES, None), ("bytes=" + "9" * 5000 + "-", 200, MP4_BYTES, None),
+])
+def test_part_of_a_media_file(client, asked, status, body, where):
+    sha = video(MP4_BYTES)["sha256"]
+    P.store_media(sha, MP4_BYTES)
+    r = client.get(f"/api/learning/media/{sha}", headers={"Range": asked} if asked else {})
+    assert (r.status_code, r.content) == (status, body) and r.headers["accept-ranges"] == "bytes"
+    assert r.headers.get("content-range") == (where and f"bytes {where}/{len(MP4_BYTES)}")
+    assert "sandbox" in r.headers["content-security-policy"]
+
+
+def test_a_part_is_not_sent_for_a_condition_the_app_cannot_check(client):
+    sha = video(MP4_BYTES)["sha256"]
+    P.store_media(sha, MP4_BYTES)
+    r = client.get(f"/api/learning/media/{sha}", headers={"Range": "bytes=0-1", "If-Range": '"old"'})
+    assert r.status_code == 200 and r.content == MP4_BYTES
+
+
+def test_the_parent_sees_the_video_before_approving_it(client, db_session):
+    content = lesson(scenes=[{"scene_id": "s1", "kind": "teach", "text": "Watch.", "narration": "Watch.", "media": [video(MP4_BYTES)]}])
+    P.import_bundle(db_session, bundle(content, media=(MP4_BYTES,)))
+    text = client.get(f"{URL}/{P.version_code(content)}").text
+    assert re.search(rf'<video [^>]*src="/api/learning/media/{video(MP4_BYTES)["sha256"]}"', text) and "<audio" not in text
+
+
+# --- the AI check (APP-4) ------------------------------------------------------------------------------
+
+def ai_report(*items, **changes):
+    return json.dumps({"report": "ai-check-1", "checker": "Test model", "checked_on": clock.today().isoformat(),
+                       "items": list(items)} | changes).encode()
+
+
+def ok(code, answer="o2", **changes):
+    return {"code": code, "verdict": "ok", "answer": answer, "notes": ""} | changes
+
+
+def test_an_ai_check_and_the_parent_can_release_and_it_is_never_a_teacher(client, db_session):
+    code = add(db_session)
+    r = client.post("/api/learning/ai-checks", files={"report": ("r.json", ai_report(ok(code, notes="Look at the hint.")))})
+    assert r.status_code == 200 and "Recorded the AI check of 1." in r.text and "AI, with a note" in r.text
+    given = P.approvals(db_session, code)
+    assert set(given) == {"ai_check"} and given["ai_check"].name == "AI: Test model" and given["ai_check"].qualification is None
+    with pytest.raises(P.PackageError, match="release needs"):  # the AI alone is not enough
+        P.release(db_session, code)
+    db_session.rollback()
+    page = client.get(f"{URL}/{code}").text
+    assert "AI check, not a teacher: AI: Test model" in page and "Teacher: not yet" in page and "Look at the hint." in page
+    approve(db_session, code, teacher=False)
+    P.release(db_session, code)
+    assert "1 released item went out on an AI check, without a teacher" in client.get("/api/learning/ready").text
+    approve(db_session, code, parent=False)  # a teacher can still look at it later
+    assert set(P.approvals(db_session, code)) == {"ai_check", "educator", "parent"}
+    assert P.get_package(db_session, code).status == "released"
+    assert "without a teacher" not in client.get("/api/learning/ready").text
+
+
+@pytest.mark.parametrize("item,message", [
+    ({"answer": "o1"}, "chose another answer"), ({"answer": None}, "chose another answer"),
+    ({"verdict": "fix", "notes": "Two answers are right."}, "Two answers are right."), ({"verdict": "fix"}, "no reason given"),
+])
+def test_an_item_that_did_not_pass_gets_no_approval(client, db_session, item, message):
+    good, bad = add(db_session), add(db_session, check("M03-F02"))
+    r = client.post("/api/learning/ai-checks", files={"report": ("r.json", ai_report(ok(good), ok(bad) | item))})
+    assert "Recorded the AI check of 1." in r.text and "M03 M03-F02: " in r.text and message in r.text
+    assert "ai_check" in P.approvals(db_session, good) and not P.approvals(db_session, bad)
+
+
+def test_an_ai_check_applies_once_and_only_to_the_exact_version(db_session):
+    old, new = add(db_session), add(db_session, check(hint="Better hint."))
+    assert P.record_ai_check(db_session, ai_report(ok(old), ok("0" * 64))) == (1, [], 1)
+    assert not P.approvals(db_session, new)
+    assert P.record_ai_check(db_session, ai_report(ok(old))) == (0, [], 1)
+    a_lesson = add(db_session, lesson())
+    assert P.record_ai_check(db_session, ai_report(ok(a_lesson, answer=None)))[0] == 1
+    P.revoke(db_session, new, reason="other")
+    assert P.record_ai_check(db_session, ai_report(ok(new))) == (0, [], 1)
+
+
+@pytest.mark.parametrize("data", [
+    b"", b"\xff", b"[]", b"{}", b"[" * 100_000, ai_report(report="other"), ai_report(items={}), ai_report(items=[1]),
+    ai_report(checker=5), ai_report(checker=" "), ai_report(checked_on="soon"), ai_report(checked_on="2999-01-01"),
+    ai_report(ok("a", verdict="fine")), ai_report(ok("a", notes=None)), ai_report(ok("a"), ok("a")), ai_report(ok(["a"])),
+    ai_report(ok("a", notes="\0")), ai_report(ok("a", notes="\ud800")),
+    ai_report(ok("a")) + b" " * P.MAX_REPORT_BYTES,
+])
+def test_a_bad_report_records_nothing(client, db_session, data):
+    add(db_session)
+    r = client.post("/api/learning/ai-checks", files={"report": ("r.json", data)})
+    assert r.status_code == 422 and "Nothing was recorded" in r.text
+    assert db_session.query(LearningApproval).count() == 0
+
+
+def test_a_parent_cannot_pose_as_the_teacher_later(db_session):
+    code = add(db_session)
+    P.record_ai_check(db_session, ai_report(ok(code)))
+    approve(db_session, code, teacher=False)
+    with pytest.raises(P.PackageError, match="different people"):
+        P.approve_as_educator(db_session, [code], **{"reply": code} | TEACHER | {"name": "a. parent"})

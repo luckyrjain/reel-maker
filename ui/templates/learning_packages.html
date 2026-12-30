@@ -38,6 +38,14 @@
     </table>
     {% endif %}
 
+    {% if packages %}
+    <form method="post" action="/api/learning/ai-checks" enctype="multipart/form-data" style="margin-bottom:28px;">
+        <label>Import an AI check report (.json) <input type="file" name="report" accept=".json" required></label>
+        <p class="form-hint">An AI check can stand in for the teacher for your own child. It is shown as an AI check everywhere, and you still approve every item yourself. Get a teacher's approval before anyone else's child uses this.</p>
+        <button type="submit">Record the AI check</button>
+    </form>
+    {% endif %}
+
     {% if to_check %}<p style="margin-bottom:16px;"><a href="/api/learning/packages/{{ to_check }}">Check and approve the items one by one</a></p>{% endif %}
     {% if approved %}
     <form method="post" action="/api/learning/releases" style="margin-bottom:28px;">
@@ -47,16 +55,16 @@
     {% if packages %}
     <form method="post" action="/api/learning/review-packs">
         <table class="reel-list">
-            <thead><tr><th>Pick</th><th>Code</th><th>Skill</th><th>What</th><th>Status</th><th>Teacher</th><th>Parent</th></tr></thead>
+            <thead><tr><th>Pick</th><th>Code</th><th>Skill</th><th>What</th><th>Status</th><th>Checked by</th><th>Parent</th></tr></thead>
             <tbody>
             {% for p, approved in packages %}
             <tr>
-                <td><input type="checkbox" name="codes" value="{{ p.code }}" aria-label="Pick {{ p.code|short_code }}" style="width:auto;"{% if p.status == "draft" and "educator" not in approved %} checked{% endif %}></td>
+                <td><input type="checkbox" name="codes" value="{{ p.code }}" aria-label="Pick {{ p.code|short_code }}" style="width:auto;"{% if p.status != "revoked" and "educator" not in approved %} checked{% endif %}></td>
                 <td class="mono"><a href="/api/learning/packages/{{ p.code }}">{{ p.code|short_code }}</a></td>
                 <td>{{ p.skill }}</td>
                 <td>{% if p.type == "LESSON" %}Lesson, {{ p.theme }}{% else %}{{ p.family }}, {{ p.role|lower }}: {{ p.content.prompt|truncate(60) }}{% endif %}</td>
                 <td>{{ p.status }}</td>
-                <td>{{ "yes" if "educator" in approved else "no" }}</td>
+                <td>{{ "teacher" if "educator" in approved else "AI" if "ai_check" in approved else "no one" }}{% if approved.ai_check and approved.ai_check.reply %}, with a note{% endif %}</td>
                 <td>{{ "yes" if "parent" in approved else "no" }}</td>
             </tr>
             {% endfor %}

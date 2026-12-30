@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from api.config import settings
 from api.db import get_db
+from api.learning_media import media_response
 from api.models import Cut, CutStatus, LearningApproval, LearningChild, LearningPackage
 from engine.learning import backup, children, clock, evidence, packages, play, ready
 from engine.learning import from_cut as from_cut_module
@@ -138,7 +139,8 @@ def release_everything_approved(request: Request, db: Session = Depends(get_db))
 
 @router.get("/ready", response_class=HTMLResponse)
 def ready_for_the_trial(request: Request, db: Session = Depends(get_db)):
-    return templates.TemplateResponse(request, "learning_ready.html", {"checks": ready.report(db)})
+    return templates.TemplateResponse(request, "learning_ready.html", {
+        "checks": ready.report(db), "without_teacher": ready.released_without_teacher(db)})
 
 
 @router.post("/educator-approvals", response_class=HTMLResponse)
@@ -157,6 +159,18 @@ def record_educator_approval(
         message = str(e) if not isinstance(e, IntegrityError) else "this changed in another tab: check and retry"
         return _list_page(request, db, error=f"Nothing was recorded. {message}", status_code=409)
     return _list_page(request, db, message=f"Recorded the teacher's approval of {len(set(codes))}.")
+
+
+@router.post("/ai-checks", response_class=HTMLResponse)
+def record_ai_check(request: Request, report: UploadFile = File(...), db: Session = Depends(get_db)):
+    try:
+        done, problems, skipped = packages.record_ai_check(db, report.file.read(packages.MAX_REPORT_BYTES + 1))
+    except (packages.PackageError, IntegrityError) as e:
+        db.rollback()
+        message = str(e) if isinstance(e, packages.PackageError) else "this changed in another tab: check and retry"
+        return _list_page(request, db, error=f"Nothing was recorded. {message}", status_code=422)
+    message = f"Recorded the AI check of {done}." + (f" Skipped {skipped}: not imported here, or already dealt with." if skipped else "")
+    return _list_page(request, db, message=message, error=f"Not passed: {' '.join(problems)}" if problems else "")
 
 
 @router.post("/review-packs")
@@ -181,13 +195,12 @@ def export_review_pack(request: Request, codes: list[str] = Form(default=[]), db
 
 
 @router.get("/media/{sha256}")
-def preview_media(sha256: str):
+def preview_media(sha256: str, request: Request):
     try:
         data = packages.read_media(sha256)
     except packages.PackageError:
         raise HTTPException(status_code=404, detail="Media not found")
-    return Response(data, media_type=packages.media_type(data), headers={
-        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+    return media_response(request, data)
 
 
 # --- children and devices ----------------------------------------------------------------

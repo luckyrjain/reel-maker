@@ -4,6 +4,8 @@
 {% for m in items %}
 {% if m.kind == "image" %}<img src="{{ src(m.sha256) }}" alt="{{ m.alt }}" style="max-width:100%;max-height:{{ max_height }}px;display:block;margin:6px auto;">
 <p class="form-hint" style="margin:0;">Picture description: {{ m.alt }} · Rights: {{ m.rights }}</p>
+{% elif m.kind == "video" %}<video controls playsinline preload="metadata" src="{{ src(m.sha256) }}" style="max-width:100%;display:block;margin:6px auto;background:#000;"></video>
+<p class="form-hint" style="margin:0;">Video: {{ m.alt }} · Rights: {{ m.rights }}</p>
 {% else %}<audio controls src="{{ src(m.sha256) }}"></audio><p class="form-hint" style="margin:0;">Recording: {{ m.alt }} · Rights: {{ m.rights }}</p>{% endif %}
 {% endfor %}
 {% endmacro %}
