@@ -17,8 +17,8 @@ jobs:
           cache: pip
           cache-dependency-path: constraints.txt
 
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install ffmpeg and the fonts of the lesson videos
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-sil-andika fonts-noto-color-emoji
 
       - name: Install dependencies
         run: |

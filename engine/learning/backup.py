@@ -28,7 +28,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api.config import settings
-from api.models import Base, LearningApproval, LearningChild, LearningDevice, LearningEvent, LearningPackage, \
+from api.models import Base, LearningApproval, LearningChild, LearningDevice, LearningEvent, LearningLesson, LearningPackage, \
     LearningPairingCode, LearningShown
 from api.state import CHILD_TRANSITIONS, PACKAGE_TRANSITIONS, transition
 from engine.learning import clock, packages, play
@@ -337,10 +337,11 @@ def restore(db: Session, folder: Path) -> tuple[int, list[str]]:
     _, keys = _folders()
     if not _NAME.fullmatch(folder.name) or not (folder / SHARED).is_file():
         raise BackupError("This is not a finished backup folder.")
-    if any(db.execute(select(table).limit(1)).first() for table in _TABLES):
+    if any(db.execute(select(table).limit(1)).first() for table in _TABLES if table.name != LearningLesson.__tablename__):
         raise BackupError("This database already holds learning data. Restore only into an empty one.")
     unread, restored = [], 0
     try:
+        db.execute(delete(LearningLesson))  # requests made here have nothing to do with what comes back
         with zipfile.ZipFile(folder / SHARED) as shared:
             tables = _payload(shared.read("shared.json"))
             for row in tables[LearningPackage.__tablename__]:

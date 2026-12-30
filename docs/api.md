@@ -427,6 +427,12 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 
 | Endpoint | Does |
 |---|---|
+| `GET /api/learning/lessons` | Lessons, and a form to make one |
+| `POST /api/learning/lessons` | Make a lesson (`topic`, `kind` `S` or `T`, `brief`) in the background |
+| `GET /api/learning/lessons/{skill}` | Everything of one lesson on one page; records that the parent opened each item |
+| `POST /api/learning/lessons/{skill}/approve` | Approve and release what the page showed (`shown`, `name`, `checked_by` for a family topic, `first`). 409 if it changed since |
+| `POST /api/learning/lessons/{skill}/change` | A new version with a `note`; not for a lesson in use |
+| `POST /api/learning/lessons/{skill}/retry` | Start a failed or cut-off run again |
 | `GET /api/learning/packages` | List packages with status and approvals |
 | `POST /api/learning/packages` | Import a zip (`packages/*.json`, `media/*`), all or nothing |
 | `GET /api/learning/packages/{code}` | Preview; also records that the parent opened it |

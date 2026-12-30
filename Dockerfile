@@ -9,7 +9,9 @@ FROM python:3.12-slim
 # optional [captions] extra is installed, by Whisper transcription too — not a Python
 # dependency, must come from the OS package manager. Matches .github/workflows/ci.yml's
 # own ffmpeg install exactly, so what passes CI is what this image runs.
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+#
+# fonts-*: the letters and the drawings of the lesson videos (engine/learning/lesson_video.py).
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-sil-andika fonts-dejavu-core fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

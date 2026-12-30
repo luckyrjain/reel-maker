@@ -10,6 +10,7 @@
 <main style="max-width:900px;">
     <div class="page-nav"><a href="/" class="back" style="margin-bottom:0;">← New reel</a> · <a href="/api/learning/children">Children and devices</a> · <a href="/api/learning/ready">Ready for the trial?</a></div>
     <h1>Learning content</h1>
+    <p style="margin-bottom:16px;">Every single item, for a teacher or for a closer look. To make a lesson, or to approve one in one go, open <a href="/api/learning/lessons">Lessons</a>.</p>
     {% if message %}<p role="status" style="background:#dcfce7;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ message }}</p>{% endif %}
     {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ error }}</p>{% endif %}
 
@@ -59,7 +60,7 @@
             <tbody>
             {% for p, approved in packages %}
             <tr>
-                <td><input type="checkbox" name="codes" value="{{ p.code }}" aria-label="Pick {{ p.code|short_code }}" style="width:auto;"{% if p.status != "revoked" and "educator" not in approved and p.code not in older and not p.content.topic %} checked{% endif %}></td>
+                <td><input type="checkbox" name="codes" value="{{ p.code }}" aria-label="Pick {{ p.code|short_code }}" style="width:auto;"{% if p.status != "revoked" and "educator" not in approved and p.code not in older and p.skill[0] != "T" %} checked{% endif %}></td>
                 <td class="mono"><a href="/api/learning/packages/{{ p.code }}">{{ p.code|short_code }}</a></td>
                 <td>{{ p.skill }}{% if p.content.topic %}, {{ p.content.topic }}{% endif %}</td>
                 <td>{% if p.type == "LESSON" %}Lesson, {{ p.theme }}{% else %}{{ p.family }}, {{ p.role|lower }}: {{ p.content.prompt|truncate(60) }}{% endif %}</td>

@@ -4,7 +4,8 @@ Thin HTTP glue over engine/learning/packages.py, children.py, play.py and backup
 separate process (docs/specs/2026-12-learning-p0-build-spec.md, section 2).
 """
 import base64
-from datetime import date
+import re
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -15,15 +16,18 @@ from sqlalchemy.orm import Session
 from api.config import settings
 from api.db import get_db
 from api.learning_media import media_response
-from api.models import Cut, CutStatus, LearningApproval, LearningChild, LearningPackage
+from api.models import Cut, CutStatus, LearningApproval, LearningChild, LearningLesson, LearningPackage
 from engine.learning import backup, children, clock, evidence, packages, play, ready
 from engine.learning import from_cut as from_cut_module
+from engine.learning import make_lesson, suggestions
+from worker.tasks.learning_lesson import make_lesson as make_lesson_task
 
 router = APIRouter(prefix="/learning")
 templates = Jinja2Templates(directory="ui/templates")
 templates.env.filters["short_code"] = packages.short_code
 
 _LIST = "/api/learning/packages"
+_LESSONS = "/api/learning/lessons"
 
 
 def _list_page(request: Request, db: Session, *, message: str = "", error: str = "", status_code: int = 200):
@@ -142,6 +146,136 @@ def release_everything_approved(request: Request, db: Session = Depends(get_db))
             problems.append(f"{packages.short_code(code)}: {e}.")
     return _list_page(request, db, message=f"Released {done}." + (f" Left out {len(older)}: there is a later version." if older else ""),
                       error=f"Not released: {' '.join(problems)}" if problems else "", status_code=409 if problems else 200)
+
+
+# --- making lessons, and one page to approve each --------------------------------------------------
+
+def _skill(skill: str) -> str:
+    if not re.fullmatch(r"[A-Z][0-9]{2,3}", skill):
+        raise HTTPException(status_code=404, detail="Lesson not found")
+    return skill
+
+
+def _lessons_page(request: Request, db: Session, *, message: str = "", error: str = "", form: dict | None = None, status_code: int = 200):
+    rows, names = packages.in_order(db), play.skill_names(db)
+    older = packages.older_versions(rows)
+    live = [p for p in rows if p.status == "released" or (p.status != "revoked" and p.code not in older)]  # as packages.of_skill
+    made = {row.skill: row for row in db.query(LearningLesson).order_by(LearningLesson.id)}  # the last one of each
+    subjects = [{"skill": s, "name": names.get(s) or made[s].topic, "lesson": made.get(s),
+                 "stuck": s in made and make_lesson.is_stuck(made[s]),
+                 "waiting": sum(p.skill == s and p.status != "released" for p in live),
+                 "in_use": sum(p.skill == s and p.status == "released" for p in live)}
+                for s in sorted({p.skill for p in live} | {s for s, row in made.items() if row.status != "ready"}, key=packages.skill_order)]
+    subjects.sort(key=lambda s: -(made[s["skill"]].id if s["skill"] in made else 0))  # the newest work first
+    return templates.TemplateResponse(request, "learning_lessons.html", {
+        "subjects": subjects, "suggested": suggestions.suggest(
+            {s["skill"]: s["name"] for s in subjects}, {s["skill"] for s in subjects if s["waiting"] or s["in_use"]}), "kinds": make_lesson.KINDS, "form": form or {}, "message": message, "error": error,
+    }, status_code=status_code)
+
+
+def _lesson_page(request: Request, db: Session, skill: str, *, error: str = "", status_code: int = 200, message: str = "", note: str = ""):
+    rows, lesson = packages.of_skill(db, skill), make_lesson.latest(db, skill)
+    if not rows and lesson is None:
+        raise HTTPException(status_code=404, detail="Lesson not found")
+    busy = lesson is not None and lesson.status in ("queued", "working") and not make_lesson.is_stuck(lesson)
+    if not busy:
+        for p in rows:
+            packages.record_preview(db, p.code)  # APP-3: the page shows each of them in full
+    items = [(p, packages.approvals(db, p.code)) for p in rows]
+    waiting = [p for p in rows if p.status != "released"]
+    return templates.TemplateResponse(request, "learning_lesson.html", {
+        "skill": skill, "name": play.name_of(rows[0]) if rows else lesson.topic, "items": items, "lesson": lesson, "busy": busy,
+        "stuck": lesson is not None and make_lesson.is_stuck(lesson), "waiting": len(waiting),
+        "shown": packages.pack_code([p.code for p in rows]), "parent_name": _last_parent_name(db),
+        "ask_who_checked": any(packages.needs_someone_who_knows(db, p) for p in waiting),
+        "in_use": len(waiting) < len(rows), "note": note, "waits_long": busy and lesson.status == "queued" and (
+            clock.now() - clock.aware(lesson.updated_at) > timedelta(minutes=2)),
+        "can_change": lesson is not None and not busy and not make_lesson.is_stuck(lesson) and len(waiting) == len(rows) and bool(rows),
+        "message": message, "error": error}, status_code=status_code)
+
+
+def _start(db: Session, lesson: LearningLesson) -> None:
+    lesson_id = lesson.id  # read before anything can go wrong with the session
+    try:
+        make_lesson_task.delay(lesson_id)
+    except Exception:
+        lesson.status, lesson.step = "failed", "Stopped"
+        lesson.error = "The background worker could not be reached. Check that all containers run: docker compose up -d"
+        db.commit()
+
+
+@router.get("/lessons", response_class=HTMLResponse)
+def list_lessons(request: Request, db: Session = Depends(get_db)):
+    return _lessons_page(request, db)
+
+
+@router.post("/lessons", response_class=HTMLResponse)
+def request_lesson(request: Request, topic: str = Form(""), kind: str = Form(""), brief: str = Form(""), db: Session = Depends(get_db)):
+    try:
+        lesson = make_lesson.request(db, topic=topic, kind=kind, brief=brief)
+    except packages.PackageError as e:
+        db.rollback()
+        return _lessons_page(request, db, error=f"Not started: {e}.", form={"topic": topic, "kind": kind, "brief": brief}, status_code=422)
+    _start(db, lesson)
+    return RedirectResponse(f"{_LESSONS}/{lesson.skill}", status_code=303)
+
+
+@router.get("/lessons/{skill}", response_class=HTMLResponse)
+def show_lesson(request: Request, skill: str = Depends(_skill), db: Session = Depends(get_db)):
+    return _lesson_page(request, db, skill)
+
+
+def _on_lesson(request: Request, db: Session, skill: str, action, note: str = ""):
+    """Runs `action`; a refusal is shown on the lesson's page. Returns its result, or the page."""
+    try:
+        return action(), None
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Lesson not found")
+    except (packages.PackageError, IntegrityError) as e:
+        db.rollback()
+        text = str(e) if isinstance(e, packages.PackageError) else "this changed in another tab"
+        return None, _lesson_page(request, db, skill, error=f"{text[0].upper()}{text[1:].rstrip('.')}.", status_code=409, note=note)
+
+
+@router.post("/lessons/{skill}/change", response_class=HTMLResponse)
+def change_lesson(request: Request, skill: str = Depends(_skill), note: str = Form(""), db: Session = Depends(get_db)):
+    lesson, page = _on_lesson(request, db, skill, lambda: make_lesson.change(db, skill, note), note)
+    if page:
+        return page
+    _start(db, lesson)
+    return RedirectResponse(f"{_LESSONS}/{skill}", status_code=303)
+
+
+@router.post("/lessons/{skill}/retry", response_class=HTMLResponse)
+def retry_lesson(request: Request, skill: str = Depends(_skill), db: Session = Depends(get_db)):
+    lesson, page = _on_lesson(request, db, skill, lambda: make_lesson.retry(db, skill))
+    if page:
+        return page
+    _start(db, lesson)
+    return RedirectResponse(f"{_LESSONS}/{skill}", status_code=303)
+
+
+@router.post("/lessons/{skill}/approve", response_class=HTMLResponse)
+def approve_lesson(request: Request, skill: str = Depends(_skill), shown: str = Form(""), name: str = Form(""), checked_by: str = Form(""),
+                   first: bool = Form(False), db: Session = Depends(get_db)):
+    lesson = make_lesson.latest(db, skill)
+    if lesson is not None and lesson.status in ("queued", "working") and not make_lesson.is_stuck(lesson):
+        return _lesson_page(request, db, skill, error="A new version is being made: wait for it, then approve that one.", status_code=409)
+    left_out, page = _on_lesson(request, db, skill, lambda: packages.approve_and_release(
+        db, skill, shown=shown, name=name, checked_by=checked_by))
+    if page:
+        return page
+    told = []
+    for child in db.query(LearningChild).filter(LearningChild.status == "active").order_by(LearningChild.id).all() if first else []:
+        try:
+            offers = [o.package.code for o in play.plan(db, child).offers if o.package.skill == skill]
+            play.pick_next(db, child.id, offers[0])
+            told.append(child.alias)
+        except (LookupError, IndexError):
+            db.rollback()  # finished it already, or nothing of it can come next
+    return _lesson_page(request, db, skill, message="In use now." + (
+        f" It comes first for {' and '.join(told)}." if told else "") + (
+        f" Left out, because it has not passed a check: {', '.join(left_out)}." if left_out else ""))
 
 
 @router.get("/ready", response_class=HTMLResponse)
@@ -291,7 +425,7 @@ def progress(child_id: int, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Not found")
     plan, answers, names = play.plan(db, child), play.answers(db, child), play.skill_names(db)
     skills = []
-    for name in sorted(plan.released | answers.keys()):
+    for name in sorted(plan.released | answers.keys(), key=packages.skill_order):
         state, rows = plan.skills[name], answers.get(name, [])
         skills.append({
             "id": name, "name": names[name], "stage": _STAGE_LABELS.get(state.stage, state.stage),

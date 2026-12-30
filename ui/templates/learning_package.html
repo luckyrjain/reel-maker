@@ -22,7 +22,7 @@
 
     <h2 style="font-size:1.1rem;">Approvals</h2>
     <ul style="padding-left:20px;margin-bottom:16px;">
-        {% for role, title in (("ai_check", "AI check, not a teacher"), ("educator", "Teacher"), ("elder", "Knows this topic"), ("parent", "Parent")) if role != "elder" or package.content.topic %}
+        {% for role, title in (("ai_check", "AI check, not a teacher"), ("educator", "Teacher"), ("elder", "Knows this topic"), ("parent", "Parent")) if role != "elder" or package.skill[0] == "T" %}
         <li>{{ title }}: {% if role in approvals %}{{ approvals[role].name }}{% if approvals[role].qualification %} ({{ approvals[role].qualification }}){% endif %}, {{ approvals[role].approved_on }}{% else %}not yet{% endif %}</li>
         {% endfor %}
     </ul>
