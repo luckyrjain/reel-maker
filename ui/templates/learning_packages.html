@@ -41,7 +41,7 @@
     {% if packages %}
     <form method="post" action="/api/learning/ai-checks" enctype="multipart/form-data" style="margin-bottom:28px;">
         <label>Import an AI check report (.json) <input type="file" name="report" accept=".json" required></label>
-        <p class="form-hint">An AI check can stand in for the teacher for your own child. It is shown as an AI check everywhere, and you still approve every item yourself. Get a teacher's approval before anyone else's child uses this.</p>
+        <p class="form-hint">An AI check can stand in for the teacher for your own child. It is shown as an AI check everywhere, and you still approve every item yourself. It is not enough for a family topic. Get a teacher's approval before anyone else's child uses this.</p>
         <button type="submit">Record the AI check</button>
     </form>
     {% endif %}
@@ -59,12 +59,12 @@
             <tbody>
             {% for p, approved in packages %}
             <tr>
-                <td><input type="checkbox" name="codes" value="{{ p.code }}" aria-label="Pick {{ p.code|short_code }}" style="width:auto;"{% if p.status != "revoked" and "educator" not in approved and p.code not in older %} checked{% endif %}></td>
+                <td><input type="checkbox" name="codes" value="{{ p.code }}" aria-label="Pick {{ p.code|short_code }}" style="width:auto;"{% if p.status != "revoked" and "educator" not in approved and p.code not in older and not p.content.topic %} checked{% endif %}></td>
                 <td class="mono"><a href="/api/learning/packages/{{ p.code }}">{{ p.code|short_code }}</a></td>
-                <td>{{ p.skill }}</td>
+                <td>{{ p.skill }}{% if p.content.topic %}, {{ p.content.topic }}{% endif %}</td>
                 <td>{% if p.type == "LESSON" %}Lesson, {{ p.theme }}{% else %}{{ p.family }}, {{ p.role|lower }}: {{ p.content.prompt|truncate(60) }}{% endif %}</td>
                 <td>{{ p.status }}{% if p.code in older %}, older version{% endif %}</td>
-                <td>{{ ["teacher" if "educator" in approved, "AI" ~ (", with a note" if approved.ai_check.reply else "") ~ (", after an earlier failure" if "ai_failed" in approved else "") if "ai_check" in approved, "AI: not passed" if "ai_failed" in approved and "ai_check" not in approved]|select|join(" and ") or "no one" }}</td>
+                <td>{{ ["teacher" if "educator" in approved, "knows the topic: " ~ approved.elder.name if "elder" in approved, "AI" ~ (", with a note" if approved.ai_check.reply else "") ~ (", after an earlier failure" if "ai_failed" in approved else "") if "ai_check" in approved, "AI: not passed" if "ai_failed" in approved and "ai_check" not in approved]|select|join(" and ") or "no one" }}</td>
                 <td>{{ "yes" if "parent" in approved else "no" }}</td>
             </tr>
             {% endfor %}

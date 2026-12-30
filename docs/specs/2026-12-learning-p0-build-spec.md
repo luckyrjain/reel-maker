@@ -14,7 +14,7 @@ One parent, one or more children aged 7–9, English, home network, one develope
 | Hand-written lessons and checks | AI generation |
 | Interactive player | MP4 export (a lesson may contain a ready-made MP4) |
 | Parent and child progress views | Weekly plans, printable reports |
-| Offline educator approval, or an AI check for the owner's own child | Reviewer accounts |
+| Offline educator approval, or an AI check for the owner's own child. For family topics, someone who knows the topic | Reviewer accounts |
 | Two themes plus neutral, teaching scenes only | Custom themes |
 | Export, delete, backup, restore | Import, adult handover |
 | Fixed difficulty | Challenge levels (R41), placement (R44) |
@@ -80,10 +80,19 @@ States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. There
 3. The teacher replies with the date and the codes approved, or with corrections.
 4. The parent records the teacher's name, qualification, date, codes and the reply text.
 
-- **APP-1** A package can be released only with a parent approval and either an educator approval or an AI check, all for its exact code.
+- **APP-1** A package can be released only with a parent approval and either an educator approval or an AI check, all for its exact code. Family topics have their own rule (TOP-3).
 - **APP-2** The educator must be a different person from the parent. This is a procedure, not something the software can prove, and the screen says so.
 - **APP-3** The parent must open the exact package preview before approving it.
 - **APP-4** An AI check can stand in for the educator **for the owner's own child only** (DEC-13). It is stored as `ai_check` with the checker's name, never as an educator or a parent, and every screen says so. The checker answers each question without seeing the key; the app compares the answers with the key itself, and a question answered differently is not approved whatever the checker's verdict. Before anyone else's child uses the content, an educator approval is needed. It can be added after release. That the child is the owner's own, and that the checker did not see the key, are procedures, not something the software can prove (the import files and the review pack contain the key). A check that did not pass is kept as `ai_failed` and shown; it takes an earlier AI pass away, also from a released item, which stays in use until the parent revokes it. A note or a failure undoes the parent's approval of an item that is not released yet, so that the parent reads it first. The report is JSON: `{"report": "ai-check-1", "checker": "...", "checked_on": "2026-12-30", "items": [{"code": "<full version code>", "verdict": "ok", "answer": "o2", "notes": ""}]}`. `verdict` is `ok` or `fix`; `answer` is null for a lesson. A report never undoes a later one, and of a pass and a failure on the same day the failure counts.
+
+### Family topics
+
+A family can add subjects of its own, such as a hobby, a language or its traditions. This repository is public, so nothing in it names one.
+
+- **TOP-1** A family topic has the skill code `T01` to `T99`, and every one of its packages carries its name in `topic`. School skills may not have a `topic`.
+- **TOP-2** One code has one name. An import that gives a known code another name is refused, also after its items were revoked: what a child did stays under the code, so another subject needs another number.
+- **TOP-3** Release needs the parent and someone who knows the topic, whom the parent names when approving (stored as `elder`), or an educator. An AI check may be recorded but does not count towards release, and the app refuses "AI" as that person's name. The parent types the name for every item; it is never filled in. As with an AI check, this is for the family's own child: anyone else's child needs an educator's approval. That it is a person, and that they saw exactly this version, is a procedure, not something the software can prove.
+- **TOP-4** A topic has no prerequisites and is not part of the "six skills" on the Ready page. Everything else is the same: evidence, limits, order, backup. In the order of section 8 topics come after school skills of the same rank, and the parent can move one to the front.
 
 ## 6. Sessions and questions
 
@@ -136,7 +145,7 @@ If no unseen released check exists for the required role, show "Needs new questi
 
 ## 9. Progress views
 
-- **DASH-A** Counts cover the released skills, up to six. There is no overall score.
+- **DASH-A** Counts cover the released skills and family topics. There is no overall score.
 - **DASH-B** "No evidence yet" is shown differently from "0 correct".
 - **DASH-C** Each stage opens to the answers behind it, with dates.
 - **DASH-D** The child sees what they practised and what is next. No failures, percentages, or other children.
@@ -150,7 +159,7 @@ If no unseen released check exists for the required role, show "Needs new questi
 | `kls_device` | Child, token hash, expiry, revoked at |
 | `kls_pairing_code` | Child, code hash, expiry, used at |
 | `kls_package` | Version code, type, skill, role, family, content JSON, state |
-| `kls_approval` | Version code, role (educator, ai_check, ai_failed or parent), name, qualification, date, reply |
+| `kls_approval` | Version code, role (educator, ai_check, ai_failed, elder or parent), name, qualification, date, reply |
 | `kls_shown` | Child, package, option order, shown at. Unique per child and family for checks |
 | `kls_event` | Child, sequence, type (`open`, `finish`, `hint`, `answer`, `skip`), package, option, correct, assisted, time |
 
@@ -273,7 +282,7 @@ One check per row, one automated test each unless marked manual.
 | P0-11 | PKG-1 | A package with an unknown field or a missing answer is rejected |
 | P0-12 | PKG-2 | Changing one media byte changes the version code |
 | P0-13 | PKG-4 | Importing a check whose family appears in a lesson is rejected |
-| P0-14 | APP-1 | Release fails without the parent, with neither an educator approval nor a passed AI check, or if an approval is for another code |
+| P0-14 | APP-1 | Release fails without the parent, with neither an educator approval nor a passed AI check (for a family topic: neither an educator nor someone who knows it), or if an approval is for another code |
 | P0-15 | APP-1 | The review pack shows every item and its code, and no child data |
 | P0-16 | SES-9 | A revoked package cannot be opened, answered or streamed |
 | P0-17 | SES-6 | Before answering, no response, page, file name or alt text contains the answer |
@@ -326,6 +335,6 @@ Besides the automated tests, `tests/learning_stack.py` runs on GitHub for every 
 
 ## 18. Pilot entry (B9)
 
-The parent opens **Ready for the trial?** on the Learning content page. It checks what the app can see: six complete skills, a check by a teacher or AI and the parent's approval on every released item, a recording and intact files for each, a recent backup, stored spare keys, an address for the tablets, and a connected device.
+The parent opens **Ready for the trial?** on the Learning content page. It checks what the app can see: six complete skills, a check by a teacher or AI (for a family topic, by someone who knows it) and the parent's approval on every released item, a recording and intact files for each, a recent backup, stored spare keys, an address for the tablets, and a connected device.
 
 The rest is in [`docs/learning-trial.md`](../learning-trial.md): the checks by hand, how to run the trial, when to stop, and what to decide afterwards. The parent signs off by starting it.

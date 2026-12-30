@@ -128,7 +128,7 @@ def test_every_check_passes_only_when_its_own_thing_is_in_order(client, device, 
         db_session.get(LearningPackage, codes[i]).status = "revoked"
         only("All six skills are complete and released", text)
     db_session.query(LearningApproval).filter_by(package_code=codes[5], role="educator").delete()
-    only("Every released item was checked by a teacher or by AI, and approved by a parent", P.short_code(codes[5]))
+    only("Every released item was checked by someone else and approved by a parent", P.short_code(codes[5]))
     good = P.media_path(AUDIO["sha256"]).read_bytes()
     P.media_path(AUDIO["sha256"]).write_bytes(b"ID3 changed")
     only("Every released item can be heard and its files are intact", "L")

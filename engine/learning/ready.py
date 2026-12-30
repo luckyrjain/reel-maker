@@ -72,9 +72,9 @@ def report(db: Session) -> list[Check]:
     return [
         Check("All six skills are complete and released", _content(released)),
         # P0-41. release() already insists on this: here it is read back from what is stored.
-        Check("Every released item was checked by a teacher or by AI, and approved by a parent", [
+        Check("Every released item was checked by someone else and approved by a parent", [
             f"{p.skill} {packages.short_code(p.code)} was not." for p in released
-            if not packages.may_be_released(packages.approvals(db, p.code))] if released else ["Nothing is released yet."]),
+            if not packages.may_be_released(p.skill, packages.approvals(db, p.code))] if released else ["Nothing is released yet."]),
         Check("Every released item can be heard and its files are intact",
               _files(released) if released else ["Nothing is released yet."]),
         Check("Backups work and the spare keys are stored", _backups(db)),

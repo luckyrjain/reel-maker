@@ -67,7 +67,7 @@ class ChildGuard:
 app = FastAPI(title="Learning Studio", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(ChildGuard)
 templates = Jinja2Templates(directory="ui/child/templates")
-templates.env.filters["skill_name"] = play.SKILL_NAMES.__getitem__
+templates.env.filters["name_of"] = play.name_of
 app.mount("/static", StaticFiles(directory="ui/child/static"), name="static")
 
 

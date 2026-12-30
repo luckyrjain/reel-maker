@@ -5,7 +5,7 @@
 {% if activity %}
 <section class="card">
     <p class="kind">{{ "Lesson" if activity.type == "LESSON" else "Question" }}</p>
-    <h2>{{ activity.skill|skill_name }}</h2>
+    <h2>{{ activity|name_of }}</h2>
     <form method="post" action="/activities/{{ activity.code }}/open"><button type="submit">Start</button></form>
 </section>
 <p>You can stop whenever you like.</p>

@@ -31,6 +31,7 @@ SHORT_CODE_LENGTH = 12
 # check and never as a teacher, so what was released on it alone can always be told apart. A check that
 # did not pass is kept as "ai_failed", which allows nothing.
 REVIEWERS = ("educator", "ai_check")
+FAMILY_REVIEWERS = ("educator", "elder")  # TOP-3: "elder" is anyone the parent names who knows the topic
 MAX_REPORT_BYTES = 2 * 1024 * 1024
 # Only "content_error" invalidates evidence (EV-5); B5 reads the stored reason.
 REVOKE_REASONS = {"content_error": "The content or answer is wrong", "rights": "Rights or licence problem",
@@ -58,6 +59,11 @@ def version_code(content: dict) -> str:
 
 def short_code(code: str) -> str:
     return code[:SHORT_CODE_LENGTH]
+
+
+def is_family_topic(skill: str) -> bool:
+    """TOP-1: a subject the family brings itself. Its name comes with the content; the app knows none of them."""
+    return skill.startswith("T")
 
 
 def pack_code(codes: list[str]) -> str:
@@ -93,6 +99,9 @@ def validate_content(content) -> None:
     if error:
         where = "/".join(str(p) for p in error.absolute_path) or "package"
         raise PackageError(f"{where}: {error.message[:200]}")
+    seen = content.get("topic", "x").replace("\u200c", "").replace("\u200d", "")  # joiners that some scripts need
+    if not seen.strip() or not seen.isprintable():
+        raise PackageError("topic may use only letters, signs and ordinary spaces")
     if any(not f.startswith(f"{content['skill']}-") for f in families(content)):
         raise PackageError("family does not belong to the skill")
     if kind == "LESSON":
@@ -190,9 +199,10 @@ def import_bundle(db: Session, data: bytes) -> tuple[int, int]:
     """Import every package in the bundle, or none. Returns (added, already present)."""
     contents, media = _read_bundle(data)
     used_in = {"LESSON": set(), "CHECK": set()}
-    known = set()
+    known, topics = set(), {}
     for row in db.query(LearningPackage).all():
         known.add(row.code)
+        topics[row.skill] = row.content.get("topic")
         used_in[row.type] |= families(row.content)
 
     new: dict[str, dict] = {}
@@ -205,6 +215,9 @@ def import_bundle(db: Session, data: bytes) -> tuple[int, int]:
                     body = read_media(item["sha256"])
                 if not media_type(body).startswith(f"{item['kind']}/"):
                     raise PackageError(f"a media file is not {item['kind']}")
+            name_in_use = topics.setdefault(content["skill"], content.get("topic"))
+            if name_in_use != content.get("topic"):  # TOP-2
+                raise PackageError(f"{content['skill']} is already called \"{name_in_use}\": give this topic another number")
         except PackageError as e:
             raise PackageError(f"{name[:80]}: {e}") from e
         used_in[content["type"]] |= families(content)
@@ -259,9 +272,15 @@ def _person(name: str) -> str:
     return " ".join(name.split()).casefold().removeprefix("ai:").strip()
 
 
-def may_be_released(roles) -> bool:
-    """APP-1: the parent, and a teacher or an AI check."""
-    return "parent" in roles and any(r in roles for r in REVIEWERS)
+def _is_ai(name: str) -> bool:
+    """Catches a slip. A person can be called Ai, so only capitals count without the colon."""
+    return bool(re.match(r"AI\b", name)) or name.casefold() == "ai" or name.casefold().startswith("ai:")
+
+
+def may_be_released(skill: str, roles) -> bool:
+    """APP-1: the parent, and a teacher or an AI check. For a family topic an AI check is not enough: it takes
+    someone who knows the topic, or a teacher (TOP-3)."""
+    return "parent" in roles and any(r in roles for r in (FAMILY_REVIEWERS if is_family_topic(skill) else REVIEWERS))
 
 
 def _approve(db: Session, package: LearningPackage, **fields) -> None:
@@ -273,10 +292,12 @@ def _approve(db: Session, package: LearningPackage, **fields) -> None:
     if fields["role"] in existing:
         raise PackageError(f"{short_code(package.code)} already has this approval")
     for other in existing.values():
+        if {other.role, fields["role"]} == {"educator", "elder"}:
+            continue  # a teacher may also be the one who knows the topic
         if _person(other.name) == _person(fields["name"]):  # APP-2
-            raise PackageError("the educator, the parent and the AI checker must have different names")
+            raise PackageError("the parent, the AI checker and whoever else checked it must have different names")
     db.add(LearningApproval(package_code=package.code, **fields))
-    if package.status == "draft" and may_be_released({*existing, fields["role"]}):
+    if package.status == "draft" and may_be_released(package.skill, {*existing, fields["role"]}):
         transition(package, "approved", PACKAGE_TRANSITIONS)
 
 
@@ -286,7 +307,7 @@ def approve_as_educator(db: Session, codes: list[str], *, name: str, qualificati
     so an approval of an earlier version cannot be attached to a later one. Items that were revoked or
     approved since the pack was made are left out. Returns how many were recorded."""
     name = _clean(name, "Teacher's name", 200)
-    if name.casefold().startswith("ai:"):
+    if _is_ai(name):
         raise PackageError("an AI check is not a teacher's approval")  # APP-4
     qualification = _clean(qualification, "Qualification", 300)
     reply = _clean(reply, "The teacher's reply", 5000)
@@ -362,8 +383,8 @@ def record_ai_check(db: Session, data: bytes) -> AiCheckResult:
         verdict, chosen, notes = rows[code]
         package = get_package(db, code, lock=True)
         given = approvals(db, code)
-        if any(_person(a.name) == _person(checker) for r, a in given.items() if r in ("educator", "parent")):
-            raise PackageError("the checker has the same name as the teacher or the parent")
+        if any(_person(a.name) == _person(checker) for r, a in given.items() if r in ("educator", "elder", "parent")):
+            raise PackageError("the checker has the same name as a person who approved an item")
         problem = "" if verdict == "ok" else notes or "no reason given"
         if package.type == "CHECK" and chosen != package.content["correct_option_id"]:
             problem = f"the checker {'gave no' if chosen is None else 'chose another'} answer. {notes}".strip()
@@ -391,7 +412,7 @@ def record_ai_check(db: Session, data: bytes) -> AiCheckResult:
                 result.noted_in_use += bool(note and not problem)
             elif note:
                 result.reopened += _parent_must_look_again(db, package, given.get("parent"))
-            if package.status == "draft" and may_be_released(approvals(db, code)):
+            if package.status == "draft" and may_be_released(package.skill, approvals(db, code)):
                 transition(package, "approved", PACKAGE_TRANSITIONS)
             result.recorded += not problem
         else:
@@ -424,12 +445,22 @@ def _parent_must_look_again(db: Session, package: LearningPackage, given: Learni
     return given is not None
 
 
-def approve_as_parent(db: Session, code: str, *, name: str) -> None:
+def approve_as_parent(db: Session, code: str, *, name: str, checked_by: str = "") -> None:
     package = get_package(db, code, lock=True)
     if package.previewed_at is None:
         raise PackageError("check this preview before approving: it is new to you, or an AI check has added something to it")  # APP-3
+    if needs_someone_who_knows(db, package):
+        checked_by = _clean(checked_by, "The name of the person who knows this topic and checked it", 200)
+        if _is_ai(checked_by):
+            raise PackageError("an AI is not a person who knows this topic")  # TOP-3
+        _approve(db, package, role="elder", name=checked_by, approved_on=clock.today())
+        db.flush()
     _approve(db, package, role="parent", name=_clean(name, "Your name", 200), approved_on=clock.today())
     db.commit()
+
+
+def needs_someone_who_knows(db: Session, package: LearningPackage) -> bool:
+    return is_family_topic(package.skill) and not set(FAMILY_REVIEWERS) & approvals(db, package.code).keys()
 
 
 def in_order(db: Session) -> list[LearningPackage]:
@@ -455,8 +486,9 @@ def waiting_for_parent(db: Session, *, after: str = "") -> list[str]:
 
 def release(db: Session, code: str) -> None:
     package = get_package(db, code, lock=True)
-    if not may_be_released(approvals(db, code)):  # APP-1, checked again and not inferred from the status
-        raise PackageError("release needs a teacher's approval or an AI check, and the parent's approval, of this version")
+    if not may_be_released(package.skill, approvals(db, code)):  # APP-1, checked again and not inferred from the status
+        who = "someone who knows the topic" if is_family_topic(package.skill) else "a teacher or an AI check"
+        raise PackageError(f"release needs the approval of {who}, and the parent's approval, of this version")
     if package.status != "approved":
         raise PackageError(f"this package is {package.status}")
     for item in media_items(package.content):

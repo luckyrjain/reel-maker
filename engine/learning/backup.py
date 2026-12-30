@@ -31,7 +31,7 @@ from api.config import settings
 from api.models import Base, LearningApproval, LearningChild, LearningDevice, LearningEvent, LearningPackage, \
     LearningPairingCode, LearningShown
 from api.state import CHILD_TRANSITIONS, PACKAGE_TRANSITIONS, transition
-from engine.learning import clock, packages
+from engine.learning import clock, packages, play
 from engine.learning.children import ChildError, get_child
 
 _log = logging.getLogger(__name__)
@@ -269,7 +269,7 @@ def export_child(db: Session, child_id: int) -> dict:
         "child": _plain({name: getattr(child, name) for name in fields}),
         "devices": [_plain({n: getattr(d, n) for n in ("created_at", "expires_at", "revoked_at")}) for d in devices],
         "activities": [{
-            "skill": p.skill, "type": p.type, "version": p.code, "shown_at": clock.aware(row.shown_at).isoformat(),
+            "skill": p.skill, "name": play.name_of(p), "type": p.type, "version": p.code, "shown_at": clock.aware(row.shown_at).isoformat(),
             **({"question": p.content["prompt"], "options_in_order": [options[row.id][i] for i in row.option_order]}
                if p.type == "CHECK" else {}),
             "events": events.get(row.id, [])} for row, p in shown],
@@ -288,7 +288,10 @@ def lock_after_restore(db: Session) -> None:
     for package in db.query(LearningPackage).filter(LearningPackage.status == "released"):
         transition(package, "approved", PACKAGE_TRANSITIONS)
         given = packages.approvals(db, package.code)
-        if not packages.may_be_released(given):  # it failed an AI check while in use: the parent has to read that first
+        # In use means after the parent's approval: one given later was given by someone who had read the failure.
+        failed = "ai_failed" in given and "ai_check" not in given and (
+            "parent" not in given or given["parent"].id < given["ai_failed"].id)
+        if failed or not packages.may_be_released(package.skill, given):  # it failed an AI check while in use: the parent has to read that first
             package.previewed_at = None
             if "parent" in given:
                 db.delete(given["parent"])
