@@ -1,5 +1,6 @@
 """Child app, pairing, player and scoring: P0-04 to P0-10 and P0-17 to P0-23 of
 docs/specs/2026-12-learning-p0-build-spec.md. Content is invented (see test_learning_packages.py)."""
+import hashlib
 import re
 import subprocess
 import sys
@@ -20,7 +21,9 @@ from engine.learning import children as C
 from engine.learning import clock as K
 from engine.learning import packages as P
 from engine.learning import play
-from test_learning_packages import SVG, _media_dir, add, check, image, lesson, released, video  # noqa: F401
+from test_learning_packages import (  # noqa: F401
+    SVG, _media_dir, add, approve, bundle, check, image, lesson, released, video,
+)
 
 KEY = "k" * 22
 ORDER = ["o3", "o1", "o2"]  # the correct one, o2, is on screen third
@@ -503,6 +506,64 @@ def test_the_parent_adds_a_child_pairs_and_disconnects_a_device(device, db_sessi
 
 
 MP4_BYTES = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00" + b"x" * 10
+
+
+def test_a_lesson_video_with_captions_renders_a_track(device, db_session):
+    """The narration is baked into the video, so without a <track> a deaf or hard-of-hearing child
+    gets no lesson content at all. It must sit INSIDE the <video>, not beside it."""
+    vtt = b"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello.\n"
+    v = video(data=MP4_BYTES)
+    captions = {"kind": "captions", "sha256": hashlib.sha256(vtt).hexdigest(),
+                "alt": "what the video says, as text", "rights": "Test"}
+    content = lesson("M01-F91", scenes=[
+        {"scene_id": "s1", "kind": "teach", "text": "Watch this.", "narration": "Watch this.",
+         "media": [v, captions]},
+        {"scene_id": "s2", "kind": "teach", "text": "All done.", "narration": "All done.", "media": []},
+    ])
+    P.import_bundle(db_session, bundle(content, media=(MP4_BYTES, vtt)))
+    code = P.version_code(content)
+    approve(db_session, code)
+    P.release(db_session, code)
+
+    tablet = device("Priya")
+    assert tablet.post(f"/activities/{code}/open").status_code == 303
+    page = tablet.get(f"/activities/{code}").text
+    assert f'src="/media/{captions["sha256"]}"' in page
+    assert 'kind="captions"' in page
+    video_tag = page.split("<video", 1)[1].split("</video>", 1)[0]
+    assert "<track" in video_tag, "the track must be inside the video element"
+    assert tablet.get(f"/media/{captions['sha256']}").headers["content-type"].startswith("text/vtt")
+
+
+def test_media_answers_a_byte_range_so_a_video_can_play_and_seek(asha, db_session):
+    """A lesson IS a video: Safari asks for one range up front and gives up on a 200 carrying the
+    whole file, so without this a multi-MB lesson will not play or seek at all."""
+    from api.child_app import _byte_range
+
+    sha = hashlib.sha256(SVG).hexdigest()
+    whole = asha.get(f"/media/{sha}")
+    assert whole.status_code == 200
+    assert whole.headers["accept-ranges"] == "bytes"
+    assert whole.content == SVG
+
+    part = asha.get(f"/media/{sha}", headers={"Range": "bytes=2-5"})
+    assert part.status_code == 206
+    assert part.content == SVG[2:6]
+    assert part.headers["content-range"] == f"bytes 2-5/{len(SVG)}"
+
+    open_ended = asha.get(f"/media/{sha}", headers={"Range": "bytes=3-"})
+    assert open_ended.status_code == 206 and open_ended.content == SVG[3:]
+
+    suffix = asha.get(f"/media/{sha}", headers={"Range": "bytes=-4"})
+    assert suffix.status_code == 206 and suffix.content == SVG[-4:]
+
+    # Anything a media element would not send is answered whole rather than 416: losing a lesson to
+    # a header the child did not type is worse than an over-generous response.
+    for odd in ("bytes=9999-", "bytes=5-2", "items=0-1", "bytes=0-1,4-5", "bytes=x-y", "nonsense"):
+        assert asha.get(f"/media/{sha}", headers={"Range": odd}).status_code == 200, odd
+
+    assert _byte_range(None, 10) is None and _byte_range("bytes=0-", 0) is None
+    assert _byte_range("bytes=0-99", 10) == (0, 9)       # clamped to what exists
 
 
 def test_a_video_lesson_scene_renders_a_video_tag(device, db_session):

@@ -28,7 +28,8 @@ For the parent running it. The rules behind it are in [the build spec](specs/202
 | It works without touch | On this computer, do one question with the Tab, arrow and Enter keys. If you can, do one with the tablet's screen reader | P0-24 |
 | The child's page is kind | Get one answer wrong on purpose: it should read "Good try", in blue, never red. Then look at the home page and "Things I have done". No scores, no failures, no other child | P0-42 |
 | Walking away is not a punishment | Open a question, leave it for over half an hour, then tap Check. The page must say the activity has gone away and that it is nobody's fault — not that the page is missing | P0-42 |
-| The video actually plays | Play a lesson video to the end on the real tablet, and seek within it. If it will not play, the page should say so in words rather than showing a black box — and byte-range support for `GET /media/{sha256}` is the known gap to close first | — |
+| The video actually plays | Play a lesson video to the end on the real tablet, and **seek within it** — scrubbing is what byte-range support exists for. If it will not play, the page should say so in words rather than showing a black box | — |
+| Captions appear | Turn captions on in the player during a lesson. A lesson built from a reel carries its own captions; the narration is baked into the video, so for a child who cannot hear it this is the whole lesson | — |
 | A lost computer is not a lost year | Restore a backup on another computer: section 11 of the spec. Write down how long it took | P0-39 |
 
 Then delete "Tester" and connect the tablet to your child.

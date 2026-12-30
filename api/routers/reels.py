@@ -141,15 +141,23 @@ def estimate_reel(
 def list_reels(
     request: Request,
     page: int = 1,
+    status: str = "",
     db: Session = Depends(get_db),
 ):
     page = max(page, 1)
     offset = (page - 1) * REEL_LIST_PAGE_SIZE
 
-    total = db.query(models.Reel).count()
+    # Failed and abandoned reels accumulate forever at 50 a page, so finding the one that needs
+    # attention meant reading the whole list. An unrecognized value is dropped rather than 422'd —
+    # a stale bookmark should show the list, not an error (the `tts_voice` policy).
+    wanted = status if status in models.ReelStatus.__members__ else ""
+
+    def scope(query):
+        return query.filter(models.Reel.status == models.ReelStatus[wanted]) if wanted else query
+
+    total = scope(db.query(models.Reel)).count()
     reels = (
-        db.query(models.Reel)
-        .options(joinedload(models.Reel.cuts))
+        scope(db.query(models.Reel).options(joinedload(models.Reel.cuts)))
         .order_by(models.Reel.created_at.desc())
         .offset(offset)
         .limit(REEL_LIST_PAGE_SIZE)
@@ -166,6 +174,8 @@ def list_reels(
             "has_next": offset + REEL_LIST_PAGE_SIZE < total,
             "has_prev": page > 1,
             "total": total,
+            "status": wanted,
+            "statuses": list(models.ReelStatus.__members__),
         },
     )
 
@@ -299,6 +309,54 @@ def latest_failed_job_for_reel(db: Session, reel: models.Reel) -> models.Job | N
         )
         .order_by(models.Job.created_at.desc(), models.Job.id.desc())
         .first()
+    )
+
+
+@router.post("/reels/{reel_id}/regenerate", response_class=HTMLResponse)
+def regenerate_reel(reel_id: int, request: Request, db: Session = Depends(get_db)):
+    """Run enrichment and generation again for a reel that failed.
+
+    `REEL_TRANSITIONS` has allowed `failed -> draft` all along and no endpoint ever used it, so the
+    most expensive and most failure-prone stage in the app was the one with no retry: a transient 429
+    from the model host meant going back to the form and re-pasting the whole context, often a
+    40-line script, and paying for the entire pipeline again.
+
+    Takes the same `generation_path` the original run used, so a retry is a retry rather than a
+    quietly different request. Reuses the reel's stored context; nothing about the reel is edited
+    here, and the cuts (still `draft`, since a failed generation never produced a guide to render)
+    are left exactly as they are.
+    """
+    reel = db.get(models.Reel, reel_id, with_for_update=True)
+    if not reel:
+        raise HTTPException(status_code=404, detail="Reel not found")
+    if reel.status.value != "failed":
+        raise HTTPException(
+            status_code=409, detail=f"Can only retry a failed reel, not one that is '{reel.status.value}'"
+        )
+
+    previous = (
+        db.query(models.Job)
+        .filter(models.Job.reel_id == reel.id, models.Job.type == models.JobType.enrich)
+        .order_by(models.Job.created_at.desc(), models.Job.id.desc())
+        .first()
+    )
+    path = (previous.meta or {}).get("generation_path", "auto") if previous else "auto"
+
+    transition(reel, "draft", REEL_TRANSITIONS)
+    transition(reel, "enriching", REEL_TRANSITIONS)
+    job = models.Job(
+        type=models.JobType.enrich,
+        reel_id=reel.id,
+        status=models.JobStatus.pending,
+        progress=0,
+        meta={"generation_path": path},
+    )
+    enqueue_job(db, job, enrich_context, what="job")
+
+    return templates.TemplateResponse(
+        request, "fragments/pipeline_status.html",
+        {"job": job, "reel": reel,
+         "poll_url": f"/api/reels/{reel.id}/active-job-fragment"},
     )
 
 

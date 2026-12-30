@@ -54,9 +54,22 @@ The context is cleaned of invisible Unicode tag characters first, exactly as `PO
 
 Paginated reel list.
 
-**Query params:** `page` (default `1`, clamped to ≥ 1; page size is 50, `REEL_LIST_PAGE_SIZE`)
+**Query params:** `page` (default `1`, clamped to ≥ 1; page size is 50, `REEL_LIST_PAGE_SIZE`), `status` (a `ReelStatus` name — an unrecognized value is dropped and the full list is shown, the same "drop, don't 422" policy as `tts_voice`, so a stale bookmark shows the list rather than an error)
 
-**Response:** `text/html` — `reels_list.html`. Status badges, per-cut platform badges, and two computed columns per reel: **Quality** (the latest job's `quality_score`) and **Views** (max across the reel's cuts).
+**Response:** `text/html` — `reels_list.html`. Status badges, per-cut platform badges (the badge text is the platform and its colour the cut status, with the status repeated in a `.visually-hidden` span), and two computed columns per reel: **Quality** (the latest job's `quality_score`, shown out of 100) and **Views** (max across the reel's cuts). The count in the heading and the pagination links both follow the active filter.
+
+---
+
+### `POST /api/reels/{reel_id}/regenerate`
+
+Run enrichment and generation again for a `failed` reel, reusing its stored context and the `generation_path` the original run asked for. `REEL_TRANSITIONS` has allowed `failed → draft` all along and no endpoint ever used it, so the most expensive and most failure-prone stage in the app was the one with no retry: a transient 429 from the model host meant going back to the form and re-pasting the whole context.
+
+**Response:** `text/html` — `fragments/pipeline_status.html`, which polls from there.
+
+**Errors:**
+- `404` — reel not found
+- `409` — the reel is not `failed`
+- `503` — the job could not be queued (see `api/enqueue.py`)
 
 ---
 
@@ -193,6 +206,32 @@ Transition a cut from `in_review` to `approved`.
 
 ---
 
+### `POST /api/cuts/{cut_id}/unapprove`
+
+Back to `in_review`, so an approved cut can be edited again. Approving used to be a one-way door — `CUT_TRANSITIONS` had no edge back and nothing tried — so a caption typo noticed one click too late left the operator publishing a cut they knew was wrong or abandoning it.
+
+**Response:** `text/html` — the re-rendered `fragments/cut_card.html`.
+
+**Errors:**
+- `404` — cut not found
+- `409` — not `approved`, or `platform_post_id` is already set (past a live post, editing does not correct it — it produces a different video from the one that is published)
+
+---
+
+### `POST /api/cuts/{cut_id}/copy-guide`
+
+Copy this cut's guide, caption and hashtags onto the reel's other cuts. A default reel has one cut per platform and their guides start byte-identical, so one voiceover typo meant the same edit two or three times by hand — and an operator who fixed only the first shipped platforms that disagree with each other.
+
+Only overwrites a sibling still in `draft` or `in_review`; an approved, publishing or published cut is skipped rather than rewritten underneath the operator. `guide["platform"]` is kept per cut. Each sibling's own `rendered_guide_fingerprint` still decides whether its video went stale.
+
+**Response:** `text/html` — the re-rendered `fragments/cut_card.html` for the source cut.
+
+**Errors:**
+- `404` — cut not found
+- `409` — the source cut is not `in_review`, or has no guide
+
+---
+
 ### `POST /api/cuts/{cut_id}/publish`
 
 Transition a cut to `publishing` and enqueue `publish_cut`. The three publish-time gates (`assert_safe_to_publish`, `assert_video_matches_pins`, `assert_video_matches_guide` — see `docs/architecture.md`) run inside the task itself, not in this route.
@@ -245,6 +284,18 @@ Stream the SRT caption file `composite_cut()` writes alongside the MP4 (word-lev
 **Errors:**
 - `404` — cut not found or `subtitle_path` unset (not yet rendered under this feature, or the render had nothing captionable — e.g. silent `voiceover_mode`)
 - `403` — resolved path falls outside `VIDEO_STORE_DIR`
+
+---
+
+### `GET /api/cuts/{cut_id}/captions.vtt`
+
+The same captions as `/subtitles`, converted to WebVTT, for the `<track>` on the review page. A `<track>` renders WebVTT and nothing else: handed the `.srt` the render actually writes, a browser shows no captions and says nothing about why. The `.srt` stays the download — it is what an editor and both publish targets want.
+
+**Response:** `text/vtt; charset=utf-8`
+
+**Errors:**
+- `404` — cut not found, or `subtitle_path` unset
+- `403` — the stored path resolves outside `VIDEO_STORE_DIR`
 
 ---
 
@@ -469,5 +520,9 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 ## Child app
 
 A separate process (`api/child_app.py`, port 8100), not part of the operator app and without its login. Every page except `/pair` needs a paired device's cookie (`401` with the pairing form otherwise). Unknown, revoked, not offered and another child's activities are all `404`. The routes are in section 12 of the build spec.
+
+`GET /media/{sha256}` answers a single byte range (`206` with `Content-Range`, and `Accept-Ranges: bytes` on every response), because a lesson *is* a video: Safari asks for one range up front and gives up on a `200` carrying the whole file, so without it a multi-MB lesson would not play or seek at all. A range header no media element would send — several ranges, a unit that is not bytes, a start past the end, nonsense — is answered with the whole file rather than a `416`, on the grounds that a child losing their lesson to a header they did not send is worse than an over-generous response.
+
+A lesson's media may include a `captions` part (WebVTT), which the player renders as a `<track>` inside the `<video>` it belongs to. The narration is baked into the video, so without it a deaf or hard-of-hearing child receives no lesson content at all; `engine/learning/from_cut.py` carries the source Cut's own `.srt` across, converted.
 
 Those `404`s, plus a malformed form post (`422`) and a sitting that has gone cold (`LookupError("activity is not open")` once the 30-minute `SITTING_GAP` passes), all render the ONE `gone.html` page. They look the same on purpose — telling the child which of those it was would leak which activities exist — so the page's words cannot accuse the child of anything: a child called away for dinner and coming back used to be told the page was not here. A `401` renders `pair.html`, which is also what a returning child sees when a device token expires, so its copy says the tablet needs a new code and that nothing they did is lost.

@@ -23,8 +23,17 @@
         <span>{{ reel.created_at.strftime("%Y-%m-%d %H:%M") }} UTC</span>
     </div>
     <p class="form-hint" style="margin-bottom:24px;">{{ reel.context[:200]|safe_text }}{% if reel.context|length > 200 %}…{% endif %}</p>
-    {% if reel.status.value == "failed" and failed_reel_job and failed_reel_job.error %}
+    {% if reel.status.value == "failed" %}
+    {% if failed_reel_job and failed_reel_job.error %}
     <p class="error" style="margin-top:6px;">{{ failed_reel_job.error }}</p>
+    {% endif %}
+    {# Without this the only way back from a transient failure was re-pasting the whole context. #}
+    <div id="reel-job" role="status" aria-live="polite" style="margin:10px 0 24px;">
+        <button class="btn-render"
+            hx-post="/api/reels/{{ reel.id }}/regenerate"
+            hx-target="#reel-job"
+            hx-swap="innerHTML">Write the script again</button>
+    </div>
     {% endif %}
 
     {% if reel_job %}
@@ -75,6 +84,7 @@
         {% for cut in cuts %}
         {% set active_job = active_jobs.get(cut.id) %}
         {% set failed_job = failed_jobs.get(cut.id) %}
+        {% set sibling_count = cuts|length - 1 %}
         {% include "fragments/cut_card.html" %}
         {% endfor %}
     </div>

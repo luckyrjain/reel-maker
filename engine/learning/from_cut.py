@@ -25,6 +25,7 @@ from engine.generation import metered_llm
 from engine.generation.guide_schema import PlatformGuide
 from engine.generation.llm import get_enrichment_provider, unwrap_json_list
 from engine.learning import packages
+from engine.render.srt import srt_to_vtt
 
 _OFFERED_SKILLS = ("M01", "M03", "M04", "L02", "L04")  # G01 needs `covers` -- see the design doc's Scope
 _MAX_VIDEO_BYTES = packages.MAX_BUNDLE_BYTES - 1 * 1024 * 1024  # margin for the JSON package files
@@ -71,6 +72,12 @@ def from_cut(db: Session, cut_id: int) -> bytes:
         raise packages.PackageError("video file missing or unreadable") from e
     video_sha256 = hashlib.sha256(video_bytes).hexdigest()
 
+    # Step 5b: the Cut already has word-timed captions from the render. Carry them, as WebVTT —
+    # the narration is baked into the video, so without them a deaf or hard-of-hearing child
+    # receives no lesson content at all. Best-effort: a lesson is still worth making without them.
+    captions_bytes = _captions_vtt(cut)
+    captions_sha256 = hashlib.sha256(captions_bytes).hexdigest() if captions_bytes else None
+
     # Step 6: partial LESSON dict -- skill/theme finalized in step 9/10.
     lesson = {
         "type": "LESSON", "schema_version": 1,
@@ -81,7 +88,10 @@ def from_cut(db: Session, cut_id: int) -> bytes:
             "media": [{
                 "kind": "video", "sha256": video_sha256,
                 "alt": "the video this lesson is about", "rights": "household content",
-            }],
+            }] + ([{
+                "kind": "captions", "sha256": captions_sha256,
+                "alt": "what the video says, as text", "rights": "household content",
+            }] if captions_sha256 else []),
         }],
     }
 
@@ -122,7 +132,25 @@ def from_cut(db: Session, cut_id: int) -> bytes:
         for i, c in enumerate(checks, start=1):
             z.writestr(f"packages/{i}.json", json.dumps(c))
         z.writestr(f"media/{video_sha256}", video_bytes)
+        if captions_sha256:
+            z.writestr(f"media/{captions_sha256}", captions_bytes)
     return buf.getvalue()
+
+
+def _captions_vtt(cut) -> bytes | None:
+    """The Cut's own `.srt`, converted to WebVTT, or None if there isn't one or it cannot be read.
+
+    Deliberately best-effort and silent: a render with no voiceover produces no subtitle file at
+    all, and a lesson built from a video that happens to have lost its captions is still worth
+    making. The gap it closes is `<track>` having nothing to point at, not a correctness bug.
+    """
+    if not cut.subtitle_path:
+        return None
+    try:
+        srt = Path(cut.subtitle_path).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return srt_to_vtt(srt).encode("utf-8") if srt.strip() else None
 
 
 def _messages(vo_script: str, feedback: str | None) -> list[dict]:

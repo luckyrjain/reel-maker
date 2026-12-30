@@ -78,6 +78,14 @@ def test_the_finished_render_fragment_asks_for_the_card(client):
     assert f'hx-get="/api/cuts/{cut_id}/card"' in html
 
 
+def _reel_of(client, cut_id):
+    db = client._session_factory()
+    try:
+        return db.get(models.Cut, cut_id).reel_id
+    finally:
+        db.close()
+
+
 def test_publish_requires_a_rendered_video(client):
     cut_id = _make_cut(client._session_factory, models.CutStatus.approved, video_path=None)
     resp = client.post(f"/api/cuts/{cut_id}/publish")
@@ -94,6 +102,108 @@ def test_publish_rejects_already_publishing(client):
     cut_id = _make_cut(client._session_factory, models.CutStatus.publishing)
     resp = client.post(f"/api/cuts/{cut_id}/publish")
     assert resp.status_code == 409
+
+
+def _two_cut_reel(factory, *, second_status=models.CutStatus.in_review):
+    db = factory()
+    try:
+        reel = models.Reel(context="x", status=models.ReelStatus.guide_ready)
+        db.add(reel)
+        db.flush()
+        first = models.Cut(reel_id=reel.id, platform=models.CutPlatform.youtube_shorts,
+                           status=models.CutStatus.in_review, guide=dict(_MULTILINE_GUIDE),
+                           caption="The good caption", hashtags=["keep"])
+        second = models.Cut(reel_id=reel.id, platform=models.CutPlatform.instagram_reels,
+                            status=second_status, guide={"platform": "instagram_reels", "beats": []},
+                            caption="stale", hashtags=["old"])
+        db.add_all([first, second])
+        db.commit()
+        return first.id, second.id
+    finally:
+        db.close()
+
+
+def test_copy_guide_overwrites_the_reels_other_editable_cuts(client):
+    """Each platform has its own copy, so one typo was two or three identical edits by hand — and an
+    operator who fixed only the first shipped platforms that disagree."""
+    first_id, second_id = _two_cut_reel(client._session_factory)
+
+    assert client.post(f"/api/cuts/{first_id}/copy-guide").status_code == 200
+
+    db = client._session_factory()
+    try:
+        src, dst = db.get(models.Cut, first_id), db.get(models.Cut, second_id)
+        assert dst.caption == "The good caption" and dst.hashtags == ["keep"]
+        assert dst.guide["beats"] == src.guide["beats"]
+        # The one field that really is per-platform must not be copied over.
+        assert dst.guide["platform"] == "instagram_reels"
+        assert src.guide["platform"] == _MULTILINE_GUIDE.get("platform", src.guide["platform"])
+    finally:
+        db.close()
+
+
+def test_copy_guide_leaves_an_already_approved_cut_alone(client):
+    """Rewriting a cut the operator has already signed off, underneath them, would be worse than the
+    duplication this fixes."""
+    first_id, second_id = _two_cut_reel(client._session_factory,
+                                       second_status=models.CutStatus.published)
+    assert client.post(f"/api/cuts/{first_id}/copy-guide").status_code == 200
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, second_id).caption == "stale"
+    finally:
+        db.close()
+
+
+def test_copy_guide_is_refused_outside_review_and_without_a_script(client):
+    cut_id = _make_cut(client._session_factory, models.CutStatus.approved)
+    assert client.post(f"/api/cuts/{cut_id}/copy-guide", headers=_HX).status_code == 409
+    bare = _make_cut(client._session_factory, models.CutStatus.in_review)   # no guide
+    resp = client.post(f"/api/cuts/{bare}/copy-guide", headers=_HX)
+    assert resp.status_code == 409 and "no script" in resp.json()["detail"]
+    assert client.post("/api/cuts/999999/copy-guide", headers=_HX).status_code == 404
+
+
+def test_an_approved_cut_can_go_back_to_review(client):
+    """Approving was a one-way door: no edge back, no endpoint, so a typo noticed one click too late
+    meant publishing a cut you knew was wrong or abandoning it."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.approved)
+
+    html = client.get(f"/api/reels/{_reel_of(client, cut_id)}").text
+    assert f'hx-post="/api/cuts/{cut_id}/unapprove"' in html
+
+    assert client.post(f"/api/cuts/{cut_id}/unapprove").status_code == 200
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).status == models.CutStatus.in_review
+    finally:
+        db.close()
+
+
+def test_a_posted_cut_cannot_go_back_to_review(client):
+    """Past a live post, editing does not correct it — it produces a different video from it."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.approved)
+    db = client._session_factory()
+    try:
+        db.get(models.Cut, cut_id).platform_post_id = "yt-live"
+        db.commit()
+    finally:
+        db.close()
+
+    resp = client.post(f"/api/cuts/{cut_id}/unapprove", headers=_HX)
+    assert resp.status_code == 409 and "already posted" in resp.json()["detail"]
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).status == models.CutStatus.approved
+    finally:
+        db.close()
+
+
+def test_unapprove_is_refused_from_any_other_status(client):
+    for status in (models.CutStatus.in_review, models.CutStatus.published, models.CutStatus.failed):
+        cut_id = _make_cut(client._session_factory, status)
+        assert client.post(f"/api/cuts/{cut_id}/unapprove", headers=_HX).status_code == 409, status
+    assert client.post("/api/cuts/999999/unapprove", headers=_HX).status_code == 404
 
 
 def test_publish_from_approved_enqueues_job(client):

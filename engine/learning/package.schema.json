@@ -43,7 +43,8 @@
      "enum": [
       "image",
       "audio",
-      "video"
+      "video",
+      "captions"
      ]
     },
     "sha256": {

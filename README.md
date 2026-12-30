@@ -188,7 +188,9 @@ Both actions are gated to `in_review` — they're not available once a cut is ap
 
 ### Edit and approve
 
-While `in_review`, the caption, hashtags, and every beat field (duration, voiceover script, visual direction, on-screen text) are editable inline. Click **Save changes** to persist an edit, then **Approve** when the cut is ready to render into a final video (or publish, if it's already rendered how you want). Approve asks for confirmation first, because there is no way back to `in_review`: after it, the caption, scenes, opening line and thumbnail can no longer be edited.
+While `in_review`, the caption, hashtags, and every beat field (duration, voiceover script, visual direction, on-screen text) are editable inline. Click **Save changes** to persist an edit, then **Approve** when the cut is ready to render into a final video (or publish, if it's already rendered how you want). Approve asks for confirmation, since an approved cut is not editable — but it is reversible: **Back to review** returns it to `in_review`, up until something has actually been posted.
+
+Each platform gets its own copy of the script, so an edit here applies to this version only. **Copy to the others** writes this version's script, caption and hashtags onto the reel's other versions, skipping any that are already approved or published.
 
 ### Publishing
 
@@ -198,7 +200,7 @@ Once a cut is `approved`, click **Publish** (it asks for confirmation — this a
 3. Upload via the platform's publisher (YouTube Data API resumable upload, or Instagram Graph API container create/poll/publish) using a caption built from the saved caption plus a Wikipedia attribution block, if any assets need it.
 4. Commit the platform's post ID the moment the upload succeeds — a retried publish on an already-posted cut finalizes without re-uploading.
 
-A cut that fails to publish lands in `failed` with the real error shown on the card; "Retry publish" tries again without re-rendering (unless the video is now stale relative to the guide, in which case you're asked to re-render first). **TikTok publishing is not implemented on purpose** — `TikTokPublisher.publish()` raises an explicit error; TikTok cuts can be rendered and reviewed but must be uploaded to the platform manually. Once published, the cut card shows views/likes/comments, refreshed automatically every 6 hours (`pull_publish_metrics`) once the platform allows it; before the first pull it shows "checked every 6h".
+A reel whose generation failed shows the error and a **Write the script again** button, which re-runs enrichment and generation with the same settings rather than making you re-paste the context. A cut that fails to publish lands in `failed` with the real error shown on the card; "Retry publish" tries again without re-rendering (unless the video is now stale relative to the guide, in which case you're asked to re-render first). **TikTok publishing is not implemented on purpose** — `TikTokPublisher.publish()` raises an explicit error; TikTok cuts can be rendered and reviewed but must be uploaded to the platform manually. Once published, the cut card shows views/likes/comments, refreshed automatically every 6 hours (`pull_publish_metrics`) once the platform allows it; before the first pull it shows "checked every 6h".
 
 #### Publishing setup
 
@@ -220,7 +222,7 @@ The **Insights** page (linked in the top nav, `/api/insights`) has three section
 
 ### Reel list and pipeline panel
 
-`GET /api/reels` lists every reel with status, per-cut platform badges, latest quality score, and max views. Clicking into a reel (`GET /api/reels/{id}`) shows a pipeline cost/latency/quality panel sourced from `StageEvent` rows (one per LLM stage, however many calls it made, plus each render's composite stage and every asset-generation call and publish-adjacent call this reel has made), followed by each cut's card.
+`GET /api/reels` lists every reel with status, per-cut platform badges, latest quality score, and max views, filterable by status (`?status=failed`) so a reel that needs attention is findable without reading the whole list. Clicking into a reel (`GET /api/reels/{id}`) shows a pipeline cost/latency/quality panel sourced from `StageEvent` rows (one per LLM stage, however many calls it made, plus each render's composite stage and every asset-generation call and publish-adjacent call this reel has made), followed by each cut's card.
 
 ---
 
@@ -346,7 +348,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (5226 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (5240 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)

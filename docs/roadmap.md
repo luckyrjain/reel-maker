@@ -1046,25 +1046,45 @@ breakdown, and CLAUDE.md's Key conventions for the rules a future template has t
 
 - Auth / rate-limiting scope decision — still the silent absence the gap
   analysis flagged, not yet an explicit "we chose not to, because X"
-- **A failed reel is still a dead end.** `REEL_TRANSITIONS` allows
-  `failed → draft`, but no endpoint does it, so a reel whose generation failed
-  on a transient 429 has to be recreated by re-pasting the whole context and
-  paying for the pipeline again. The most expensive, most failure-prone stage in
-  the app is the one with no retry button.
-- **No unapprove.** `CUT_TRANSITIONS` has no `approved → in_review` edge, so a
-  typo found after Approve can only be published or abandoned. The confirmation
-  dialog now warns about this; it does not fix it.
-- **No way to remove, archive or filter a reel.** Failed and abandoned reels
-  accumulate at 50/page forever and also feed `load_reel_stats()`.
-- **A lesson video has no captions.** `from_cut()` does not carry the Cut's
-  existing SRT into the bundle, the package schema has no field for it, and the
-  child app has no caption route — so for a deaf or hard-of-hearing child, a
-  lesson whose narration is baked into the video has no content at all. Needs a
-  schema change, so it was out of scope for a template-and-CSS pass.
-- **`GET /media/{sha256}` (child app) has no byte-range support**, so a multi-MB
-  lesson video may refuse to play or seek in Safari. Already recorded in
-  `docs/specs/2026-12-29-learning-from-cut-video-design.md`; worth closing before
-  the family trial, and it makes the captions gap above moot until it is.
+- **"Scheduled" remains a state nothing can produce.** No date picker, no scheduler; the cut card now
+  says so plainly instead of implying one exists. Closing it means a real scheduling trigger, not a
+  template change.
+- **No way to delete or archive a reel.** The list can now be filtered by status, which was the
+  pressing half; actually removing a reel still has no route, and a deleted reel would also have to
+  leave `load_reel_stats()` consistent.
+- **Operator UI conventions are kept by convention.** There is no guard for a class referenced in
+  markup and defined in no stylesheet, for a control without an accessible name, or for a polled
+  fragment without a live region — each of which this review found in production. An AST or
+  template-lint guard in the style of `tests/test_module_seams.py` would make them structural rather
+  than remembered.
+
+### Closed by the follow-up pass
+
+Everything the UI review surfaced and the first pass did not fix, fixed:
+
+- **A failed reel is no longer a dead end.** `POST /api/reels/{id}/regenerate` re-runs enrichment and
+  generation with the `generation_path` the original run asked for, so a transient 429 costs a click
+  rather than re-pasting a 40-line script and paying for the pipeline again.
+- **Approve is no longer a one-way door.** `CUT_TRANSITIONS` gained `approved → in_review` and
+  `POST /api/cuts/{id}/unapprove` uses it — refused once `platform_post_id` is set, because past a
+  live post an edit does not correct it, it produces a different video from the one that is published.
+- **The reel list can be filtered by status**, so a failed reel is findable without reading 50 rows.
+- **One edit can be copied to a reel's other versions.** `POST /api/cuts/{id}/copy-guide` writes the
+  guide, caption and hashtags onto siblings still in `draft`/`in_review`, keeping each cut's own
+  `platform`, and skips anything already approved or published rather than rewriting it underneath
+  the operator. The card now also says the versions hold separate copies, which was the actual trap.
+- **A lesson video has captions.** `package.schema.json` gained a `captions` media kind (WebVTT,
+  with its own signature in `_SIGNATURES`; it deliberately does *not* satisfy
+  `every_part_has_audio()` — captions are a second way to receive the narration, not narration), and
+  `from_cut()` converts the source Cut's `.srt` and carries it into the bundle. The child's player
+  renders it as a `<track>` inside the `<video>`.
+- **`GET /media/{sha256}` answers byte ranges**, which a multi-MB lesson video needs in order to play
+  or seek at all in Safari.
+- **The operator's own `<track>` was pointing at an SRT** — shipped in the first pass, and wrong: a
+  browser renders WebVTT and nothing else, silently. `GET /api/cuts/{id}/captions.vtt` converts, via
+  a new `engine/render/srt.py::srt_to_vtt()`; the `.srt` stays the download.
+
+
 
 ---
 

@@ -67,6 +67,8 @@ def media_items(content: dict) -> list[dict]:
 
 def every_part_has_audio(content: dict) -> bool:
     parts = content["scenes"] if content["type"] == "LESSON" else [content]
+    # Captions deliberately do not satisfy this: they are a second way to receive the narration,
+    # not narration itself.
     return all(
         any(m["kind"] in ("audio", "video") for m in part["media"])
         for part in parts
@@ -109,7 +111,14 @@ _SIGNATURES = {
     "audio/mpeg": lambda b: b.startswith(b"ID3") or (len(b) > 1 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0),
     "image/svg+xml": lambda b: b.lstrip().startswith((b"<svg", b"<?xml")),
     "video/mp4": lambda b: len(b) >= 8 and b[4:8] == b"ftyp",
+    # A <track> renders WebVTT and nothing else. A lesson's narration is baked into its video, so
+    # without captions a deaf or hard-of-hearing child gets no lesson content at all.
+    "text/vtt": lambda b: b.lstrip().startswith(b"WEBVTT"),
 }
+
+# A media item's `kind` is normally the MIME type's own prefix ("image/png" for kind "image").
+# Captions are the one kind whose wire type does not start with its name.
+_KIND_TYPES = {"captions": "text/vtt"}
 _SVG_ACTIVE = re.compile(rb"<\s*(?:script|foreignObject|image|use|a|iframe|style)\b|\bon\w+\s*=|href|<!DOCTYPE|<!ENTITY|url\(", re.I)
 
 
@@ -198,7 +207,10 @@ def import_bundle(db: Session, data: bytes) -> tuple[int, int]:
                 body = media.get(item["sha256"])
                 if body is None:
                     body = read_media(item["sha256"])
-                if not media_type(body).startswith(f"{item['kind']}/"):
+                found = media_type(body)
+                expected = _KIND_TYPES.get(item["kind"])
+                ok = found == expected if expected else found.startswith(f"{item['kind']}/")
+                if not ok:
                     raise PackageError(f"a media file is not {item['kind']}")
         except PackageError as e:
             raise PackageError(f"{name[:80]}: {e}") from e

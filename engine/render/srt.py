@@ -44,3 +44,26 @@ def write_srt(cues: list[CaptionSegment], path: Path) -> Path | None:
 
     path.write_text("\n".join(blocks), encoding="utf-8")
     return path
+
+
+def srt_to_vtt(srt_text: str) -> str:
+    """Convert SubRip text to WebVTT.
+
+    A `<track>` element renders WebVTT and nothing else — a browser handed SubRip shows no captions
+    at all, silently. The render writes `.srt` (which is what every editor and both publish targets
+    want, and what the operator downloads), so the one in-browser consumer converts.
+
+    The two formats differ in exactly three ways that matter here: the `WEBVTT` header, `,` rather
+    than `.` as the decimal separator in a timestamp, and cue numbers being optional. Anything this
+    does not recognise is passed through untouched rather than dropped, so a malformed input
+    degrades to captions that are wrong rather than to no captions and no explanation.
+    """
+    lines = ["WEBVTT", ""]
+    for raw in srt_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw.rstrip()
+        if "-->" in line:
+            # 00:00:01,250 --> 00:00:03,000   ->   00:00:01.250 --> 00:00:03.000
+            left, _, right = line.partition("-->")
+            line = f"{left.strip().replace(',', '.')} --> {right.strip().replace(',', '.')}"
+        lines.append(line)
+    return "\n".join(lines).rstrip("\n") + "\n"

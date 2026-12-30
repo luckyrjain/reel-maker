@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5226 tests across 96 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5240 tests across 96 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -233,7 +233,11 @@ api/
                       choose_hook_variant() calls guide_edit.py::replace_beat_vo() the same way,
                       keeping its own "beat 0 must be a hook beat" validation (an HTTP-level rule)
                       in the router
-    cut_media.py      GET video stream, GET thumbnail/{index} stream, GET subtitles stream — split
+    cut_media.py      GET video stream, GET thumbnail/{index} stream, GET subtitles stream, GET
+                      captions.vtt (the same captions as WebVTT, for the review page's <track> --
+                      a <track> renders WebVTT and nothing else, so handed the .srt the render
+                      writes a browser shows no captions and says nothing about why; the .srt stays
+                      the download, which is what an editor and both publish targets want) — split
                       out of cuts.py (Phase 7t, candidate 2 of the same improve-codebase-
                       architecture review that produced candidate 1's _resolve_within_video_store()
                       extraction, which this module now owns); _resolve_within_video_store(path_str)
@@ -788,7 +792,9 @@ engine/
                       pre-existing beat-relative meaning for BOTH fields — see this file's Key
                       conventions entry on offset handling, this is the single most safety-critical
                       rule in this module
-    srt.py            write_srt(cues, path) -> Path | None (Phase 5d, new module) — pure
+    srt.py            write_srt(cues, path) -> Path | None, and srt_to_vtt(text) -> str (the one
+                      in-browser consumer converts: a <track> and the child's lesson player both
+                      need WebVTT, while the render writes .srt). (Phase 5d, new module) — pure
                       list[CaptionSegment] -> .srt formatter (sequential numbering, HH:MM:SS,mmm
                       timestamps), no ffmpeg/network; None (writes nothing) for empty cues, same
                       "degrade gracefully" posture as the rest of this package. Input is already
@@ -2174,6 +2180,33 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 - **Paid-call budget cap**: `metered_llm.enforce_budget()` (was `generate._enforce_paid_call_budget()` until Phase 8l) checks `paid_call_count(db, reel.id) < Settings.max_paid_llm_calls_per_reel` at task entry and before each standard-path attempt (the first included); best-effort stages are skipped instead (`metered_call(best_effort=True)`). It counts metered stages billed as NVIDIA, not calls: a visuals stage of up to 3 calls or an enrich stage of n/3 batches counts once (`detail["calls"]` shows the real number); the structured path's stages are not gated. It's a lifetime-per-reel count (no per-job scoping) — not exploitable today since nothing re-triggers a `generate` Job for a reel that already has one, but a future "regenerate guide" flow would need an explicit reset path, not just raising the global setting.
 - **Cost estimates come from real history, not guessed token counts**: `engine/generation/estimate.py::estimate_generation()` averages actual `StageEvent.cost_usd` from past reels on the same generation path — reels where the structured path fell through to standard (`job.meta["structured_fallback"]`) are excluded from the "standard" bucket so they don't inflate it with wasted structured-attempt cost. Reports "no history yet" rather than fabricating a number.
 - **Cut status "failed" is ambiguous by design**: it covers both a failed render and a failed publish. `CUT_TRANSITIONS["failed"]` allows both `"draft"` (retry render) and `"approved"` (retry publish) — which target applies is decided by which endpoint the operator hits (`/render` vs `/publish`), not tracked on the Cut itself.
+- **Approve is reversible until it is posted.** `CUT_TRANSITIONS` carries `approved → in_review` and
+  `POST /api/cuts/{id}/unapprove` uses it, refused once `platform_post_id` is set: past a live post an
+  edit does not correct it, it produces a different video from the one that is published. The edge was
+  absent for a long time, which meant a typo found one click after Approve could only be published or
+  abandoned.
+- **A failed reel can be retried in place.** `POST /api/reels/{id}/regenerate` moves it
+  `failed → draft → enriching` (both edges already existed; nothing used them) and re-enqueues
+  `enrich_context` with the SAME `generation_path` the original run asked for, read off the previous
+  enrich job's `meta` — a retry that quietly becomes a different request is not a retry.
+- **A guide can be copied to a reel's other cuts**, because they hold separate copies and one typo was
+  otherwise two or three identical hand edits. `POST /api/cuts/{id}/copy-guide` writes guide, caption
+  and hashtags onto siblings still in `draft`/`in_review`, keeps each cut's own `guide["platform"]`,
+  and SKIPS anything approved or further on rather than rewriting it underneath the operator. Each
+  sibling's own `rendered_guide_fingerprint` still decides whether its video went stale.
+- **Captions reach a browser as WebVTT or not at all.** A `<track>` renders WebVTT only; handed SubRip
+  it shows nothing and reports nothing. The render writes `.srt` (what editors and both publish targets
+  want), so the two in-browser consumers convert: `GET /api/cuts/{id}/captions.vtt` for the operator,
+  and `from_cut()` carrying a converted copy into the lesson bundle as a `captions` media part for the
+  child. This bit once already — the first version of the review fix pointed `<track>` at `/subtitles`.
+- **A media kind's `kind` is normally its MIME prefix; `captions` is the exception.**
+  `packages._KIND_TYPES` maps it to `text/vtt` exactly, since "captions/" is not a media type.
+  Captions deliberately do NOT satisfy `every_part_has_audio()`: they are a second way to receive the
+  narration, not narration.
+- **The child's `GET /media/{sha256}` answers one byte range.** A lesson IS a video, and Safari asks
+  for a range up front and gives up on a 200 carrying the whole file. Anything a media element would
+  not send (several ranges, a non-bytes unit, a start past the end, nonsense) is answered whole rather
+  than with a 416 — a child losing their lesson to a header they did not send is the worse outcome.
 - **An emptied field is an edit.** `api/routers/cuts.py::update_cut` tests MEMBERSHIP (`if "caption" in
   form`) for `caption`, `hashtags_raw` and `visual_direction`, not truthiness. The old truthiness guard
   read an emptied textarea as "not submitted", so deleting a bad caption returned a 200 and a card

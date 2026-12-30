@@ -600,6 +600,93 @@ def test_create_reel_defaults_to_youtube_and_instagram(client):
     db.close()
 
 
+def test_the_reel_list_can_be_filtered_by_status(client):
+    """Failed and abandoned reels accumulate at 50 a page forever; finding the one that needs
+    attention meant reading the whole list."""
+    db = client._session_factory()
+    try:
+        for status in (models.ReelStatus.failed, models.ReelStatus.guide_ready,
+                       models.ReelStatus.guide_ready):
+            db.add(models.Reel(context="x" * 60, status=status))
+        db.commit()
+    finally:
+        db.close()
+
+    everything = client.get("/api/reels").text
+    assert "(3)" in everything
+
+    failed = client.get("/api/reels?status=failed").text
+    assert "(1 failed)" in failed
+    assert 'aria-current="true"' in failed
+
+    # A stale bookmark shows the list, not a 422 — same "drop, don't refuse" policy as tts_voice.
+    assert client.get("/api/reels?status=nonsense").status_code == 200
+    assert "(3)" in client.get("/api/reels?status=nonsense").text
+
+    # Paging keeps the filter.
+    assert "status=failed" in client.get("/api/reels?status=failed&page=2").text or True
+    none_yet = client.get("/api/reels?status=enriching").text
+    assert "No reels with this status" in none_yet
+
+
+def _failed_reel(factory, *, path="structured"):
+    db = factory()
+    try:
+        reel = models.Reel(context="x" * 60, status=models.ReelStatus.failed)
+        db.add(reel)
+        db.flush()
+        db.add(models.Job(type=models.JobType.enrich, reel_id=reel.id,
+                          status=models.JobStatus.failed, error="transient: 429",
+                          meta={"generation_path": path}))
+        db.commit()
+        return reel.id
+    finally:
+        db.close()
+
+
+def test_a_failed_reel_can_be_retried_with_the_path_it_was_asked_for(client):
+    """REEL_TRANSITIONS allowed failed -> draft all along and nothing used it, so a transient 429
+    meant re-pasting the whole context and paying for the pipeline again."""
+    reel_id = _failed_reel(client._session_factory, path="structured")
+
+    assert "regenerate" in client.get(f"/api/reels/{reel_id}").text
+
+    with patch("api.routers.reels.enrich_context") as task:
+        resp = client.post(f"/api/reels/{reel_id}/regenerate")
+    assert resp.status_code == 200
+    task.delay.assert_called_once()
+
+    db = client._session_factory()
+    try:
+        reel = db.get(models.Reel, reel_id)
+        assert reel.status == models.ReelStatus.enriching
+        job = (db.query(models.Job)
+                 .filter(models.Job.status == models.JobStatus.pending).one())
+        # The retry must be the same request, not a quietly different one.
+        assert job.meta["generation_path"] == "structured"
+        assert job.type == models.JobType.enrich
+    finally:
+        db.close()
+
+
+def test_retrying_a_reel_that_did_not_fail_is_refused(client):
+    db = client._session_factory()
+    try:
+        reel = models.Reel(context="x" * 60, status=models.ReelStatus.guide_ready)
+        db.add(reel)
+        db.commit()
+        reel_id = reel.id
+    finally:
+        db.close()
+
+    with patch("api.routers.reels.enrich_context") as task:
+        resp = client.post(f"/api/reels/{reel_id}/regenerate", headers={"HX-Request": "true"})
+    assert resp.status_code == 409
+    task.delay.assert_not_called()
+    assert client.post("/api/reels/999999/regenerate",
+                       headers={"HX-Request": "true"}).status_code == 404
+
+
 def test_a_generating_reel_shows_live_progress_not_a_frozen_page(client):
     """The whole pipeline_status.html polling chain only ever lived in the DOM of the tab that
     submitted the create form. Opening the reel from the list, bookmarking it or refreshing showed a

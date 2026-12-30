@@ -148,10 +148,55 @@ def journal(request: Request, child: LearningChild = Depends(current_child), db:
 
 
 @app.get("/media/{sha256}")
-def media(sha256: str, child: LearningChild = Depends(current_child), db: Session = Depends(get_db)):
+def media(sha256: str, request: Request, child: LearningChild = Depends(current_child),
+          db: Session = Depends(get_db)):
+    """One media part. Answers a byte range, because a lesson IS a video.
+
+    Safari will not play — or will not let a child seek within — a multi-MB video served without
+    range support; it asks for one range up front and gives up on a 200 carrying the whole file.
+    The bytes are already in memory (they come from the package row), so this is a slice, not a
+    streaming rewrite: the point is the 206 and the headers, not saving the read.
+    """
     data = play.media(db, child, sha256)
-    return Response(data, media_type=packages.media_type(data), headers={
-        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+    headers = {
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        "Accept-Ranges": "bytes",
+    }
+    media_type = packages.media_type(data)
+    span = _byte_range(request.headers.get("range"), len(data))
+    if span is None:
+        return Response(data, media_type=media_type, headers=headers)
+    start, end = span                      # inclusive, as HTTP counts them
+    headers["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
+    return Response(data[start:end + 1], status_code=206, media_type=media_type, headers=headers)
+
+
+def _byte_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """Parse one `Range: bytes=...` header into inclusive (start, end), or None to send it whole.
+
+    Deliberately narrow: a single range only, which is all any browser asks a media element for.
+    Anything else — several ranges, a unit that is not bytes, a start past the end, nonsense — is
+    answered with the whole file rather than a 416, because a child losing their lesson to a header
+    they did not send is worse than a slightly over-generous response.
+    """
+    if not header or size == 0:
+        return None
+    unit, _, spec = header.partition("=")
+    if unit.strip().lower() != "bytes" or "," in spec:
+        return None
+    first, _, last = spec.strip().partition("-")
+    try:
+        if not first:                       # bytes=-500 — the last 500 bytes
+            length = int(last)
+            return (max(size - length, 0), size - 1) if length > 0 else None
+        start = int(first)
+        end = int(last) if last else size - 1
+    except ValueError:
+        return None
+    end = min(end, size - 1)
+    if start > end or start >= size:
+        return None
+    return start, end
 
 
 def _activity_page(request: Request, db: Session, child: LearningChild, code: str, *, screen: int = 1,

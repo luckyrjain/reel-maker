@@ -1,19 +1,25 @@
-{% macro one(m) %}
+{# `captions` are rendered as a <track> INSIDE the video they belong to, never as a thing of their
+   own, so the macros pair them up rather than walking the list item by item. #}
+{% macro _track(items) %}{% for m in items if m.kind == "captions" %}
+    <track kind="captions" srclang="en" label="English" src="/media/{{ m.sha256 }}" default>
+{% endfor %}{% endmacro %}
+
+{% macro one(m, siblings=[]) %}
 {% if m.kind == "image" %}<img src="/media/{{ m.sha256 }}" alt="{{ m.alt }}">
 {# A lesson's narration is baked into its video, so a video that will not play is the whole lesson
    missing. The text inside the element is what a browser shows when it cannot play the file at all. #}
-{% elif m.kind == "video" %}<video controls playsinline preload="metadata" src="/media/{{ m.sha256 }}" aria-label="Watch: {{ m.alt }}">
+{% elif m.kind == "video" %}<video controls playsinline preload="metadata" src="/media/{{ m.sha256 }}" aria-label="Watch: {{ m.alt }}">{{ _track(siblings) }}
     <p class="notice">This video will not play on this tablet. Ask a grown-up to help.</p>
 </video>
-{% else %}<audio controls preload="none" src="/media/{{ m.sha256 }}" aria-label="Listen: {{ m.alt }}">
+{% elif m.kind == "audio" %}<audio controls preload="none" src="/media/{{ m.sha256 }}" aria-label="Listen: {{ m.alt }}">
     <p class="notice">This sound will not play on this tablet. Ask a grown-up to help.</p>
 </audio>{% endif %}
 {% endmacro %}
 
-{% macro media(items) %}{% for m in items %}{{ one(m) }}{% endfor %}{% endmacro %}
+{% macro media(items) %}{% for m in items if m.kind != "captions" %}{{ one(m, items) }}{% endfor %}{% endmacro %}
 
 {# An answer option is a <label>, and a player inside a label hands every tap on play, pause or seek
    to the radio as well — so a child fiddling with the sound would silently change their answer. The
    schema allows any media kind on an option, so split it: pictures inside the label, players after. #}
 {% macro pictures(items) %}{% for m in items if m.kind == "image" %}{{ one(m) }}{% endfor %}{% endmacro %}
-{% macro players(items) %}{% for m in items if m.kind != "image" %}{{ one(m) }}{% endfor %}{% endmacro %}
+{% macro players(items) %}{% for m in items if m.kind in ("audio", "video") %}{{ one(m, items) }}{% endfor %}{% endmacro %}

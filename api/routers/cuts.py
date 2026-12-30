@@ -83,6 +83,15 @@ def latest_failed_job_for_cut(db: Session, cut: models.Cut) -> models.Job | None
     )
 
 
+def _sibling_count(db: Session, cut: models.Cut) -> int:
+    """How many OTHER cuts this reel has, so the card can say the script is per-platform."""
+    return (
+        db.query(models.Cut)
+        .filter(models.Cut.reel_id == cut.reel_id, models.Cut.id != cut.id)
+        .count()
+    )
+
+
 def _cut_card(request: Request, cut: models.Cut, db: Session) -> HTMLResponse:
     return templates.TemplateResponse(
         request, "fragments/cut_card.html",
@@ -90,6 +99,7 @@ def _cut_card(request: Request, cut: models.Cut, db: Session) -> HTMLResponse:
             "cut": cut,
             "active_job": active_job_for_cut(db, cut),
             "failed_job": latest_failed_job_for_cut(db, cut),
+            "sibling_count": _sibling_count(db, cut),
         },
     )
 
@@ -242,6 +252,73 @@ def approve_cut(cut_id: int, request: Request, db: Session = Depends(get_db)):
             status_code=409, detail=f"Cannot approve from status '{cut.status.value}'"
         )
     transition(cut, "approved", CUT_TRANSITIONS)
+    db.commit()
+    return _cut_card(request, cut, db)
+
+
+@router.post("/cuts/{cut_id}/copy-guide", response_class=HTMLResponse)
+def copy_guide_to_siblings(cut_id: int, request: Request, db: Session = Depends(get_db)):
+    """Copy this cut's guide, caption and hashtags onto the reel's other cuts.
+
+    A default reel has one cut per platform and their guides start byte-identical, so fixing one
+    voiceover typo meant making the same edit two or three times by hand — and an operator who fixed
+    only the first shipped platforms that disagree with each other.
+
+    Only overwrites a sibling that is still editable (`draft` or `in_review`); an approved, publishing
+    or published cut is left alone rather than being silently rewritten underneath the operator. The
+    copy is a plain value copy, so each sibling's own `rendered_guide_fingerprint` still decides
+    whether its video went stale — see `engine/publish/gate.py`.
+    """
+    cut = db.get(models.Cut, cut_id)
+    if not cut:
+        raise HTTPException(status_code=404, detail="Cut not found")
+    if cut.status.value != "in_review":
+        raise HTTPException(
+            status_code=409, detail=f"Can only copy from a cut in review, not '{cut.status.value}'"
+        )
+    if not cut.guide:
+        raise HTTPException(status_code=409, detail="This cut has no script to copy")
+
+    siblings = (
+        db.query(models.Cut)
+        .filter(models.Cut.reel_id == cut.reel_id, models.Cut.id != cut.id)
+        .with_for_update()
+        .all()
+    )
+    for other in siblings:
+        if other.status.value not in ("draft", "in_review"):
+            continue
+        guide = dict(cut.guide)
+        guide["platform"] = other.platform.value   # the one field that is genuinely per-platform
+        other.guide = guide
+        other.caption = cut.caption
+        other.hashtags = list(cut.hashtags) if cut.hashtags else cut.hashtags
+    db.commit()
+    return _cut_card(request, cut, db)
+
+
+@router.post("/cuts/{cut_id}/unapprove", response_class=HTMLResponse)
+def unapprove_cut(cut_id: int, request: Request, db: Session = Depends(get_db)):
+    """Back to `in_review`, so an approved cut can be edited again.
+
+    Approving used to be a one-way door — `CUT_TRANSITIONS` had no edge back and nothing tried — so a
+    caption typo noticed one click too late left the operator publishing a cut they knew was wrong or
+    abandoning it. Refused once `platform_post_id` is set: past that, editing does not correct the
+    post that is live, it produces a different video from it.
+    """
+    cut = db.get(models.Cut, cut_id, with_for_update=True)   # see trigger_render
+    if not cut:
+        raise HTTPException(status_code=404, detail="Cut not found")
+    if cut.status.value != "approved":
+        raise HTTPException(
+            status_code=409, detail=f"Cannot go back to review from status '{cut.status.value}'"
+        )
+    if cut.platform_post_id:
+        raise HTTPException(
+            status_code=409,
+            detail="This is already posted — editing it here would not change the live post",
+        )
+    transition(cut, "in_review", CUT_TRANSITIONS)
     db.commit()
     return _cut_card(request, cut, db)
 

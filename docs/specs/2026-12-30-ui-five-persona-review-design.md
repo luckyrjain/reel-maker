@@ -157,27 +157,19 @@ Final: **5223 passed, 3 skipped, 1 deselected**; `ruff check --select F,E9` clea
 
 ## Out of scope / still open
 
-Recorded in `docs/roadmap.md`'s "Not started" list so they are tracked rather than lost:
+A follow-up pass closed everything on this list except the three below, which need more than a
+template or a route — see `docs/roadmap.md`'s "Closed by the follow-up pass" for what landed, and the
+Corrections section at the end of this file for the one defect the first pass shipped.
 
-- **A failed reel is still a dead end.** `REEL_TRANSITIONS` allows `failed → draft` and no endpoint
-  does it, so a generation that died on a transient 429 means re-pasting the whole context and paying
-  for the pipeline again. The most expensive, most failure-prone stage has no retry button. Needs a
-  route and a state move, not a template change.
-- **No unapprove.** `CUT_TRANSITIONS` has no `approved → in_review` edge. The new confirmation warns
-  about it; it does not fix it.
-- **No way to remove, archive or filter a reel.** They accumulate at 50/page and feed
-  `load_reel_stats()`.
-- **A lesson video has no captions.** `from_cut()` does not carry the Cut's existing SRT into the
-  bundle, `package.schema.json` has no field for it, and the child app has no caption route — so for
-  a deaf or hard-of-hearing child a lesson whose narration is baked into the video has no content at
-  all. Needs a schema change.
-- **`GET /media/{sha256}` has no byte-range support**, so a multi-MB lesson video may refuse to play
-  or seek in Safari — which makes the captions gap above moot until it is closed. Already recorded in
-  `docs/specs/2026-12-29-learning-from-cut-video-design.md`.
-- **Per-platform cuts still duplicate every edit** with no bulk action and nothing on the page saying
-  the beat tables are copies.
-- **"Scheduled" remains a state nothing can produce.** The card now says so instead of implying a
-  scheduler exists.
+- **"Scheduled" is a state nothing can produce.** No date picker, no scheduler. The card now says so
+  rather than implying one exists; closing it means a real scheduling trigger.
+- **No way to delete or archive a reel.** The list can be filtered by status now, which was the
+  pressing half; removal still has no route, and would have to leave `load_reel_stats()` consistent.
+- **These conventions are kept by convention.** Nothing guards against a class referenced in markup
+  and defined in no stylesheet, a control with no accessible name, or a polled fragment with no live
+  region — each of which this review found in production, and each of which a future template can
+  reintroduce silently. An AST or template-lint guard in the style of `tests/test_module_seams.py`
+  would make them structural.
 
 ## See also
 
@@ -189,4 +181,17 @@ Recorded in `docs/roadmap.md`'s "Not started" list so they are tracked rather th
 
 ## Corrections
 
-Nothing yet. Findings from any later review round on PR #77 belong here.
+**The captions this review asked for were wired to the wrong format.** The first pass added
+`<track kind="captions" src=".../subtitles">` to the operator's video — and `/subtitles` serves
+`application/x-subrip`. A `<track>` renders WebVTT and nothing else: handed SubRip it displays no
+captions and reports nothing, so the fix looked done and did nothing. Found by re-reading the diff
+rather than by a reviewer, which is the argument for re-reading the diff. Closed with
+`engine/render/srt.py::srt_to_vtt()` and `GET /api/cuts/{id}/captions.vtt`; the `.srt` stays the
+download, since that is what an editor and both publish targets want.
+
+Worth noting what the accessibility reviewer did and did not catch here. It correctly identified that
+the SRT already existed and was never wired as a `<track>` — the finding was right. The format was
+not part of the finding, and the fix inherited that gap. A finding naming the element but not the
+wire format is half a specification.
+
+Later findings from any review round on PR #77 belong below this line.

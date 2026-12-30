@@ -6,6 +6,7 @@
 {% set editable = st == "in_review" %}
 {% set active_job = active_job|default(none) %}
 {% set failed_job = failed_job|default(none) %}
+{% set sibling_count = sibling_count|default(0) %}
 
 <div id="cut-card-{{ cut.id }}" class="cut-card">
 
@@ -119,6 +120,20 @@
     </div>
   </form>
 
+  {# Each platform has its own copy of the script, so one typo used to be two or three identical
+     edits by hand — and fixing only the first shipped platforms that disagree. #}
+  {% if sibling_count %}
+  <p class="field-hint" style="margin-top:10px;">
+    This reel has {{ sibling_count + 1 }} versions, each with its own copy of the script — edits here
+    apply to this one only.
+    <button class="btn-save" style="margin-left:6px;"
+        hx-post="/api/cuts/{{ cut.id }}/copy-guide"
+        hx-confirm="Copy this script, caption and hashtags onto the reel's other {{ sibling_count }} version{{ 's' if sibling_count != 1 }}? Any that are already approved or published are left alone."
+        hx-target="#cut-card-{{ cut.id }}"
+        hx-swap="outerHTML">Copy to the others</button>
+  </p>
+  {% endif %}
+
   {% else %}
   {# ── Read-only caption / hashtags / beats ── #}
 
@@ -171,7 +186,7 @@
       controls playsinline loop
       style="width:100%;max-width:280px;border-radius:10px;display:block;"
     >{% if cut.subtitle_path %}
-      <track kind="captions" srclang="en" label="English" src="/api/cuts/{{ cut.id }}/subtitles" default>
+      <track kind="captions" srclang="en" label="English" src="/api/cuts/{{ cut.id }}/captions.vtt" default>
     {% endif %}</video>
     <p style="font-size:0.8rem;color:#6b7280;margin-top:6px;">
       {{ "%.1f" | format(cut.duration_s or 0) }}s ·
@@ -239,6 +254,10 @@
     {% elif st == "approved" %}
     <div id="publish-section-{{ cut.id }}" role="status" aria-live="polite" style="margin-top:10px;">
       <p class="success" style="margin-bottom:8px;">Approved — ready to publish.</p>
+      <p style="margin-bottom:8px;"><button class="btn-save"
+          hx-post="/api/cuts/{{ cut.id }}/unapprove"
+          hx-target="#cut-card-{{ cut.id }}"
+          hx-swap="outerHTML">Back to review</button></p>
       {% if cut.platform.value == "tiktok" %}
       <p class="field-hint">TikTok has no automatic publishing yet. Download the MP4 above and upload
         it in the TikTok app.</p>

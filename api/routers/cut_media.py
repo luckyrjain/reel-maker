@@ -10,12 +10,13 @@ docs/specs/2026-09-cut-media-router-split-module-design.md.
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from api import models
 from api.config import settings
 from api.db import get_db
+from engine.render.srt import srt_to_vtt
 
 router = APIRouter()
 
@@ -55,6 +56,24 @@ def stream_subtitles(cut_id: int, db: Session = Depends(get_db)):
         resolved,
         media_type="application/x-subrip",
         filename=f"reel_{cut.reel_id}_{cut.platform.value}.srt",
+    )
+
+
+@router.get("/cuts/{cut_id}/captions.vtt")
+def stream_captions_vtt(cut_id: int, db: Session = Depends(get_db)):
+    """The same captions as `/subtitles`, as WebVTT, for the `<track>` on the review page.
+
+    A `<track>` renders WebVTT and nothing else: handed the `.srt` the render actually writes, a
+    browser shows no captions and says nothing about why. The `.srt` stays the download — it is what
+    an editor and both publish targets want — and this is the one consumer that has to convert.
+    """
+    cut = db.get(models.Cut, cut_id)
+    if not cut or not cut.subtitle_path:
+        raise HTTPException(status_code=404, detail="Subtitles not found")
+    resolved = _resolve_within_video_store(cut.subtitle_path)
+    return Response(
+        srt_to_vtt(resolved.read_text(encoding="utf-8")),
+        media_type="text/vtt; charset=utf-8",
     )
 
 
