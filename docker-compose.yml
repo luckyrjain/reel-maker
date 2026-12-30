@@ -42,6 +42,14 @@ services:
   #   docker compose run --rm api alembic upgrade head
   api:
     build: .
+    # tini as PID 1 reaps orphaned child processes. Without it, any grandchild
+    # process that gets reparented to PID 1 (uvicorn itself never waits on
+    # processes it didn't start) becomes a permanent zombie — and once one
+    # accumulates, the container stops responding to new connections and
+    # can't even be `docker restart`ed (the daemon refuses: "PID is zombie
+    # and can not be killed"), only `docker compose up -d --force-recreate`
+    # or a Docker Desktop restart clears it. Seen twice in practice.
+    init: true
     ports:
       - "127.0.0.1:8000:8000"
     environment:
@@ -59,6 +67,7 @@ services:
 
   worker-generation:
     build: .
+    init: true  # see api's init comment — same zombie-reaping gap applies to every service here
     command: celery -A worker.celery_app worker -Q generation -c 4 -l info
     environment:
       DATABASE_URL: postgresql+psycopg2://reelmaker:reelmaker@postgres:5432/reelmaker
@@ -75,6 +84,7 @@ services:
 
   worker-rendering:
     build: .
+    init: true  # see api's init comment — ffmpeg subprocesses make this the most likely service to need it
     # --concurrency=1 and worker_max_tasks_per_child=10 (set in worker/celery_app.py,
     # not here) both matter for this queue specifically — see CLAUDE.md's Worker
     # queues section.
@@ -94,6 +104,7 @@ services:
 
   beat:
     build: .
+    init: true  # see api's init comment
     command: celery -A worker.celery_app beat -l info
     environment:
       DATABASE_URL: postgresql+psycopg2://reelmaker:reelmaker@postgres:5432/reelmaker
@@ -114,6 +125,7 @@ services:
   child:
     build: .
     profiles: ["learning"]
+    init: true  # see api's init comment
     command: uvicorn api.child_app:app --host 0.0.0.0 --port 8100 --no-access-log
     # This network has no way out, so nothing about a child can be sent to the internet, whatever
     # the code does (P0-40). It also means that this port cannot be published: use the proxy.
