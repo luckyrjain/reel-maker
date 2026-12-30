@@ -43,6 +43,9 @@ def clock(monkeypatch):
     clock = Clock()
     clock.at = datetime.combine(K.today(), time(6, 30), timezone.utc)
     monkeypatch.setattr("engine.learning.clock.now", clock)
+    # The tests reach the app as https://localhost; a real household sets its own
+    # LEARNING_CHILD_HOST in .env, and child_app answers 400 to any other host.
+    monkeypatch.setattr(child_app.settings, "learning_child_host", "localhost")
     monkeypatch.setattr(C, "pairing_lock", C.PairingLock())
     monkeypatch.setattr(play.secrets.SystemRandom, "shuffle", lambda self, x: x.sort(key=ORDER.index))
     return clock

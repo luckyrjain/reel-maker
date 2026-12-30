@@ -5,14 +5,13 @@
 <p class="kind">{{ activity.skill|skill_name }}</p>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 {% if activity.outcome %}
+<h2>{{ activity.prompt }}</h2>
+{{ m.media(activity.media) }}
 <section class="card" role="status">
     <h1>{% if activity.correct %}Yes, that is right.{% elif activity.outcome == "skip" %}Here is the answer.{% else %}Not this time.{% endif %}</h1>
     <p>The answer is <strong>{{ activity.answer }}</strong></p>
     <p>{{ activity.explanation }}</p>
 </section>
-<h2>{{ activity.prompt }}</h2>
-{{ m.media(activity.media) }}
-<ul class="options">{% for o in activity.options %}<li>{{ o.text }}{{ m.media(o.media) }}</li>{% endfor %}</ul>
 <p><a class="button" href="/home">Carry on</a></p>
 {% else %}
 <h1 class="scene" id="prompt">{{ activity.prompt }}</h1>
