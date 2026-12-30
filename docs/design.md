@@ -293,18 +293,21 @@ this project checks both.
 
 There is no SPA, no build step, and no component framework. The browser gets server-rendered
 Jinja2 and htmx swaps HTML fragments into it. That holds the whole stack in one language and
-removes a class of state-synchronisation bugs — but it moves the burden onto conventions the
-templates have to keep, and a five-persona review of every page (usability, WCAG 2.2 AA, visual
-craft, the child's experience, copy/IA) found that several of those conventions were being kept
-only by accident.
+removes the client-side store that usually has to be kept in step with the server — but it does
+not remove state synchronisation, it relocates it: a partial swap updates one hole in the DOM
+while the row behind it may have moved on, which is exactly the shape of the worst bug below. The
+burden lands on conventions the templates have to keep, and a five-persona review of every page
+(usability, WCAG 2.2 AA, visual craft, the child's experience, copy/IA) found several of those
+conventions were being kept only by accident.
 
 **Operator surface** — one power user, desktop, dense and functional.
 
 - **A fragment that polls must put its live region on the container, not on itself.**
   `render_status.html`, `publish_status.html` and `pipeline_status.html` each replace themselves
   with `hx-swap="outerHTML"`, so a `role="status"` on the fragment is destroyed by its own first
-  swap. The region belongs on the stable `#render-section-{id}` wrapper; the fragment carries
-  `aria-busy`.
+  swap. The region belongs on the stable wrapper the fragment is swapped *into* —
+  `#render-section-{id}`, `#publish-section-{id}`, or the reel page's own container for the
+  pipeline fragment — and the fragment carries `aria-busy`.
 - **A fragment that finishes must bring down whatever grew outside it.** The sharpest instance of
   the general problem with partial swaps: `render_status.html` owns `#render-section-{id}`, but
   when a render completes the cut becomes `in_review` and an entire editing surface — caption,
@@ -333,6 +336,28 @@ only by accident.
   And `htmx-errors.js` handles `sendError`/`timeout`, not just `responseError`, because the
   silent case — a request that never reached a restarting uvicorn — was the one the operator could
   not diagnose at all.
+- **A `<th>` does not name a form control.** The beat editor put four inputs per row under column
+  headers and nothing else, so a screen reader announced "edit text, blank" twenty-odd times per
+  card on the app's main editing surface. Each field carries its own `aria-label` naming the row
+  and the column ("Scene 3 voiceover script"). Any future table of inputs needs the same; the
+  header is for sighted scanning only.
+- **Every interactive thing needs a visible focus state and a real hit area.** The sheet styled
+  `:focus` for inputs and nothing else, so tabbing through a cut card was invisible, and nav links
+  were ~20px tall against a 24px minimum. `:focus-visible` is now declared once for `a`, `button`
+  and anything with a `tabindex`, and the nav/pagination links have a `min-height`. This is the
+  rule most likely to be silently re-broken by a new control, because nothing enforces it.
+- **A class referenced in markup is not a class that exists.** `.badge-ok`, `.item`, `.btn-delete`
+  and `.chosen` were each written into a template and defined in no stylesheet, which fails
+  *silently* — three learning pages rendered as undifferentiated text and the two badges the
+  operator stares at during generation had no fill at all, for however long. There is still no
+  guard for this; it is caught by looking, which is an argument for looking.
+- **A list page owes the operator an empty state and a next action.** Most have one; the
+  from-a-cut picker had a bare `{% if %}` and rendered a page with a file input and nothing else
+  on a fresh install.
+- **Density is a usability property, not a style one.** The beat editor — six columns, three
+  textareas and a number input per row — sat in the default 640px column while the reel *list*,
+  seven columns of short strings, had 920px. Editing a 25-word voiceover line in a ~130px box is
+  the primary task of the review stage.
 
 **Child surface** — a six-to-ten-year-old on a tablet, and a deliberately smaller contract:
 plain HTML forms, **no JavaScript whatsoever**, nothing loaded from outside the app, no scores,
@@ -343,9 +368,13 @@ state has to be reachable in CSS and in markup alone.
   the identical white card for a long time, so a child who reads slowly learned the result only
   after decoding a sentence. The outcome now carries colour and a mark — and a wrong answer is
   blue, never red, because red is the colour of being told off.
-- **Nothing irreversible sits next to something helpful.** "I don't know" ended the question for
-  good and sat 14px from "Give me a hint"; "Stop" sat in the lesson's button row, one mis-tap
-  from "Back".
+- **Nothing irreversible sits next to something helpful, and distance is the mechanism.** "I don't
+  know" ended the question for good and sat 14px from "Give me a hint"; "Stop" sat in the lesson's
+  button row, one mis-tap from "Back". Sizes were never the problem here — every target already
+  cleared 52px, well past the 44px floor — which is why a review that only measured target sizes
+  would have passed all three. What a small finger needs is *separation between outcomes of
+  different weight*, so the destructive control moved to its own block and the answer options went
+  from a 12px gap to 20px.
 - **The uniform error page is a privacy decision, so its words carry the load.** Unknown, revoked,
   another child's, a stale form and a sitting gone cold all render the same page on purpose —
   distinguishing them would leak which activities exist. That is exactly why it must not read as
@@ -354,7 +383,9 @@ state has to be reachable in CSS and in markup alone.
   theme picker silently discarded every choice until it became radio buttons — the kind of bug
   that only exists under this constraint and has to be looked for deliberately.
 
-Pointers: `docs/architecture.md`'s `ui/` section, CLAUDE.md's Key conventions.
+Pointers: `docs/specs/2026-12-30-ui-five-persona-review-design.md` (the review itself: every
+finding, every rejected recommendation, and what is still open), `docs/architecture.md`'s `ui/`
+section, CLAUDE.md's Key conventions.
 
 ---
 

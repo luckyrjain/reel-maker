@@ -1037,9 +1037,10 @@ What it found, in rough order of how much it mattered:
   one page. htmx came from `unpkg.com` with no SRI hash — on a local-first tool
   an offline machine killed every interaction silently.
 
-See `docs/design.md` §8 for the conventions this settled, `docs/architecture.md`'s
-`ui/` section for the file-by-file breakdown, and CLAUDE.md's Key conventions for
-the rules a future template has to keep.
+See `docs/specs/2026-12-30-ui-five-persona-review-design.md` for the full account — what each
+persona read, every finding and its fix, what was rejected and why — plus `docs/design.md` §8
+for the conventions this settled, `docs/architecture.md`'s `ui/` section for the file-by-file
+breakdown, and CLAUDE.md's Key conventions for the rules a future template has to keep.
 
 ### Not started
 
