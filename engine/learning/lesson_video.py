@@ -37,7 +37,7 @@ def operators(text: str) -> str:
 
 
 def spoken(text: str) -> str:
-    """The words the voice should say for sums. A hyphen is not read as a sign: make_lesson.py accepts none between numbers."""
+    """The words the voice should say for sums. Only − is a minus here: make_lesson.py sorts out hyphens."""
     text = operators(text)
     for pattern, word in _SPOKEN:
         text = re.sub(pattern, word, text)

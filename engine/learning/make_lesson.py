@@ -41,14 +41,16 @@ STALE = timedelta(seconds=MAX_RUNTIME_S + 300)
 SCENES = (4, 7)
 # What the voice and the slides can show. A model sometimes slips in other scripts or symbols.
 _READABLE = re.compile(r"[A-Za-z0-9À-ňŊ-ž .,;:!?'\"“”‘’()&%/+=×÷−–—…°½¼¾₹$<>-]+")
+_NOTE = ", or its remainder is not written as \"remainder 1\""
 _CHAIN = r"\d{1,9}(?:\s*[+\-−–×÷]\s*\d{1,9})"
 # Sides of whole numbers joined by =: not a part of a longer sum or of 2.5.
 _SUM = re.compile(rf"(?<![\d.,/])(?<![+\-−–×÷=])(?<![+\-−–×÷=]\s){_CHAIN}*(?:\s*=\s*{_CHAIN}*)+(?!\d|[.,/]\d|\s*[+\-−–×÷=]\s*\d)")
-_LEFT_OVER = re.compile(r"(?:\b|(?<=\d))(?:left(?:over)?|leaving|leaves|remainder|remaining|remains|rem|r)(?=\b|\d)", re.I)
-_WORDS = "no one two three four five six seven eight nine ten eleven twelve".split()
+# What may follow 7 ÷ 2 = 3: "remainder 1", "r1", "with 1 left over", "and 1 sweet is left". The writer is told to use the first.
+_REMAINDER = re.compile(r"[\s,(]*(?:and\s+|with\s+)?(?:a\s+)?(?:(?:remainder|rem\.?|r\.?)\s*(?:of\s+|is\s+)?(\d+)\b"
+                        r"|leaving\s+(\d+)\b|(\d+)(?:\s+\w+){0,2}\s+left(?:over)?\b)", re.I)
 # The voice cannot know whether a hyphen between numbers means "minus" or "to".
-_HYPHEN_SUM = re.compile(r"(?<![\d.,:])\d[\d,.]*(?:\s*[-–−+×÷]\s*\d[\d,.]*)+(?=\s*=)")
-_UNCLEAR = re.compile(r"\d(?:\s?[A-Za-z%°]{1,3})?\s*[-–]\s*[$₹]?\d")
+_HYPHEN_SUM = re.compile(r"(?<![\d.,:])\d[\d,.]*(?:\s*[-–—−+×÷]\s*\d[\d,.]*)+(?=\s*=)")
+_UNCLEAR = re.compile(r"\d(?:\s?[A-Za-z%°]{1,3})?\s*[-–—]\s*[$₹(]*\d|\s[-–—]\s[^.!?]*=")
 _ASKED_SUM = re.compile(rf"(?:what is|how much is)?\s*({_CHAIN}+)\s*(?:=\s*)?\??", re.I)
 
 
@@ -174,7 +176,8 @@ Rules:
 - Short sentences, common words, a warm and calm voice. Explain any new word. British spelling.
 - Only facts that you are sure of and that any schoolbook would agree with. If you are not sure, leave it out.
 - Nothing frightening, violent or commercial. No real living people. Do not talk about the child's own family or data.
-- Do not use the word "born": the voice says it badly. Write sums with + − × ÷ = and digits, and a range as "7 to 9", never with a hyphen. English letters only.
+- Do not use the word "born": the voice says it badly. Write sums with + − × ÷ = and digits, and a range as "7 to 9", never with a hyphen,
+  and a remainder as "7 ÷ 2 = 3 remainder 1". English letters only.
 Answer with one JSON object:
 {"scenes": [{"say": "what the voice says, 2 to 4 sentences, up to 300 characters", "show": SHOW}, ...],
  "remember": "the main idea in one or two sentences",
@@ -235,11 +238,11 @@ def _string(value, where: str, limit: int, on_slide: bool = False) -> str:
     if not isinstance(value, str) or not value.strip():
         raise Rejected(f"{where} is missing.")
     value = " ".join(value.split())
-    value = _HYPHEN_SUM.sub(lambda m: re.sub(r"\s*[-–]\s*", " − ", m[0]), value)
-    if _UNCLEAR.search(value):
-        raise Rejected(f"{where}: write − for minus, and the word \"to\" for a range such as 7 to 9, not a hyphen between numbers.")
     if len(value) > limit:
         raise Rejected(f"{where} is too long: {len(value)} characters, the limit is {limit}.")
+    value = _HYPHEN_SUM.sub(lambda m: re.sub(r"\s*[-–—]\s*", " − ", m[0]), value)
+    if _UNCLEAR.search(value):
+        raise Rejected(f"{where}: write − for minus, and the word \"to\" for a range such as 7 to 9. For a pause write a comma.")
     if on_slide and max(map(len, value.split())) > LONGEST_WORD:
         raise Rejected(f"{where} has a word that is too long for the slides.")
     odd = _READABLE.sub("", value)
@@ -373,10 +376,9 @@ def wrong_sums(text: str) -> list[str]:
         division = re.fullmatch(r"\s*(\d+)\s*÷\s*(\d+)\s*", sides[0])
         if division and len(sides) == 2 and values[0] is not None:
             whole, rest = divmod(int(division[1]), int(division[2]))
-            after = text[m.end():m.end() + 60]
-            if rest and values[1] == whole and _LEFT_OVER.search(after) and re.search(
-                    rf"(?<!\d){rest}(?!\d)" + (rf"|\b{_WORDS[rest]}\b" if rest < len(_WORDS) else ""), after, re.I):
-                continue  # 7 ÷ 2 = 3 with 1 left over
+            said = _REMAINDER.match(text, m.end())
+            if rest and values[1] == whole and said and int(next(filter(None, said.groups()))) == rest:
+                continue
         if any(re.search(r"\d\s*[+\-−–×÷]", side) for side in sides) and (None in values or len(set(values)) > 1):
             wrong.append(m[0])
     return wrong
@@ -409,11 +411,11 @@ def check(llm, draft: dict) -> Findings:
     found, questions = Findings(), draft["questions"]
     for text in [_lesson_text(draft)] + [_slide_text(s["show"]) for s in draft["scenes"]]:
         for bad in wrong_sums(text):
-            found.add(None, f"this sum is wrong: {bad}.")
+            found.add(None, f"this sum is wrong{_NOTE if '÷' in bad else ''}: {bad}.")
     for n, q in enumerate(questions, 1):
         right = q["options"][q["correct"] - 1]
         for bad in wrong_sums(f"{q['explanation']} \n {q['hint']}"):
-            found.add(n, f"this sum is wrong: {bad}.")
+            found.add(n, f"this sum is wrong{_NOTE if '÷' in bad else ''}: {bad}.")
         asked = _ASKED_SUM.fullmatch(lesson_video.operators(q["prompt"]).strip())
         if asked and re.fullmatch("[0-9]+", right) and _value(asked[1]) != int(right):
             found.add(n, f"the key says {right}, which is not the answer to {asked[1]}.")
