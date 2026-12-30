@@ -2279,3 +2279,5 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 - `docs/api.md` — all HTTP endpoints, request/response shapes
 - `docs/evaluation.md` — two-tier quality scoring, threshold/retry, tuning guide
 - `docs/roadmap.md` — phase-by-phase plan with open items and sequencing rationale
+- `docs/known-limitations.md` — what the system does NOT guarantee, and the external design
+  review's findings checked one by one against the code (several were documentation gaps)

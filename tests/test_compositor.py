@@ -206,6 +206,35 @@ class _FakeClip:
         return np.zeros((10, 10, 3), dtype=np.uint8)
 
 
+def test_two_renders_of_one_cut_do_not_share_a_temp_file(tmp_path, monkeypatch):
+    """Job fencing keeps a superseded run out of the database; it says nothing about the filesystem.
+    The reaper can resume a stale `render` job while the original process is still alive, and a fixed
+    temp name is the bug asset_sourcer._tmp_path_for already exists to prevent — one writer's
+    os.replace finding the other writer's file gone."""
+    seen: list[str] = []
+
+    def fake_run(args, **kwargs):
+        seen.extend(a for a in args if isinstance(a, str) and a.endswith(".mp4"))
+        raise RuntimeError("stop once the arguments are built")
+
+    monkeypatch.setattr(compositor.subprocess, "run", fake_run)
+    beat = {"duration_s": 1.0, "vo_script": "Test narration.", "on_screen_text": ["Test"]}
+    out = tmp_path / "cut.mp4"
+    for _ in range(2):
+        try:
+            composite_cut(
+                beats=[beat], beat_video_paths=[[None]], beat_vo_paths=[None],
+                output_path=out, thumbnail_path=tmp_path / "t.jpg",
+            )
+        except Exception:
+            pass   # fake_run raises on purpose, once the argument list has been built
+
+    temps = [p for p in seen if ".notxt.mp4" in p or ".tmp.mp4" in p]
+    assert temps, "no intermediate path was built"
+    assert len(set(temps)) == len(temps), f"two attempts shared a temp path: {temps}"
+    assert str(out.with_suffix(".notxt.mp4")) not in temps, "the temp name is still per-cut"
+
+
 def test_write_thumbnail_candidates_first_is_the_original_thumbnail_path(tmp_path):
     thumb = tmp_path / "thumb.jpg"
     paths = _write_thumbnail_candidates(_FakeClip(duration=20.0), thumb)

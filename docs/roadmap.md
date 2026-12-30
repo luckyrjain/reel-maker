@@ -1088,6 +1088,15 @@ Everything the UI review surfaced and the first pass did not fix, fixed:
 
 ---
 
+## Known limitations
+
+`docs/known-limitations.md` records what the system does not guarantee, including each finding from
+the 2026-12-30 external design review checked against the code — three were already implemented and
+the reviewer was reading a documentation gap, one was fixed before the review landed, and the rest
+are real and listed there with what closing them would actually take.
+
+---
+
 ## Open issues
 
 | Issue | Severity | Notes |

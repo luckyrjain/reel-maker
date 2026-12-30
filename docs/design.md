@@ -14,7 +14,9 @@ who needs the full history.
 
 **What:** Every operation slower than a DB write — LLM generation, asset sourcing, TTS,
 ffmpeg rendering, platform uploads — runs as a Celery task behind a `Job` row. Nothing slow
-happens inside an HTTP request. The browser never receives JSON (except `GET /api/jobs/{id}`);
+happens inside an HTTP request. The browser never receives JSON for CONTENT (the one exception
+is `GET /api/jobs/{id}`); a failed htmx request does get a JSON body, because that is where its
+error text comes from — see §8;
 every route returns a Jinja2 HTML fragment, and HTMX polls and swaps those fragments into the
 DOM (`GET /api/reels/{id}/active-job-fragment` every 2s, `GET /api/cuts/{id}/render-status`
 every 3s).
@@ -23,7 +25,7 @@ every 3s).
 ffmpeg) cannot sit on an open HTTP connection for that long, and a request-cycle timeout would
 just move the failure mode somewhere worse. Modeling every stage as an async `Job` with its own
 status gives the UI something durable to poll, gives the reaper (§3) something to recover, and
-gives `StageEvent` (§7) something to instrument — all three of which depend on the job boundary
+gives `StageEvent` (§6) something to instrument — all three of which depend on the job boundary
 existing in the first place.
 
 **Why HTML fragments, not JSON + a frontend framework:** there is no SPA and no build step by
@@ -144,7 +146,7 @@ unattended pipeline.
 
 **Why decompose the scorer into per-axis functions:** `score_guide()`'s 17 axes used to live in
 one function, provable only by driving the whole thing end-to-end. The decomposition (CAR-2, see
-§8) made each axis independently testable — and that visibility immediately surfaced 5 real,
+§7) made each axis independently testable — and that visibility immediately surfaced 5 real,
 previously-undetected test-coverage gaps (sub-axis behaviors no black-box fixture had ever
 isolated), closed with dedicated mutation-tested regression tests. See
 `docs/specs/2026-09-score-guide-decomposition-module-design.md`.
@@ -439,5 +441,7 @@ for the narrative version of the same history.
 - `docs/data-model.md` — table definitions and state-machine diagrams.
 - `docs/evaluation.md` — the full 17-axis scorer table and tuning guide.
 - `docs/roadmap.md` — phase-by-phase build log.
+- `docs/known-limitations.md` — what this system does NOT guarantee, with each finding from the
+  external design review checked against the implementation.
 - `CLAUDE.md` — the authoritative source for every design rationale summarized above, in full
   detail, including every review round's specific findings.
