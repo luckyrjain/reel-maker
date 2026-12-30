@@ -535,6 +535,25 @@ def test_a_lesson_video_with_captions_renders_a_track(device, db_session):
     assert tablet.get(f"/media/{captions['sha256']}").headers["content-type"].startswith("text/vtt")
 
 
+def test_a_whole_sitting_writes_nothing_about_the_child_to_the_logs(asha, caplog):
+    """Retention has to mean the database, not the database plus whatever the logs kept.
+
+    A test rather than a habit: nothing today logs an answer, and this is what notices when something
+    starts to. The child's alias, what they picked, and whether they were right are all checked."""
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    code = asha.code
+    asha.post(f"/activities/{code}/hint")
+    asha.post(f"/activities/{code}/answer", data={"choice": 1, "key": KEY})
+    asha.get("/home")
+    asha.get("/journal")
+
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    for leaked in ("Asha", "correct", "o1", "o2", "o3"):
+        assert leaked not in logged, f"{leaked!r} reached the logs:\n{logged}"
+
+
 def test_media_answers_a_byte_range_so_a_video_can_play_and_seek(asha, db_session):
     """A lesson IS a video: Safari asks for one range up front and gives up on a 200 carrying the
     whole file, so without this a multi-MB lesson will not play or seek at all."""

@@ -64,9 +64,10 @@ definition.
 safe). There is no provenance record of acquisition date, no checksum-pinned "this exact asset", and
 generated assets are marked publishable by fiat.
 
-**A child's learning record has no retention period.** `kls_event` and `kls_shown` are append-only and
-grow forever. Deletion, by contrast, is strong and undocumented: it hard-deletes the rows and destroys
-the per-child key that makes every existing backup readable. See the recommendation in
+**A child's learning record is kept until the parent deletes it**, deliberately: the volume is ~1,500
+rows over two years, and EV-1 makes a stage the replay of ALL events, so pruning old ones would
+regress the child's stages rather than trim their record. Deletion is the mechanism, it is verifiable
+(a receipt of what went), and its three promises are stated separately on the screen. See
 `docs/product.md`.
 
 **No cost ceiling per reel beyond the paid-call count.** `max_paid_llm_calls_per_reel` bounds metered
@@ -136,18 +137,16 @@ clicking Approve is the only thing standing between a low-scoring guide and a pl
 decisions. These are the four still open, listed here because the answers decide which items above
 are defects and which are accepted trade-offs:
 
-1. What are the retention and deletion guarantees for a child's learning record? A recommendation is
-   written out in `docs/product.md` — 24 months of raw events (the floor is set by the system's own
-   recall spacing, not by taste), the derived stage kept past that, and the deletion guarantee stated
-   as the three separate promises it actually is. Not decided, not implemented.
-2. What level of educational-accuracy verification is mandatory before a child sees a lesson?
+1. What level of educational-accuracy verification is mandatory before a child sees a lesson?
    (Today: two human approvals, neither of which checks a fact. The floors now refuse a guide whose
    claims are not traceable to its source; they cannot catch a source that was wrong to begin with.)
 
 **Answered:** *Will anything ever publish or reach a child without a person approving it?* — **No**,
 and it is now enforced rather than assumed (see the invariant above). This is why ARCH-01 and ARCH-03
-stay accepted trade-offs: a person stands between the system and the outcome in both. *Which safety and quality
-failures are non-waivable?* — **Factual accuracy and groundedness**, as per-dimension floors rather
+stay accepted trade-offs: a person stands between the system and the outcome in both. *What are the retention and deletion guarantees for a child's
+learning record?* — **Kept while in use; deletion is the mechanism, and it is verifiable.** The
+24-month prune I recommended was dropped after reading `evidence.py`: it solves no storage problem
+(~1,500 rows) and conflicts with EV-1. *Which safety and quality failures are non-waivable?* — **Factual accuracy and groundedness**, as per-dimension floors rather
 than weights (see ARCH-01 below). *Is the product a reel generator, a children's learning platform, or
 both?* — **Both**, with the learning platform
 using the reel generator's components to make the videos a child watches, and the dependency

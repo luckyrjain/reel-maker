@@ -154,6 +154,52 @@ nothing, and any module that reaches into `engine.generation` for this is the se
 product boundary, which `tests/test_product_boundary.py` will refuse until it is added there
 deliberately.
 
+### A child's record is kept while they are using it, and deletion is the mechanism
+
+**Decided 2026-12-31.** Two parts of yesterday's recommendation did not survive contact with the
+code, and are recorded here rather than quietly dropped.
+
+**No time-based pruning of events.** The recommendation was 24 months. Reading `evidence.py` says
+that is both unnecessary and incoherent:
+
+- *Unnecessary.* A sitting is at most one lesson and three checks, three or four times a week — about
+  1,500 rows over two years. There is no storage problem to solve.
+- *Incoherent.* EV-1 is explicit that "a stage is always the result of replaying the events in order".
+  Deleting old events does not trim a record, it **regresses the child's stages**: "Retained" is
+  earned by recall spaced a week or more apart, so pruning the evidence un-earns it. Keeping a
+  derived stage past the prune would mean storing what EV-1 says is never stored — a bigger design
+  than the problem.
+
+So retention is: **a child's record is kept for as long as they are using the app, and the parent
+deletes it when they are done.** Export first if they want a copy. If a storage policy is ever
+genuinely needed, it needs a stage-snapshot design and an EV-1 amendment, not a `DELETE` on a timer.
+
+**Deletion is three promises, not one.** They are genuinely different strengths, and the previous
+screen overstated the weakest by stating them together. The correction the code forced: this app's
+**own** backup files are *deleted*, not merely orphaned — `delete_child` already unlinks them. Only
+copies the parent took elsewhere are merely unreadable.
+
+- **Deleted for good** — every row about the child, and every backup file in this app's backup folder.
+- **Made unreadable, not erased** — any copy the parent saved elsewhere. The file may still exist; the
+  key is destroyed, so nobody can open it again, including them.
+- **Theirs to delete** — anything they exported themselves. The app cannot reach it.
+
+**Deletion is verifiable.** `delete_child` returns a receipt — a row count per table, the number of
+backup files removed, and the code of the destroyed key — counted inside the same transaction and
+under the same row lock as the delete, so the number reported is the number that went. The parent
+sees it on the next page. The receipt travels in the query string deliberately **without** the
+child's nickname: this is the one page whose URL must not put their name in browser history. An
+unrecognised table appears in the receipt under its raw name rather than being dropped, so a future
+`kls_` table shows up before anyone gives it a friendly label.
+
+**Nothing about a child is kept in the logs.** Pinned by a test that plays a whole sitting and
+asserts the alias, the chosen option and the word "correct" appear in no log record — a test rather
+than a habit, because retention has to mean the database and not the database plus whatever the logs
+kept.
+
+**Lessons are not deleted with the child.** They are content the parent made, shared between
+children, and not a record of anyone.
+
 ### Both products, one repository, one direction
 
 **Decided 2026-12-31.** As above. The learning platform needs the reel generator's components to
@@ -166,41 +212,6 @@ that a split remains a choice rather than a rewrite.
 
 Carried from `docs/known-limitations.md`. Each is load-bearing for a decision someone will otherwise
 make casually, in a pull request, without noticing a line was crossed.
-
-**What are the retention and deletion guarantees for a child's learning record?**
-**Recommended, not yet decided or implemented.** What exists today is a strong deletion mechanism and
-no retention policy at all.
-
-*What is already true.* Deleting a child hard-deletes their rows and destroys their per-child
-encryption key, which makes every existing backup of their data unreadable wherever the copies are —
-a genuinely strong guarantee, written down nowhere. `kls_event` and `kls_shown` are append-only and
-grow forever. A parent can export everything about a child as JSON before deleting.
-
-*What I would commit to, in order:*
-
-1. **Keep raw events for 24 months, then delete the rows.** The floor is set by the system's own
-   recall rules, not by taste: `evidence.RETENTION_GAP` is 168 hours and a `DELAYED` question is
-   scheduled from it, so "Retained" needs months of history to mean anything. 24 months clears the
-   longest spacing with room, and a six-week trial does not come close to it. **Keep the derived
-   per-skill stage** past that: it is what the parent reads, it is ~6 rows per child, and it carries
-   no answers.
-2. **State the deletion guarantee as three separate promises**, because they are genuinely different
-   strengths and today they read as one: rows are **deleted immediately and irrecoverably**; backups
-   become **unreadable** (not erased — the ciphertext may still exist on a USB stick, and the key that
-   opened it does not); and anything the parent already **exported themselves is theirs to delete** —
-   the app cannot recall it. Say all three on the delete screen, which today says the first and
-   implies the second.
-3. **Make deletion verifiable.** After deleting, show what went: row counts per table, the key code
-   that was destroyed, the backup files that are now unreadable. A deletion nobody can check is a
-   promise, not a guarantee.
-4. **Do not retain anything in logs.** Worth an explicit check rather than an assumption — the child
-   app logs no answers today, and that should be a test, not a habit.
-5. **Leave the learning media alone.** A lesson is content the parent made, not a record of the
-   child, and it is shared across children. Deleting a child should not delete lessons.
-
-*What I would not do:* no soft delete, no grace period, no "archived" state. A parent deleting their
-child's record is the one operation where the system should not keep a copy it did not mention, and
-the export already exists for anyone who wants one.
 
 **What level of educational-accuracy verification is mandatory before a child sees a lesson?** Today:
 a teacher approval and a parent approval of a specific version, neither of which checks a fact. An

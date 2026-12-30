@@ -12,12 +12,24 @@
     <p class="crumbs"><a href="/api/learning/children">&larr; Children and devices</a></p>
     <h1>Delete {{ child.alias }}</h1>
     {% if error %}<p role="alert" class="notice notice--bad">{{ error }}</p>{% endif %}
-    <p>This removes everything stored about {{ child.alias }}: answers, progress, connected devices and the key to the backups. It cannot be undone.</p>
+    {# Three promises of genuinely different strength. They used to read as one, which overstated the
+       weakest of them. #}
+    <p>This removes everything stored about {{ child.alias }}. It cannot be undone, and the three parts
+        of it are not equally final:</p>
+    <ul>
+        <li><strong>Deleted for good.</strong> Every row about {{ child.alias }} — answers, progress,
+            connected devices — and every backup file in this app's own backup folder.</li>
+        <li><strong>Made unreadable, not erased.</strong> Any copy of a backup you saved elsewhere, on
+            a USB stick or in a password manager. The file may still exist; the key that opened it is
+            destroyed, so nobody can read it again, including you.</li>
+        <li><strong>Yours to delete.</strong> Anything you exported or downloaded yourself. This app
+            cannot reach it.</li>
+    </ul>
+    <p>You will see a list of exactly what went once it is done.</p>
     <ol>
         <li>If you want to keep a copy, <a href="/api/learning/children/{{ child.id }}/export">download {{ child.alias }}'s data</a> first.</li>
         <li>Remove every spare copy of the key that you saved{% if child.key_code %}. The current one is called <span class="mono">{{ key_name(child) }}</span>{% endif %}. While a copy exists, older backups can still be opened with it.</li>
     </ol>
-    <p>Files you have already downloaded cannot be recalled. Delete those yourself.</p>
     <form method="post" action="/api/learning/children/{{ child.id }}/delete">
         <label class="checkbox-label"><input type="checkbox" name="spare_removed" value="true" required> I have removed the spare copies, or never saved one</label>
         <label>Type the nickname to confirm <input name="alias" maxlength="20" autocomplete="off" required></label>
