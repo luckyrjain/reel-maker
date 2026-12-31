@@ -97,6 +97,14 @@ def _combined_score(
             m.detail["reasons"] = judgement.issues
             if judgement.dimensions is not None:
                 m.detail["dimensions"] = judgement.dimensions
+            else:
+                # The judge ran and came back with nothing to score: unreachable, or a model the
+                # provider has retired. The floors FAIL OPEN there by design, so the guide is not
+                # refused — but a neutral 50 with no dimensions is otherwise indistinguishable from
+                # a guide the judge measured and liked, and the only symptom is a suspiciously round
+                # score. This is what makes it diagnosable. (The shipped NVIDIA default answered
+                # `410 Gone` for a while precisely like this; see docs/evaluation.md.)
+                m.detail["floors_unmeasured"] = True
             failures = judgement.floor_failures()
             if failures:
                 m.detail["floor_failures"] = failures
@@ -607,6 +615,12 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
         # measured, because `_combined_score` returns early below `_JUDGE_RULE_MIN` and the judge is
         # the only thing that scores the floored dimensions. Carried separately so an unjudged
         # candidate cannot read as a clean one.
+        #
+        # This covers the rule-score case only. A judge that RAN and failed (outage, retired model)
+        # also yields no dimensions, and `_combined_score` cannot say so without a fourth return
+        # value that 25 test sites unpack — so that case is recorded on the judge's own StageEvent
+        # (`detail["floors_unmeasured"]`) instead of here. Widening the return is the better fix and
+        # is a follow-up, not a thing to fake with a string.
         judged = rule_s >= _JUDGE_RULE_MIN
 
         if last_score >= ctx.quality_threshold and not floor_failures:

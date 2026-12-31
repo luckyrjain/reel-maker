@@ -398,26 +398,40 @@ per-dimension scores are persisted in the judge's `StageEvent.detail`, so a refu
 afterwards.
 
 **Where 12 comes from (measured 2026-12-31, not guessed).** The value shipped unmeasured, which is
-worth being plain about: a floor set by feel can refuse good work. It was then run against the judge
-it actually ran against — `nvidia/nemotron-3.5-super-vl-120b-a12b`, this machine's
-`NVIDIA_ENRICHMENT_MODEL`, which is NOT the shipped default (`nvidia/nemotron-3-super-120b-a12b` in
-`api/config.py`) — on a real stored guide: reel 3,
+worth being plain about: a floor set by feel can refuse good work. It was run against
+`nvidia/nemotron-3.5-super-vl-120b-a12b`, which is now `NVIDIA_ENRICHMENT_MODEL`'s default — so this
+table describes the shipped configuration; see "the default was dead" below for why that took a
+second step — on a real stored guide: reel 3,
 "ocean facts", five beats — three times as written, and twice with invented claims appended to every
 beat ("the blue whale weighs four grams and lives in the Sahara"; "the 1823 Treaty of Kelp"), which
 leave the narration reading just as fluently:
 
 | | `factual_accuracy` | `hallucination_risk` | total |
 |---|---|---|---|
-| as written, 3 runs | 20, 20, 20 | 20, 18, 20 | 90-92 |
-| with invented claims, 2 runs | 3, 2 | 3, 3 | 19-23 |
+| as written, 3 runs | 20, 20, 20 | 20, 20, 20 | 91-95 |
+| with invented claims, 2 runs | 0, 2 | 4, 3 | 25-28 |
 
-So 12 sits in the middle of an empty band: six points of headroom below the worst good run, nine above
-the best falsified one, and the judge's own run-to-run noise on a good guide was two points. The floor
-is not near anything.
+So 12 sits in the middle of an empty band: eight points of headroom below the worst good run, eight
+above the worst falsified one, and the judge's own run-to-run noise on a good guide was nil on both
+floored dimensions (the four-point spread is in the total, not in them). The floor is not near
+anything. An earlier run of the same comparison, before the default was corrected, gave 18-20 against
+2-3 — same conclusion, different model.
 
-Two honest limits. The sample is one guide (one niche, five beats) — enough to show the two
+**And the default was dead.** Measuring the shipped default is what found it: every run came back as
+the neutral-50 fallback with no dimensions, because `nvidia/nemotron-3-super-120b-a12b` answers
+`410 Gone` — retired at NVIDIA. Out of the box, with only `NVIDIA_API_KEY` set, the judge therefore
+never ran, the floors were never measured, and the whole thing failed open. The default is now the
+model above, which the live `/v1/models` list carries and which this table was measured against.
+
+This is the SECOND time (`docs/product-gap-analysis-and-roadmap-2026-08.md` records
+`qwen/qwen3-next-80b-a3b-instruct` going `410 Gone`, fixed by moving to the model that has now gone
+the same way). `validate_configured_models()` exists because of the first one and did its job — it
+warns at startup — but a warning in a log is not a failure, so nothing stopped a dead default from
+shipping. A judge score of exactly 50 with no dimensions is the symptom to check the model on.
+
+One honest limit remains. The sample is one guide (one niche, five beats) — enough to show the two
 populations are far apart, not enough to claim a distribution. And this measures the NVIDIA judge
-only, and not even its default model: no Ollama is installed on the machine this ran on, so the local path's numbers are unknown, and
+only: no Ollama is installed on the machine this ran on, so the local path's numbers are unknown, and
 a smaller local model is exactly where a floor is most likely to misjudge. Re-run the comparison
 before trusting `LLM_ENRICHMENT_MODEL` on a local model.
 

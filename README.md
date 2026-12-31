@@ -336,8 +336,8 @@ All values are read from `.env` (or environment variables). Defaults below are t
 | `LLM_ENRICHMENT_MODEL` | `qwen3:14b` | Local model for enrichment + quality judge |
 | `NVIDIA_API_KEY` | *(empty)* | When set, enrichment + judge calls route to NVIDIA NIM instead of local Ollama |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | NVIDIA NIM API base URL |
-| `NVIDIA_ENRICHMENT_MODEL` | `nvidia/nemotron-3-super-120b-a12b` | Hosted enrichment/judge model |
-| `NVIDIA_GENERATION_MODEL` | `nvidia/nemotron-3-super-120b-a12b` | Hosted generation model |
+| `NVIDIA_ENRICHMENT_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Hosted enrichment/judge model |
+| `NVIDIA_GENERATION_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Hosted generation model |
 | `USE_NVIDIA_FOR_GENERATION` | `false` | Route main guide generation to NVIDIA NIM too (higher measured quality, 81/100 vs 50/100) |
 | `TTS_PROVIDER` | `edge` | `edge` (needs `edge-tts`), `kokoro` (Python < 3.13), or `silent` |
 | `ASSET_STORE_DIR` | `./data/assets` | Where footage clips, photos, and TTS cache are stored |
@@ -367,7 +367,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (5950 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (5952 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)
