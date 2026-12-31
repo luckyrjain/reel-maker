@@ -44,6 +44,7 @@ docker compose up -d postgres redis  # postgres:5432 + redis:6379 (loopback only
 .venv/bin/uvicorn api.main:app --reload                                                      # API at :8000 (needs APP_PASSWORD in .env, see api/auth.py)
 DATABASE_URL=... .venv/bin/celery -A worker.celery_app worker -Q generation -c 4 -l info    # LLM tasks (I/O-bound)
 DATABASE_URL=... .venv/bin/celery -A worker.celery_app worker -Q rendering --concurrency=1 -l info  # render tasks (CPU-bound)
+DATABASE_URL=... .venv/bin/celery -A worker.celery_app worker -Q learning -c 2 -l info       # lessons (kids learning app only)
 DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info                         # maintenance scheduler (stuck-job reaper)
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
@@ -2172,6 +2173,7 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 ## Worker queues
 
 - **`generation` queue** — `generate_guide`, `enrich_context`, `publish_cut`, `pull_publish_metrics`, `reap_stuck_jobs`. I/O-bound. Run with `--concurrency=4`.
+- **`learning` queue** — `make_lesson`, `keep_lessons_coming`. A step can take an hour, so it must not share the generation slots. Run with `--concurrency=2`.
 - **`rendering` queue** — `render_cut`. CPU-bound. Run with `--concurrency=1`. Restarts after 10 tasks (`worker_max_tasks_per_child=10`) to prevent ffmpeg handle leaks.
 - **Celery beat** — runs `reap_stuck_jobs` every 60 s and `pull_publish_metrics` every 6 h. Start with `celery -A worker.celery_app beat`.
 

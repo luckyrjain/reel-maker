@@ -673,7 +673,7 @@ def test_errors_are_told_in_plain_words(error, words):
 
 def test_the_task_runs_where_a_worker_listens(monkeypatch, db_session, model):
     from worker.celery_app import celery_app
-    assert celery_app.conf.task_routes[learning_lesson.make_lesson.name] == {"queue": "generation"}
+    assert celery_app.conf.task_routes[learning_lesson.make_lesson.name] == {"queue": "learning"}
     assert learning_lesson.make_lesson.soft_time_limit < learning_lesson.make_lesson.time_limit < M.STALE.total_seconds()
     row = M.request(db_session, topic="Kites", kind="S")
     monkeypatch.setattr(learning_lesson, "SessionLocal", lambda: db_session)

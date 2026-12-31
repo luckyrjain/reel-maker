@@ -776,4 +776,4 @@ def explain(e: BaseException) -> str:
         return "The AI model took too long to answer. Try again. If it happens often, this computer may be too slow for the model set in .env."
     if isinstance(e, httpx.HTTPError):
         return "The AI model could not be reached. Set NVIDIA_API_KEY in .env, or start Ollama, and try again."
-    return "Something unexpected went wrong. Try again. If it happens twice, look at: docker compose logs worker-generation"
+    return "Something unexpected went wrong. Try again. If it happens twice, look at: docker compose logs worker-learning"

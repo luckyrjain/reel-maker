@@ -81,8 +81,8 @@ A smaller model works if VRAM is tight — change `LLM_MODEL` in `.env`. The 3.2
 
 ## Running the app
 
-Tasks are routed to two named queues, so a worker started without `-Q` consumes
-**nothing**. Open **four terminal tabs** from the project root (five with local Ollama):
+Tasks are routed to three named queues, so a worker started without `-Q` consumes
+**nothing**. Open **four terminal tabs** from the project root (one more each for local Ollama and the learning app):
 
 **Tab 1 — API server**
 ```bash
@@ -104,7 +104,12 @@ Tasks are routed to two named queues, so a worker started without `-Q` consumes
 .venv/bin/celery -A worker.celery_app beat -l info
 ```
 
-**Tab 5 — LLM** (skip if using NVIDIA NIM)
+**Tab 5 — Lesson worker** (only for the kids learning app)
+```bash
+.venv/bin/celery -A worker.celery_app worker -Q learning -c 2 -l info
+```
+
+**Tab 6 — LLM** (skip if using NVIDIA NIM)
 ```bash
 ollama serve
 ```
@@ -113,9 +118,9 @@ Open `http://localhost:8000` in your browser.
 
 ### Alternative: everything in Docker
 
-`docker-compose.yml` also defines `api`, `worker-generation`, `worker-rendering`,
+`docker-compose.yml` also defines `api`, `worker-generation`, `worker-learning`, `worker-rendering`,
 and `beat` services (in addition to `postgres`/`redis`) — one image
-(`Dockerfile`), built once, run four ways via `command:` overrides. This is a
+(`Dockerfile`), built once, run five ways via `command:` overrides. This is a
 real deploy path, not just the dev database:
 
 ```bash

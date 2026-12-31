@@ -53,8 +53,9 @@ celery_app.conf.update(
         # "celery" queue, which neither documented worker consumes.
         "worker.tasks.maintenance.reap_stuck_jobs":         {"queue": "generation"},
         "worker.tasks.learning_backup.back_up_learning":    {"queue": "generation"},
-        "worker.tasks.learning_lesson.make_lesson":         {"queue": "generation"},
-        "worker.tasks.learning_lesson.keep_lessons_coming": {"queue": "generation"},
+        # A lesson can take an hour. On the generation queue four of them would hold up every reel, the reaper and publishing.
+        "worker.tasks.learning_lesson.make_lesson":         {"queue": "learning"},
+        "worker.tasks.learning_lesson.keep_lessons_coming": {"queue": "learning"},
     },
 
     # Celery beat schedule for periodic maintenance.

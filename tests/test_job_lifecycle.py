@@ -1123,7 +1123,7 @@ def test_every_job_task_is_wired_with_the_right_job_type_retry_budget_and_time_l
 def test_every_beat_task_routes_to_a_queue_a_documented_worker_consumes():
     """reap_stuck_jobs had no route, so beat sent it to the default queue nobody consumes."""
     from worker.celery_app import celery_app
-    consumed = {"generation", "rendering"}
+    consumed = {"generation", "learning", "rendering"}
     for entry in celery_app.conf.beat_schedule.values():
         route = celery_app.conf.task_routes.get(entry["task"])
         assert route and route["queue"] in consumed, f"{entry['task']} is not routed to a consumed queue"
