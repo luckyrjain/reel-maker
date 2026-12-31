@@ -382,8 +382,11 @@ def test_a_change_makes_a_new_version_and_removes_the_old_one(client, db_session
     r = client.post(f"{URL}/S01/approve", data={"shown": P.pack_code(sorted(old)), "name": "A. Parent"})
     assert r.status_code == 409 and "new version is being made" in r.text
     r = client.post(f"{URL}/S01/change", data={"note": "Again"})
+    # The property that mattered here — a refused form is not re-submitted, the operator is given a
+    # link to the GET page instead — is the line above. The companion assertion that the BUSY page
+    # carried `content="5;url=..."` is gone with the meta tag itself: both pages now offer the same
+    # manual link (asserted at the top), so there is no auto-reload left on either to contrast.
     assert r.status_code == 409 and "http-equiv" not in r.text and f'href="{URL}/S01"' in r.text
-    assert f'content="5;url={URL}/S01"' in page  # a refused form must not be reloaded as a page
     assert {p.code for p in live(db_session)} == old
     fake = model()  # the same words again: still a new version, with codes of its own
     M.run(db_session, M.latest(db_session, "S01").id)
