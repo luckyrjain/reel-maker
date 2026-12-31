@@ -16,7 +16,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from api.models import LearningChild, LearningEvent, LearningPackage, LearningShown
-from engine.learning import clock, evidence, packages
+from engine.learning import clock, courses, evidence, packages
 from engine.learning.children import get_child
 from engine.learning.clock import aware, learning_day
 
@@ -37,6 +37,26 @@ SITTING_GAP = timedelta(minutes=30)
 MAX_LESSONS, MAX_CHECKS = 1, 3       # per sitting (SES-2)
 MAX_ACQUIRE_PER_DAY = 2              # per skill and learning day (SES-3)
 OUTCOMES = ("answer", "skip")
+
+
+def name_of(package: LearningPackage, names: dict[str, str] = SKILL_NAMES) -> str:
+    """What the subject is called. A family topic brings its own name (TOP-1).
+
+    `names` is which wording to fall back on for a fixed skill: SKILL_NAMES says what was TESTED, for
+    the parent's screens and the export, and CHILD_SKILL_NAMES is what a child is shown, because
+    "Add within 100, without carrying" is the curriculum's phrasing. A family topic names itself
+    either way.
+    """
+    return package.content.get("topic") or names[package.skill]
+
+
+def child_name_of(package: LearningPackage) -> str:
+    """`name_of` in the child's own words — what the child app registers as its filter."""
+    return name_of(package, CHILD_SKILL_NAMES)
+
+
+def skill_names(db: Session) -> dict[str, str]:
+    return SKILL_NAMES | packages.topic_names(db)  # one code, one name (TOP-2)
 
 
 class Conflict(Exception):
@@ -93,9 +113,9 @@ def plan(db: Session, child: LearningChild) -> Plan:
     events = _events(db, child.id)
     shown = {row.package_code: row for row in db.query(LearningShown).filter(LearningShown.child_id == child.id)}
     sent = {p.code: p for p in db.query(LearningPackage).filter(LearningPackage.code.in_(shown))}
-    released = db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(
-        LearningPackage.skill, LearningPackage.family, LearningPackage.code).all()
-    skills = evidence.replay(facts(events, sent))
+    released = sorted(db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(
+        LearningPackage.family, LearningPackage.code), key=lambda p: packages.skill_order(p.skill))
+    skills = evidence.replay(facts(events, sent), {p.skill for p in released if p.skill not in SKILL_NAMES})
     current = sitting(events)
     ended = {e.shown_id for e in events if e.type in (*OUTCOMES, "finish")}
     seen_families = {row.family for row in shown.values() if row.family}
@@ -103,14 +123,21 @@ def plan(db: Session, child: LearningChild) -> Plan:
     result = Plan(skills=skills, offers=[], gaps={}, sitting=current, shown=shown,
                   released={p.skill for p in released},
                   in_sitting=Counter(sent[code].type for code, row in shown.items() if row.id in current))
-    names = [s for s in sorted(result.released) if evidence.is_open(s, skills)]
-
     def offer(package: LearningPackage, reason: str) -> None:
         if all(o.package.skill != package.skill for o in result.offers):  # one step at a time per skill
             result.offers.append(Offer(package, reason))
 
     def unseen(skill: str, role: str) -> list[LearningPackage]:
         return [p for p in released if p.skill == skill and p.role == role and p.family not in seen_families]
+
+    def left(skill: str, role: str | None) -> list[LearningPackage]:
+        mine = [p for p in released if p.skill == skill]
+        if role is None:
+            return [p for p in mine if p.type == "LESSON" and p.theme in (child.theme, "neutral")]
+        return unseen(skill, role) + [p for p in mine if p.role == role and p.code in shown and shown[p.code].id not in ended]
+
+    waits = courses.closed(courses.places(db), result.released, skills, left)
+    names = [s for s in sorted(result.released, key=packages.skill_order) if evidence.is_open(s, skills) and s not in waits]
 
     def offer_check(skill: str, role: str, reason: str) -> None:
         choices = unseen(skill, role)
@@ -228,11 +255,11 @@ def view(db: Session, child: LearningChild, code: str) -> dict:
         raise LookupError("activity is not open")  # looking again later goes through open()
     content = package.content
     if package.type == "LESSON":
-        return {"code": code, "type": "LESSON", "skill": package.skill,
+        return {"code": code, "type": "LESSON", "name": child_name_of(package),
                 "scenes": [{k: s[k] for k in ("text", "media")} for s in content["scenes"]]}
     mine = {e.type: e for e in events if e.shown_id == row.id}
     by_id = {o["option_id"]: o for o in content["options"]}
-    page = {"code": code, "type": "CHECK", "skill": package.skill, "prompt": content["prompt"],
+    page = {"code": code, "type": "CHECK", "name": child_name_of(package), "prompt": content["prompt"],
             "media": content["media"],
             "options": [{k: by_id[i][k] for k in ("text", "media")} for i in row.option_order]}
     outcome = mine.get("answer") or mine.get("skip")
@@ -262,12 +289,12 @@ def themes(db: Session) -> list[str]:
 
 def journal(db: Session, child: LearningChild) -> list[tuple[date, list[str]]]:
     """DASH-D: what was practised on which day. Never how it went."""
-    skills = dict(db.query(LearningPackage.code, LearningPackage.skill).join(
-        LearningShown, LearningShown.package_code == LearningPackage.code).filter(LearningShown.child_id == child.id))
+    called = {p.code: child_name_of(p) for p in db.query(LearningPackage).join(
+        LearningShown, LearningShown.package_code == LearningPackage.code).filter(LearningShown.child_id == child.id)}
     days: dict[date, list[str]] = {}
     for event in reversed(_events(db, child.id)):
         names = days.setdefault(learning_day(event.at), [])
-        name = CHILD_SKILL_NAMES[skills[event.package_code]]
+        name = called[event.package_code]
         if name not in names:
             names.append(name)
     return list(days.items())

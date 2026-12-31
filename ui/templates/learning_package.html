@@ -12,24 +12,29 @@
 <main class="page-prose">
     {% include "fragments/nav.html" %}
     <p class="crumbs"><a href="/api/learning/packages">&larr; Learning content</a></p>
-    <h1>{{ package.skill }} {{ "lesson" if package.type == "LESSON" else "question" }}</h1>
+    <h1>{{ package.content.topic or package.skill }} {{ "lesson" if package.type == "LESSON" else "question" }}</h1>
     {% if error %}<p role="alert" class="notice notice--bad">{{ error }}</p>{% endif %}
     <p>Status: <strong>{{ package.status }}</strong>{% if package.revoked_reason %} ({{ reasons[package.revoked_reason] }}){% endif %}</p>
-    <p class="mono" style="overflow-wrap:anywhere;margin-bottom:16px;">Version code: {{ package.code }}</p>
-    {% if not has_audio %}<p role="note" class="notice notice--warn">This has no recorded narration. Adding it later makes a new version that needs both approvals again.</p>{% endif %}
+    <p class="mono" style="overflow-wrap:anywhere;margin-bottom:16px;">{% if package.content.topic %}Topic number: {{ package.skill }}<br>{% endif %}Version code: {{ package.code }}</p>
+    {% if not has_audio %}<p role="note" class="notice notice--warn">This has no recorded narration. Adding it later makes a new version that needs every approval again.</p>{% endif %}
 
     {{ show.content(package.content, src) }}
 
     <h2>Approvals</h2>
     <ul style="padding-left:20px;margin-bottom:16px;">
-        {% for role in ("educator", "parent") %}
-        <li>{{ role|capitalize }}: {% if role in approvals %}{{ approvals[role].name }}{% if approvals[role].qualification %} ({{ approvals[role].qualification }}){% endif %}, {{ approvals[role].approved_on }}{% else %}not yet{% endif %}</li>
+        {% for role, title in (("ai_check", "AI check, not a teacher"), ("educator", "Teacher"), ("elder", "Knows this topic"), ("parent", "Parent")) if role != "elder" or package.skill[0] == "T" %}
+        <li>{{ title }}: {% if role in approvals %}{{ approvals[role].name }}{% if approvals[role].qualification %} ({{ approvals[role].qualification }}){% endif %}, {{ approvals[role].approved_on }}{% else %}not yet{% endif %}</li>
         {% endfor %}
     </ul>
 
+    {% if approvals.ai_check and approvals.ai_check.reply %}<p role="note" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin-bottom:16px;">The AI check asks you to look at this: {{ approvals.ai_check.reply }}</p>{% endif %}
+    {% if approvals.ai_failed %}<p role="note" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ "An earlier AI check, on " ~ approvals.ai_failed.approved_on ~ ", did not pass this" if "ai_check" in approvals else "The AI check did not pass this" }}: {{ approvals.ai_failed.reply }}</p>{% endif %}
+    {% if older %}<p role="note" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin-bottom:16px;">This is an older version: a later one was imported, and only one can be released. Revoke this one once you no longer need it.</p>{% endif %}
     {% if package.status == "draft" and "parent" not in approvals %}
     <form method="post" action="/api/learning/packages/{{ package.code }}/approvals" style="margin-bottom:20px;">
         <label>Your name <input name="name" maxlength="200" value="{{ parent_name }}" required></label>
+        {% if ask_who_checked %}<label>Who knows this topic well and checked this version? <input name="checked_by" maxlength="200" required></label>
+        <p class="form-hint">For a family topic an AI check is not enough. Write a name only if that person has seen exactly this.</p>{% endif %}
         <button type="submit">I checked this version and approve it</button>
         <p class="form-hint">{{ waiting|length }} still to check, this one included.{% if waiting[0] != package.code %} <a href="/api/learning/packages/{{ waiting[0] }}">Go to the next one without approving</a>{% endif %}</p>
     </form>

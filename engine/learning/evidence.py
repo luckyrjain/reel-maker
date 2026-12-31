@@ -104,13 +104,14 @@ class Skill:
         return first_ok and second_ok and first_day != second_day
 
 
-def replay(facts) -> dict[str, Skill]:
-    skills = {skill: Skill(skill) for skill in PREREQUISITES}
+def replay(facts, topics=()) -> dict[str, Skill]:
+    """`topics` are family topics to include even if nothing of them was shown yet (TOP-1)."""
+    skills = {skill: Skill(skill) for skill in (*PREREQUISITES, *topics)}
     for fact in facts:
-        skills[fact.skill].apply(fact)
+        skills.setdefault(fact.skill, Skill(fact.skill)).apply(fact)
     return skills
 
 
 def is_open(skill: str, skills: dict[str, Skill]) -> bool:
     """EV-6. Checked every time, so evidence that is later invalidated closes the skill again."""
-    return all(skills[p].independent_at is not None for p in PREREQUISITES[skill])
+    return all(skills[p].independent_at is not None for p in PREREQUISITES.get(skill, ()))

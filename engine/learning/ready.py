@@ -61,15 +61,20 @@ def _child(db: Session) -> list[str]:
             if not any(clock.aware(d.expires_at) > clock.now() for d in children.devices(db, c.id))]
 
 
+def released_without_teacher(db: Session) -> int:
+    return sum("educator" not in packages.approvals(db, code) for (code,) in
+               db.query(LearningPackage.code).filter(LearningPackage.status == "released"))
+
+
 def report(db: Session) -> list[Check]:
-    released = db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(
-        LearningPackage.skill, LearningPackage.family).all()
+    released = sorted(db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(LearningPackage.family),
+                      key=lambda p: packages.skill_order(p.skill))
     return [
         Check("All six skills are complete and released", _content(released)),
         # P0-41. release() already insists on this: here it is read back from what is stored.
-        Check("Every released item has a teacher's and a parent's approval", [
-            f"{p.skill} {packages.short_code(p.code)} does not have both." for p in released
-            if set(packages.approvals(db, p.code)) != set(packages.ROLES)] if released else ["Nothing is released yet."]),
+        Check("Every released item was checked by someone else and approved by a parent", [
+            f"{p.skill} {packages.short_code(p.code)} was not." for p in released
+            if not packages.may_be_released(p.skill, packages.approvals(db, p.code))] if released else ["Nothing is released yet."]),
         Check("Every released item can be heard and its files are intact",
               _files(released) if released else ["Nothing is released yet."]),
         Check("Backups work and the spare keys are stored", _backups(db)),

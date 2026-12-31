@@ -17,8 +17,9 @@
     <p>Please check that each item is correct, clear and right for this age. The correct answers are marked.</p>
     <p>To approve <strong>everything</strong>, reply with your name, teaching qualification, today's date and this code: <span class="code">{{ pack_code }}</span></p>
     <p>To approve only some items, quote the code above each one instead. For anything else, tell us what to change.</p>
+    {% if has_video %}<p><strong>Some lessons have a video.</strong> Please watch it to the end. It plays when you open this file in a browser, and is missing from a printout or PDF.</p>{% endif %}
     {% for p in packages %}
-    <h2>{{ loop.index }}. {{ p.skill }} {{ "lesson" if p.type == "LESSON" else "question" }} · code <span class="code">{{ p.code|short_code }}</span></h2>
+    <h2>{{ loop.index }}. {{ p.content.topic or p.skill }} {{ "lesson" if p.type == "LESSON" else "question" }} · code <span class="code">{{ p.code|short_code }}</span></h2>
     {{ show.content(p.content, data_uri) }}
     {% endfor %}
 </body>

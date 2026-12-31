@@ -9,7 +9,7 @@
 <body>
 <main class="page-prose" style="max-width:900px;">
     {% include "fragments/nav.html" %}
-    <p class="crumbs"><a href="/api/learning/packages">&larr; Learning content</a></p>
+    <p class="crumbs"><a href="/api/learning/lessons">&larr; Lessons</a></p>
     <h1>Children and devices</h1>
     <p style="margin-bottom:16px;"><a href="/api/learning/backups">Backups and spare keys</a>{% if backup_late %} <strong>(a backup or a spare key is missing)</strong>{% endif %}</p>
     {% if error %}<p role="alert" class="notice notice--bad">{{ error }}</p>{% endif %}
@@ -46,6 +46,7 @@
     {% else %}<p class="empty-state">No children yet. Add one below to get started.</p>{% endfor %}
 
     <h2>Add a child</h2>
+    <p class="form-hint">Only your own child may use content that was checked by AI alone. Before you add anyone else's, get a teacher's approval of every released item: <a href="/api/learning/ready">Ready for the trial?</a> shows how many have none.</p>
     <form method="post" action="/api/learning/children">
         <label>Nickname, one word, not a full name <input name="alias" maxlength="20" required></label>
         <label class="checkbox-label"><input type="checkbox" name="confirmed" value="true" required> This child is 7, 8 or 9 years old</label>

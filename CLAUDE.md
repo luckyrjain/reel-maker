@@ -19,7 +19,7 @@ All-Python: FastAPI + Celery/Redis + PostgreSQL + SQLAlchemy/Alembic + MoviePy/F
 - **HuggingFace asset generation** — set `HUGGINGFACE_API_KEY` in `.env`. `HuggingFaceVideoSource` (LTX-Video, `HUGGINGFACE_VIDEO_MODEL`) generates short clips when Pexels finds nothing; `HuggingFaceImageSource` (FLUX.1-schnell, `HUGGINGFACE_IMAGE_MODEL`) generates static images as a further fallback. Asset fallback chain: Wikipedia → Pexels → HF Video → HF Image → black frame. Both cache locally by prompt fingerprint. HF image `generate()` checks `content-type` starts with `image/` before writing — JSON error bodies (200 OK "model loading") are rejected. HF video cache checks both `.mp4` and `.gif` extensions.
 - **Credential encryption** — `crypto.py` `open_()` raises `ValueError` rather than silently returning raw ciphertext: on a wrong/rotated key, on a tampered token, on a plaintext row once a key is set, and — with no key configured — on a stored value that is structurally a Fernet token (the key was removed). The two encrypted `Credential` columns are `deferred()`, so a stale key only fails where a token is actually read, never on the list/disconnect/OAuth-callback pages used to recover (Phase 8a, `docs/specs/2026-10-crypto-key-handling-design.md`). `_fernet()` strips the key and requires exactly 44 characters itself (a Fernet key is 32 bytes of url-safe base64 with its padding) because `cryptography` 51.0.0 stopped tolerating surrounding whitespace and started accepting a key without its padding; a trailing newline from an env var or docker secret keeps working on every release.
 - **TTS** — `tts_provider` in config defaults to `"edge"`. Valid values: `edge`, `kokoro`, `silent`; anything else logs a warning and falls back to `SilentProvider`. `SilentProvider` returns one shared 1 s file for every beat, so `render_cut` skips the "measure TTS length" duration override when it is active — measuring it would collapse the whole reel to ~1 s per beat. `edge-tts` uses Microsoft Edge neural voices (free, Python 3.14 compatible) and must be installed separately (`pip install edge-tts`). Kokoro TTS (`TTS_PROVIDER=kokoro`) requires Python < 3.13. Default Edge voice: `en-GB-RyanNeural`.
-- **Per-reel TTS voice** — `Reel.tts_voice` (nullable, `None` = provider default) lets the create-reel form pick one of `engine/render/tts.py::CURATED_EDGE_VOICES` (a curated ~8-voice subset of edge-tts's ~400, not a free-text field — a typo'd voice would otherwise fail deep inside an async `edge_tts.Communicate()` call at render time, minutes into a Celery task, instead of at submission). `api/routers/reels.py::create_reel` validates the submitted value against the curated set and silently falls back to `None` for anything else (same "drop, don't 422" policy as unrecognized `platforms` values); `get_tts_provider(cache_dir, voice=...)` re-validates independently as defense in depth. **Only applies to `TTS_PROVIDER=edge`** — Kokoro's voice IDs (e.g. `af_heart`) are a different namespace than edge-tts's (e.g. `en-US-JennyNeural`), so an edge voice name is never forwarded to `KokoroProvider`; Kokoro always uses its own default, no per-reel choice for it yet.
+- **Per-reel TTS voice** — `Reel.tts_voice` (nullable, `None` = provider default) lets the create-reel form pick one of `engine/render/tts.py::CURATED_EDGE_VOICES` (a curated 9-voice subset of edge-tts's ~400, not a free-text field — a typo'd voice would otherwise fail deep inside an async `edge_tts.Communicate()` call at render time, minutes into a Celery task, instead of at submission). `api/routers/reels.py::create_reel` validates the submitted value against the curated set and silently falls back to `None` for anything else (same "drop, don't 422" policy as unrecognized `platforms` values); `get_tts_provider(cache_dir, voice=...)` re-validates independently as defense in depth. `EDGE_VOICE` (`Settings.edge_voice`, blank by default) is the voice of every reel that chose none; it is checked against the same list. **Only applies to `TTS_PROVIDER=edge`** — Kokoro's voice IDs (e.g. `af_heart`) are a different namespace than edge-tts's (e.g. `en-US-JennyNeural`), so an edge voice name is never forwarded to `KokoroProvider`; Kokoro always uses its own default, no per-reel choice for it yet.
 - **Per-reel on-screen text color** — `Reel.text_color` (nullable, `None` = `compositor.py::DEFAULT_TEXT_COLOR`, `"white"`) lets the create-reel form pick one of `engine/render/compositor.py::CURATED_TEXT_COLORS`. This one is a **security-relevant** curated list, not just a UX one: `fontcolor={text_color}` is interpolated directly into the ffmpeg `drawtext` filter string with no escaping (unlike the text content itself, which `_escape_drawtext()` sanitizes) — an unvalidated value is a filter-graph injection point. Validated the same two-layer way as `tts_voice` (`create_reel` drops unrecognized values to `None`; `_build_text_filter()` re-validates independently), plus a dedicated test asserting an attempted `fontcolor=white:enable=0,...`-style payload is actually rejected, not just accidentally harmless.
 - **TTS text normalization** — `_normalize_for_tts()` in `tts.py` runs three passes: (1) restores missing apostrophes in contractions (isnt → isn't, doesnt → doesn't — LLMs frequently omit them), (2) expands short words that get spelled as acronyms (`Emi` → `Emmy`), (3) strips Unicode diacritics so accented names (Martínez, Álvarez) are pronounced naturally by an English neural voice.
 - **TTS budget control** — `EdgeTTSProvider.synth_to_budget(text, target_s)` re-synthesizes with an adjusted speaking rate (edge-tts prosody `rate`, clamped ±25%) if measured duration drifts more than 15% from `target_s`. Positive rate = faster. Rate key is `voice + rate + text` so the adjusted file has a distinct cache key.
@@ -48,9 +48,17 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5275 tests across 97 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5735 tests across 102 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
-                                             # caption tests; 1 golden-reel test is deselected by default — see below)
+                                             # caption tests; 1 golden-reel test is deselected by default — see below.
+                                             # ~124 learning tests (test_learning_make/_studio/_suggestions,
+                                             # test_spoken_captions) need the LESSON FONTS and FAIL, not skip, without
+                                             # them: engine/learning/lesson_video.py raises FontMissing, and
+                                             # make_lesson.py's `except Exception` turns that into "the background
+                                             # worker could not be reached", which names the wrong cause. The Dockerfile
+                                             # and CI install fonts-sil-andika + fonts-dejavu-core +
+                                             # fonts-noto-color-emoji; macOS has none of them, so run these in the
+                                             # container, and do not read a local failure here as a regression)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
 .venv/bin/pytest tests/test_foo.py::bar -s
 
@@ -262,6 +270,8 @@ api/
                       /api/learning/packages/from-cut/{cut_id} (make_lesson_from_cut) turns an approved/published
                       Cut into a lesson via engine/learning/from_cut.py, same error-handling shape as the manual
                       zip-upload route; the packages list page shows a picker of eligible Cuts
+  learning_media.py   media_response(): the one way learning media is sent, by both apps. Answers Range requests (206/416),
+                      without which iPhones and iPads do not play video
   child_app.py        The child's app: a SEPARATE FastAPI process on port 8100 (`uvicorn api.child_app:app --port 8100
                       --no-access-log`, or `docker compose --profile learning up -d` with the HTTPS proxy in Caddyfile).
                       It must never import an operator, reel, credential or publishing module, and its container has no way out to the internet (docker-compose.yml, `child_only`; a test checks the
@@ -380,13 +390,30 @@ engine/
   learning/
     packages.py       Kids learning content (ticket B3, docs/specs/2026-12-learning-p0-build-spec.md): a package is one
                       lesson or question, its primary key is the hash of its content, and it is never edited.
-                      import_bundle() is all-or-nothing over an untrusted zip; release() needs an educator and a
-                      parent approval of that exact code; servable_package()/servable_media() are the ONLY lookups
+                      import_bundle() is all-or-nothing over an untrusted zip; release() needs a parent approval
+                      and a teacher's approval or an AI check of that exact code (family topics: see below); servable_package()/servable_media() are the ONLY lookups
                       child-facing code may use. Status moves go through state.py::PACKAGE_TRANSITIONS. This repo is
                       public: never commit real questions, answers or family data (tests use invented content).
                       media.kind also accepts "video" (docs/specs/2026-12-29-learning-from-cut-video-design.md) —
                       media_type() sniffs an MP4 ftyp box, every_part_has_audio() treats a video item's baked-in
                       narration as satisfying the audio requirement
+    (family topics)   Skill codes T01-T9999 (spec TOP-1 to TOP-4): the topic's name travels in the package (`topic`), so
+                      play.name_of(package) is the way to name a subject, never SKILL_NAMES[...]. Release needs the
+                      parent plus an `elder` or educator; an AI check does not count. Never name a real one in this repo
+    make_lesson.py    A lesson from a topic the parent types (spec MAKE-1 to MAKE-7): draft by LLM, shape and sums by code, a blind
+                      answering call and a review call, then import_bundle() + record_ai_check(). Run by
+                      worker/tasks/learning_lesson.py; its state is the kls_lesson row. It calls the provider directly and not
+                      through metered_call(), whose StageEvent and budget belong to a reel; it is bounded instead: 9 calls at most
+                      for each run, and only the parent starts one. Never import it from packages.py, play.py or children.py
+    suggestions.py    The fixed list of topics on the Lessons page, 157 in twelve areas (MAKE-8): written by hand, the fewest-made area first
+    courses.py        Courses, chapters, levels (COURSE-1 to COURSE-4): database only, loaded by the child's app through play.py.
+                      closed() decides which chapters wait for an earlier one
+    studio.py         Makes lessons without being asked (COURSE-1 to COURSE-7): next_step() is the one place that decides what comes
+                      next, work() does one step under the busy_until claim of the single kls_studio row. Beat task
+                      keep_lessons_coming. Never approves anything. Uses the AI model: the child's app must never load it
+    lesson_video.py   Scenes -> MP4: Pillow slides, Noto Color Emoji drawings, things appear as the voice names them. The fonts are
+                      installed by the Dockerfile and ci.yml
+    (own topics)      S01-S9999 school topics (an AI check counts) and T01-T9999 family topics: packages.is_own_topic()
     from_cut.py       Builds a learning package bundle (one LESSON + 3 CHECKs) from an already-approved/published
                       Cut's own rendered video, with the check questions LLM-drafted from the Cut's vo_script
                       (docs/specs/2026-12-29-learning-from-cut-video-design.md). from_cut(db, cut_id) -> bytes feeds
@@ -412,11 +439,9 @@ engine/
                       review: an untyped `correct_index` let a malformed reply escape as a raw `TypeError`/500
                       instead of the `PackageError` every other malformed-reply case produces. The empty-caption
                       guard (next to the vo_script blank guard, step 3) closes the same class of gap for
-                      `cut.caption` — both checked before any paid LLM call, not after. **Known, documented, not
-                      fixed here**: `GET /media/{sha256}` (api/child_app.py) has no byte-range support, so a
-                      multi-MB lesson video may not play or seek on some browsers (Safari notably) — see this
-                      feature's design doc's Out-of-scope section for the full account and what to check before
-                      the family trial relies on it. **The answer key is re-derived independently before the
+                      `cut.caption` — both checked before any paid LLM call, not after. Byte ranges for its video
+                      are served by api/learning_media.py; playback on a real iPhone or iPad is still to be checked
+                      by hand. **The answer key is re-derived independently before the
                       bundle is built** (`_verify_answer_key`, stage `learning_answer_key`): the drafter produces
                       a question AND its key in one call, so nothing had ever checked the key, and a wrong key is
                       the one error neither approval catches (both approvers read the key itself). The check is
@@ -426,7 +451,9 @@ engine/
                       supports no option"), refuses the lesson, because building one is deliberate and retryable.
                       It runs on whichever check set survived validation, so a redraft is verified not trusted.
                       A test that drives from_cut() to completion must script TWO replies: the draft and the
-                      answer key
+                      answer key. NOTE: main's make_lesson.py does the same keyless answer check for the
+                      typed-topic path and records it as an `ai_check` APPROVAL (packages.record_ai_check,
+                      REVIEWERS), which is the better shape — converging these two is a follow-up
     ready.py          What is still missing before a child can start (ticket B9, spec section 18): report() behind GET
                       /api/learning/ready. It only reads; the checks by hand are in docs/learning-trial.md
     children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;
@@ -463,6 +490,10 @@ engine/
                       decides what a page may contain, so the hint, answer and explanation never leave it before they
                       are due (SES-6)
     package.schema.json  The shape of a package (PKG-1); unknown fields are rejected
+    (approvals)       release() needs the parent plus a teacher OR an AI check (`ai_check`, APP-4), except for family topics. record_ai_check()
+                      compares the checker's blind answers with the key itself. Never store an AI check as an educator.
+                      A failure is stored as `ai_failed` (allows nothing) and removes an earlier `ai_check`; a new note or
+                      failure undoes the parent's approval of an unreleased item (approved -> draft)
   hidden_text.py      strip_tag_chars(text) (Phase 8c) — removes Unicode TAG characters (U+E0000-E007F) from
                       operator-supplied text that is shown to a person AND fed to an LLM: they are invisible in a
                       browser, mirror ASCII, and an LLM reads them ("ASCII smuggling"). The ONLY exception is an
@@ -812,6 +843,12 @@ engine/
                       pre-existing beat-relative meaning for BOTH fields — see this file's Key
                       conventions entry on offset handling, this is the single most safety-critical
                       rule in this module
+    spoken_captions.py  The burned-in text of a beat whose on_screen_text is the automatic one (is_automatic():
+                      equal to derive_on_screen(vo, 3 or 5)): the FULL spoken text in one-line pieces, each starting on
+                      its first word. Word times come from edge-tts, kept as `<key>.words.json` beside the voice
+                      file (tts.py makes a voice file without them again, and falls back to it if the service is
+                      down); else Whisper's words; else shared by length. Lines the operator wrote are shown as
+                      written, by the older timing. The same cues feed the .srt. All times beat-relative.
     srt.py            write_srt(cues, path) -> Path | None, and srt_to_vtt(text) -> str (the one
                       in-browser consumer converts: a <track> and the child's lesson player both
                       need WebVTT, while the render writes .srt). (Phase 5d, new module) — pure
@@ -977,7 +1014,9 @@ migrations/
     0017_learning_children.py  kls_child, kls_pairing_code, kls_device, kls_shown, kls_event tables
     0018_learning_next_pick.py  kls_child.next_code (the parent's pick of the next activity)
     0019_learning_backup_keys.py  kls_child.key_code + key_saved_at
-    0020_cut_approved_at.py  Cut.approved_at, backfilled from the statuses only Approve can
+    0020_learning_lessons.py  kls_lesson table
+    0021_learning_courses.py  kls_course, kls_chapter, kls_studio tables + kls_lesson.level
+    0022_cut_approved_at.py  Cut.approved_at, backfilled from the statuses only Approve can
                       reach (`failed` deliberately NOT backfilled — see Key conventions)
 
 tests/
@@ -2217,7 +2256,7 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
   content at a rate nobody can predict. A test that stubs `_combined_score` must return a 3-tuple, and
   one that patches the judge must patch `judge` (not `judge_guide`) with a `Judgement`.
 - **Nothing is published unapproved, and `status` cannot carry that on its own.** `Cut.approved_at`
-  (migration `0020`) is written by exactly one place (`approve_cut`), cleared by anything that sends
+  (migration `0022`) is written by exactly one place (`approve_cut`), cleared by anything that sends
   the cut back toward editing (`unapprove_cut`, and `trigger_render` — a re-render replaces the very
   video the approval was given for), and required by `trigger_publish` (twice: gating the
   `failed → approved` shortcut, and again as a belt-and-braces check) and by `publish_cut` before any

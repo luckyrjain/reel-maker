@@ -28,16 +28,16 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api.config import settings
-from api.models import Base, LearningApproval, LearningChild, LearningDevice, LearningEvent, LearningPackage, \
+from api.models import Base, LearningChapter, LearningCourse, LearningStudio, LearningApproval, LearningChild, LearningDevice, LearningEvent, LearningLesson, LearningPackage, \
     LearningPairingCode, LearningShown
 from api.state import CHILD_TRANSITIONS, PACKAGE_TRANSITIONS, transition
-from engine.learning import clock, packages
+from engine.learning import clock, courses, packages, play
 from engine.learning.children import ChildError, get_child
 
 _log = logging.getLogger(__name__)
 
 FORMAT = 1
-KEEP_DAYS = 30  # BAK-7
+KEEP_DAYS, KEEP_EACH_DAY = 30, 7  # BAK-7
 SHARED = "shared.zip"
 _NAME = re.compile(r"(\d{4}-\d{2}-\d{2})_\d{6}")
 
@@ -153,6 +153,8 @@ def _write_shared(db: Session, path: Path) -> None:
     found = {p.code: p for p, _ in pairs}
     tables = {LearningPackage.__tablename__: plain(found),
               LearningApproval.__tablename__: plain({a.id: a for _, a in pairs if a is not None})}
+    # Chapters before courses: one that is added in between must not arrive without its course.
+    tables |= {t.name: _rows(db, t) for t in (LearningChapter.__table__, LearningCourse.__table__, LearningStudio.__table__)}
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as out:
         out.writestr("shared.json", json.dumps({"format": FORMAT, "tables": tables}, ensure_ascii=False))
         for sha256 in sorted({m["sha256"] for p in found.values() for m in packages.media_items(p.content)}):
@@ -192,9 +194,16 @@ def back_up(db: Session) -> Path:
 
 
 def _prune(root: Path) -> None:
-    for path in root.iterdir():
+    weeks = set()
+    for path in sorted(root.iterdir(), reverse=True):  # the newest first
         match = _NAME.fullmatch(path.name)
-        if match and clock.today() - date.fromisoformat(match[1]) > timedelta(days=KEEP_DAYS):
+        day = match and date.fromisoformat(match[1])
+        age = clock.today() - day if match else None
+        # Each holds all the videos, so after some days one a week has to do.
+        extra = match and age > timedelta(days=KEEP_EACH_DAY) and day.isocalendar()[:2] in weeks
+        if match:
+            weeks.add(day.isocalendar()[:2])
+        if match and (extra or age > timedelta(days=KEEP_DAYS)):
             shutil.rmtree(path)
         elif path.name.startswith(".unfinished-") and clock.now().timestamp() - path.stat().st_mtime > 86400:
             shutil.rmtree(path)  # left by a computer that was switched off half way
@@ -286,7 +295,7 @@ def export_child(db: Session, child_id: int) -> dict:
         "child": _plain({name: getattr(child, name) for name in fields}),
         "devices": [_plain({n: getattr(d, n) for n in ("created_at", "expires_at", "revoked_at")}) for d in devices],
         "activities": [{
-            "skill": p.skill, "type": p.type, "version": p.code, "shown_at": clock.aware(row.shown_at).isoformat(),
+            "skill": p.skill, "name": play.name_of(p), "type": p.type, "version": p.code, "shown_at": clock.aware(row.shown_at).isoformat(),
             **({"question": p.content["prompt"], "options_in_order": [options[row.id][i] for i in row.option_order]}
                if p.type == "CHECK" else {}),
             "events": events.get(row.id, [])} for row, p in shown],
@@ -298,12 +307,24 @@ def export_child(db: Session, child_id: int) -> dict:
 def lock_after_restore(db: Session) -> None:
     """BAK-5. Nothing is served until the parent resumes each child and releases each package again."""
     db.execute(delete(LearningPairingCode))
+    for studio in db.query(LearningStudio):
+        studio.on, studio.busy_until = False, None
+    courses.forget_lost_lessons(db, {skill for (skill,) in db.query(LearningLesson.skill)})
     for device in db.query(LearningDevice).filter(LearningDevice.revoked_at.is_(None)):
         device.revoked_at = clock.now()
     for child in db.query(LearningChild).filter(LearningChild.status == "active"):
         transition(child, "paused", CHILD_TRANSITIONS)
     for package in db.query(LearningPackage).filter(LearningPackage.status == "released"):
         transition(package, "approved", PACKAGE_TRANSITIONS)
+        given = packages.approvals(db, package.code)
+        # In use means after the parent's approval: one given later was given by someone who had read the failure.
+        failed = "ai_failed" in given and "ai_check" not in given and (
+            "parent" not in given or given["parent"].id < given["ai_failed"].id)
+        if failed or not packages.may_be_released(package.skill, given):  # it failed an AI check while in use: the parent has to read that first
+            package.previewed_at = None
+            if "parent" in given:
+                db.delete(given["parent"])
+            transition(package, "draft", PACKAGE_TRANSITIONS)
     db.flush()
 
 
@@ -345,10 +366,11 @@ def restore(db: Session, folder: Path) -> tuple[int, list[str]]:
     _, keys = _folders()
     if not _NAME.fullmatch(folder.name) or not (folder / SHARED).is_file():
         raise BackupError("This is not a finished backup folder.")
-    if any(db.execute(select(table).limit(1)).first() for table in _TABLES):
+    if any(db.execute(select(table).limit(1)).first() for table in _TABLES if table.name != LearningLesson.__tablename__):
         raise BackupError("This database already holds learning data. Restore only into an empty one.")
     unread, restored = [], 0
     try:
+        db.execute(delete(LearningLesson))  # requests made here have nothing to do with what comes back
         with zipfile.ZipFile(folder / SHARED) as shared:
             tables = _payload(shared.read("shared.json"))
             for row in tables[LearningPackage.__tablename__]:

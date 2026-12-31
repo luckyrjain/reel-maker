@@ -346,13 +346,78 @@ class LearningPackage(Base):
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
 
 
+class LearningLesson(Base):
+    """One attempt to make a lesson from a topic (engine/learning/make_lesson.py). Not backed up: what it made is."""
+    __tablename__ = "kls_lesson"
+    __table_args__ = (UniqueConstraint("skill", "version"),)  # two requests at once cannot share a number
+
+    id = Column(Integer, primary_key=True)
+    skill = Column(String(10), nullable=False, index=True)   # S01 to S9999, T01 to T9999
+    topic = Column(String(60), nullable=False)
+    brief = Column(Text)
+    level = Column(Integer, nullable=False, default=1, server_default="1")  # courses.LEVELS
+    note = Column(Text)                                      # the change the parent asked for
+    version = Column(Integer, nullable=False, default=0)
+    draft = Column(JSON(none_as_null=True))                  # as the writer made it; the version before, until this one is ready
+    status = Column(String(10), nullable=False)              # queued | working | ready | failed
+    run = Column(Integer, nullable=False, default=0)         # a run that was replaced by a later one may not write
+    step = Column(String(100))
+    error = Column(Text)
+    updated_at = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class LearningCourse(Base):
+    """A subject that is taught in chapters (engine/learning/studio.py)."""
+    __tablename__ = "kls_course"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(60), nullable=False, unique=True)
+    brief = Column(Text)
+    area = Column(String(60))                                # of suggestions.AREAS; none for the parent's own
+    planned_level = Column(Integer, nullable=False, default=0)  # the highest level that has its chapters
+    active = Column(Boolean, nullable=False, default=True)   # the parent can leave a course out
+    next_try = Column(DateTime(timezone=True))               # after a plan that failed
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class LearningChapter(Base):
+    """One lesson of a course. `skill` is its number, once it is being made."""
+    __tablename__ = "kls_chapter"
+    __table_args__ = (UniqueConstraint("course_id", "level", "position", name="uq_kls_chapter_place"),)
+
+    id = Column(Integer, primary_key=True)
+    course_id = Column(Integer, ForeignKey("kls_course.id"), nullable=False)
+    level = Column(Integer, nullable=False)
+    position = Column(Integer, nullable=False)
+    title = Column(String(60), nullable=False)
+    brief = Column(Text, nullable=False, default="")
+    skill = Column(String(10), unique=True)
+    skipped = Column(Boolean, nullable=False, default=False)  # the parent did not want it
+    tries = Column(Integer, nullable=False, default=0)       # drafts that could not be used
+    next_try = Column(DateTime(timezone=True))
+
+
+class LearningStudio(Base):
+    """The one row that says whether lessons are made without being asked for."""
+    __tablename__ = "kls_studio"
+
+    id = Column(Integer, primary_key=True)
+    on = Column(Boolean, nullable=False, default=False)
+    stock = Column(Integer, nullable=False)                  # lessons to keep waiting for the parent
+    failures = Column(Integer, nullable=False, default=0)    # in a row
+    error = Column(Text)
+    wait_until = Column(DateTime(timezone=True))
+    busy_until = Column(DateTime(timezone=True))             # one step at a time; a dead worker's claim runs out
+
+
 class LearningApproval(Base):
     __tablename__ = "kls_approval"
     __table_args__ = (UniqueConstraint("package_code", "role", name="uq_kls_approval_package_role"),)
 
     id = Column(Integer, primary_key=True)
     package_code = Column(String(64), ForeignKey("kls_package.code"), nullable=False)
-    role = Column(String(10), nullable=False)  # educator | parent
+    role = Column(String(10), nullable=False)  # educator | ai_check | ai_failed | elder | parent
     name = Column(String(200), nullable=False)
     qualification = Column(String(300))
     approved_on = Column(Date, nullable=False)

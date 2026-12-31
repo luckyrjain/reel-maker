@@ -9,7 +9,7 @@
 {% if activity %}
 <h2>Coming up next</h2>
 <section class="card">
-    <h3>{{ activity.skill|skill_name }}</h3>
+    <h3>{{ activity|name_of }}</h3>
     {# Showing what is next and making the child walk back home to start it was a dead end. #}
     <form method="post" action="/activities/{{ activity.code }}/open"><button type="submit">Start this</button></form>
 </section>

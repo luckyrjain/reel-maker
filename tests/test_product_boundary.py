@@ -5,7 +5,7 @@ platform that uses the reel generator's own components to make the videos a chil
 deliberate product decision (`docs/product.md`), and it only stays a *decision* rather than a tangle
 while the dependency runs one way:
 
-    learning  ---->  reel-making          allowed, through one bridge module
+    learning  ---->  reel-making          allowed, through named bridge modules
     learning  <----  reel-making          never
 
 Nothing enforced it. These checks do, in the same AST style as `tests/test_module_seams.py` (the C2
@@ -25,10 +25,18 @@ REEL_MAKING = ("engine.render", "engine.generation", "engine.analytics", "engine
 #: The children's learning platform.
 LEARNING = ("engine.learning",)
 
-#: The ONE module allowed to reach across. Every other learning module must get what it needs from
-#: `packages.py`/`play.py`/`children.py`, so the platform's own surface stays describable without
-#: reference to video rendering.
-BRIDGE = "engine/learning/from_cut.py"
+#: The modules allowed to reach across — every one of them exists to BUILD a video, which is the
+#: one thing the learning platform genuinely cannot do by itself. Every other learning module must
+#: get what it needs from `packages.py`/`play.py`/`children.py`, so the platform's own surface stays
+#: describable without reference to video rendering. Widen this deliberately; each entry is
+#: separately checked below for still crossing, so a module that stops crossing gets removed rather
+#: than sitting here making the rule look narrower than it is.
+BRIDGES = (
+    "engine/learning/from_cut.py",      # an approved Cut becomes a lesson
+    "engine/learning/make_lesson.py",   # a typed topic becomes a lesson (drafting + narration)
+    "engine/learning/lesson_video.py",  # the narration and captions of a made lesson
+    "engine/learning/studio.py",        # plans a course, so it drafts through the same provider
+)
 
 #: Reel-making code, plus the operator routers and workers that drive it. None of it may know the
 #: learning platform exists. `worker/tasks/learning_backup.py` is a LEARNING task that happens to
@@ -80,26 +88,27 @@ def test_reel_making_never_imports_the_learning_platform():
     assert problems == [], "reel-making must not know the learning platform exists:\n" + "\n".join(problems)
 
 
-def test_only_the_bridge_module_reaches_into_reel_making():
-    """Concentrating the crossing in one file is what keeps it reviewable. Widen this deliberately,
-    by adding the module here, not by letting an import drift in."""
+def test_only_the_bridge_modules_reach_into_reel_making():
+    """Concentrating the crossing in a named few is what keeps it reviewable. Widen this
+    deliberately, by adding the module here, not by letting an import drift in."""
     problems = [
         f"{path.relative_to(REPO)}:{line} imports {name}"
         for path in _python_files("engine/learning")
-        if str(path.relative_to(REPO)) != BRIDGE
+        if str(path.relative_to(REPO)) not in BRIDGES
         for line, name in _imports(path)
         if _under(name, REEL_MAKING)
     ]
     assert problems == [], (
-        f"only {BRIDGE} may import reel-making; the rest of the platform must not:\n" + "\n".join(problems)
+        f"only {', '.join(BRIDGES)} may import reel-making; the rest must not:\n" + "\n".join(problems)
     )
 
 
-def test_the_bridge_really_does_cross_so_this_is_not_vacuous():
-    """If `from_cut.py` stopped importing reel-making, the test above would pass for the wrong
-    reason and nobody would notice the boundary had stopped being tested."""
-    crossings = [name for _line, name in _imports(REPO / BRIDGE) if _under(name, REEL_MAKING)]
-    assert crossings, f"{BRIDGE} no longer imports reel-making — is it still the bridge?"
+@pytest.mark.parametrize("bridge", BRIDGES)
+def test_every_bridge_really_does_cross_so_this_is_not_vacuous(bridge):
+    """If a listed module stopped importing reel-making, the test above would pass for the wrong
+    reason and nobody would notice the boundary had stopped being tested there."""
+    crossings = [name for _line, name in _imports(REPO / bridge) if _under(name, REEL_MAKING)]
+    assert crossings, f"{bridge} no longer imports reel-making — take it out of BRIDGES"
 
 
 @pytest.mark.parametrize("snippet, allowed", [

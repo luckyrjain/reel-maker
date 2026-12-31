@@ -33,6 +33,8 @@ class Settings(BaseSettings):
 
     # "edge" (edge-tts, default) | "kokoro" (Python <3.13) | "silent" (no audio)
     tts_provider: str = "edge"
+    # The voice of reels that did not choose one; a name from engine/render/tts.py::CURATED_EDGE_VOICES.
+    edge_voice: str = ""
     asset_store_dir: str = "./data/assets"
     video_store_dir: str = "./data/videos"
     # Pictures and audio of learning packages, named by SHA-256 (engine/learning/packages.py).

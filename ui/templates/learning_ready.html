@@ -22,10 +22,12 @@
     </section>
     {% endfor %}
 
+    {% if without_teacher %}<p role="note" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ without_teacher }} released item{{ "" if without_teacher == 1 else "s" }} went out without a teacher's approval, on an AI check or, for a family topic, on the word of someone who knows it. That is for your own child: get a teacher's approval before anyone else's child uses them.</p>{% endif %}
+
     <h2>What the app cannot check</h2>
     <ul>
-        <li>You listened to every recording.</li>
-        <li>The teacher is qualified for ages 7 to 9 and is not you.</li>
+        <li>You listened to every recording and watched every video to the end.</li>
+        <li>If a teacher approved anything: the teacher is qualified for ages 7 to 9 and is not you.</li>
         <li>You restored a backup on another computer, and wrote down how long it took.</li>
         <li>You did a lesson and three questions yourself on the real tablet, by touch and with sound.</li>
     </ul>

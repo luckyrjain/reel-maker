@@ -13,6 +13,7 @@ celery_app = Celery(
         "worker.tasks.maintenance",
         "worker.tasks.metrics",
         "worker.tasks.learning_backup",
+        "worker.tasks.learning_lesson",
     ],
 )
 
@@ -52,6 +53,8 @@ celery_app.conf.update(
         # "celery" queue, which neither documented worker consumes.
         "worker.tasks.maintenance.reap_stuck_jobs":         {"queue": "generation"},
         "worker.tasks.learning_backup.back_up_learning":    {"queue": "generation"},
+        "worker.tasks.learning_lesson.make_lesson":         {"queue": "generation"},
+        "worker.tasks.learning_lesson.keep_lessons_coming": {"queue": "generation"},
     },
 
     # Celery beat schedule for periodic maintenance.
@@ -71,6 +74,11 @@ celery_app.conf.update(
             "task": "worker.tasks.learning_backup.back_up_learning",
             "schedule": 60 * 60.0,  # every hour, but it makes one backup per household day
             "options": {"expires": 55 * 60},
+        },
+        "keep-lessons-coming": {
+            "task": "worker.tasks.learning_lesson.keep_lessons_coming",
+            "schedule": 120.0,  # one step each time; does nothing while a step runs, or when enough lessons wait
+            "options": {"expires": 110},
         },
     },
 )

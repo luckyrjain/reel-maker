@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -19,8 +19,8 @@ from sqlalchemy.orm import sessionmaker
 
 from api.db import get_db
 from api.main import app as operator_app
-from api.models import Base, LearningApproval, LearningChild, LearningDevice, LearningEvent, LearningPackage, \
-    LearningPairingCode, LearningShown
+from api.models import Base, LearningApproval, LearningChild, LearningDevice, LearningEvent, LearningLesson, \
+    LearningPackage, LearningPairingCode, LearningShown
 from engine.learning import backup as B
 from engine.learning import children as C
 from engine.learning import clock as K
@@ -361,6 +361,13 @@ def test_a_sql_null_stays_null(family, db_session, empty):
     assert empty.connection().exec_driver_sql("select count(*) from kls_shown where option_order is null").scalar() == 2
 
 
+def test_a_request_for_a_lesson_does_not_stop_a_restore(family, db_session, empty):
+    empty.add(LearningLesson(skill="S01", topic="Kites", version=0, status="failed", updated_at=K.now()))
+    empty.commit()
+    assert B.restore(empty, B.back_up(db_session))[0] == 2
+    assert empty.query(LearningLesson).count() == 0  # its number may mean something else in the backup
+
+
 def test_restore_refuses_a_database_that_is_in_use(family, db_session):
     folder, before = B.back_up(db_session), dump(db_session)
     with pytest.raises(B.BackupError, match="already holds"):
@@ -507,3 +514,12 @@ def test_an_unknown_table_in_the_receipt_is_shown_not_dropped():
     lines = _deletion_receipt("kls_future_thing=4", "")
     assert lines == ["4 kls_future_thing"]
     assert _deletion_receipt("", "") is None
+
+def test_after_a_week_one_backup_of_each_week_is_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(K, "today", lambda: date(2027, 1, 31))
+    days = [date(2027, 1, 31) - timedelta(days=n) for n in range(40)]
+    for day in days:
+        (tmp_path / f"{day}_120000").mkdir()
+    B._prune(tmp_path)
+    kept = sorted(p.name[:10] for p in tmp_path.iterdir())
+    assert kept == [str(d) for d in (date(2027, 1, 3), date(2027, 1, 10), date(2027, 1, 17))] + sorted(map(str, days[:8]))

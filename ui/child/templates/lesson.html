@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% import "media.html" as m %}
-{% block title %}Part {{ screen }} of {{ activity.scenes|length }}: {{ activity.skill|skill_name }}{% endblock %}
+{% block title %}Part {{ screen }} of {{ activity.scenes|length }}: {{ activity.name }}{% endblock %}
 {% block main %}
-<p class="kind">{{ activity.skill|skill_name }} · part {{ screen }} of {{ activity.scenes|length }}</p>
+<p class="kind">{{ activity.name }} · part {{ screen }} of {{ activity.scenes|length }}</p>
 {# How far along am I: the one thing a child wants to know, and it was the smallest grey line on the page. #}
 <ol class="steps" aria-label="Part {{ screen }} of {{ activity.scenes|length }}">
     {% for i in range(1, activity.scenes|length + 1) %}

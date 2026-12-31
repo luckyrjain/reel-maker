@@ -104,7 +104,7 @@ have been), and in the second case it still points at the previous render's `vid
 fingerprints that still match it. `trigger_publish` promoted any `failed` cut straight to `approved`,
 so "Retry publish" on that cut shipped a video nobody had ever approved.
 
-The mechanism is `Cut.approved_at` (migration `0020`):
+The mechanism is `Cut.approved_at` (migration `0022`):
 
 - Written by exactly one place, `approve_cut`.
 - Cleared by anything that sends the cut back toward editing: `unapprove_cut`, and `trigger_render`,

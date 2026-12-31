@@ -192,6 +192,10 @@ def main():
         sound = re.search(r'<audio[^>]*src="(/media/\w{64})"', page)[1]
         status, _, r = t("GET", sound)
         ok(status == 200 and r.getheader("Content-Type").startswith("audio/"), "the child app serves the recording")
+        t.headers["Range"] = "bytes=0-1"
+        status, _, r = t("GET", sound)
+        del t.headers["Range"]
+        ok(status == 206 and r.getheader("Content-Range") == f"bytes 0-1/{len(SOUND)}", "part of a file gets through the proxy, as iPads need for video")
         t("POST", f"/activities/{lesson}/finish")
         question = re.search(r"/activities/(\w+)/open", t("GET", "/home")[1])[1]
         t("POST", f"/activities/{question}/open")

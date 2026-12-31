@@ -22,7 +22,7 @@ Create a reel (+ one `Cut` per selected platform) and enqueue **context enrichme
 | `target_length_s` | float | no | `45.0` | Target video length in seconds (30/45/60/75/90) |
 | `generation_path` | string | no | `auto` | `auto` \| `structured` \| `standard` — see guide generation paths in `docs/architecture.md` |
 | `platforms` | list of strings (repeated form field) | no | `["youtube_shorts", "instagram_reels"]` | One `Cut` is created per valid value in `CutPlatform` (`youtube_shorts`, `instagram_reels`, `tiktok`). Unrecognized values are silently dropped rather than causing a 422; if nothing valid remains, the default two-platform set is used. |
-| `tts_voice` | string | no | `null` | Must be one of `engine/render/tts.py::CURATED_EDGE_VOICES`; any other value (including a stale/typo'd one) is silently dropped to `null` (provider default) rather than a 422 |
+| `tts_voice` | string | no | `null` | Must be one of `engine/render/tts.py::CURATED_EDGE_VOICES`; any other value (including a stale/typo'd one) is silently dropped to `null` (`EDGE_VOICE`, else the provider default) rather than a 422 |
 | `text_color` | string | no | `null` | Must be one of `engine/render/compositor.py::CURATED_TEXT_COLORS`; same silent-drop policy as `tts_voice` — this one is also a security-relevant validation, not just UX (see `docs/architecture.md`) |
 
 **Response:** `text/html` — `fragments/pipeline_status.html` fragment polling `GET /api/reels/{reel_id}/active-job-fragment` every 2 s.
@@ -495,17 +495,28 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 
 | Endpoint | Does |
 |---|---|
+| `GET /api/learning/lessons` | Lessons, and a form to make one |
+| `POST /api/learning/lessons` | Make a lesson (`topic`, `kind` `S` or `T`, `brief`) in the background |
+| `GET /api/learning/lessons/{skill}` | Everything of one lesson on one page; records that the parent opened each item |
+| `POST /api/learning/lessons/{skill}/approve` | Approve and release what the page showed (`shown`, `name`, `checked_by` for a family topic, `first`). 409 if it changed since |
+| `POST /api/learning/lessons/{skill}/change` | A new version with a `note`; not for a lesson in use |
+| `POST /api/learning/lessons/{skill}/retry` | Start a failed or cut-off run again |
+| `POST /api/learning/lessons/{skill}/skip` | Remove a lesson that is not in use; a course goes on without it. Leads to the next one that waits |
+| `POST /api/learning/studio` | Start (`on`, `stock` 5, 10, 20 or 50) or stop making the lessons of all courses in the background |
+| `POST /api/learning/courses` | Add a course of the parent's own (`topic`, `brief`) |
+| `POST /api/learning/courses/{id}/active` | Leave a course out, or use it again (`on`) |
 | `GET /api/learning/packages` | List packages with status and approvals |
 | `POST /api/learning/packages` | Import a zip (`packages/*.json`, `media/*`), all or nothing |
 | `GET /api/learning/packages/{code}` | Preview; also records that the parent opened it |
-| `POST /api/learning/packages/{code}/approvals` | Parent approval (`name`), then on to the next item to check |
-| `POST /api/learning/packages/{code}/release` | Release; needs both approvals of this exact version |
-| `POST /api/learning/releases` | Release every item that has both approvals; lists the ones it could not |
+| `POST /api/learning/packages/{code}/approvals` | Parent approval (`name`, and for a family topic `checked_by`), then on to the next item to check |
+| `POST /api/learning/packages/{code}/release` | Release; needs the parent's approval of this exact version, and a teacher's approval or an AI check. A family topic needs a teacher or someone who knows it instead |
+| `POST /api/learning/releases` | Release every approved item (of two versions, the later one); lists the ones it could not |
 | `GET /api/learning/ready` | What the app can check before the trial, and what it cannot |
 | `POST /api/learning/packages/{code}/revoke` | Final (`reason`: `content_error`, `rights`, `other`) |
-| `POST /api/learning/educator-approvals` | Record a teacher's reply for `codes`; it must quote the pack code or every item code |
+| `POST /api/learning/educator-approvals` | Record a teacher's reply for `codes`; it must quote the pack code or every item code. Revoked and already approved items are left out |
+| `POST /api/learning/ai-checks` | Import an AI checker's report (`report`, JSON). Records `ai_check` for each item that passed and `ai_failed` for each that did not, lists the failures, and counts what was not new or not imported |
 | `POST /api/learning/review-packs` | Download one self-contained HTML page for the teacher |
-| `GET /api/learning/media/{sha256}` | Preview one media file |
+| `GET /api/learning/media/{sha256}` | Preview one media file; answers `Range` requests |
 | `GET, POST /api/learning/children` | List children and devices, add a child (`alias`, `confirmed`) |
 | `POST /api/learning/children/{id}/status` | `active` or `paused`; a paused child's devices stop working at once |
 | `POST /api/learning/children/{id}/pairing-code` | Shows a one-use, 10-minute code; only its hash is stored |

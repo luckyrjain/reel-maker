@@ -9,7 +9,10 @@ from pathlib import Path
 
 _log = logging.getLogger(__name__)
 
+from celery.exceptions import SoftTimeLimitExceeded
+
 from api.config import settings
+from engine.render.spoken_captions import words_path
 
 # Short words the TTS spells out letter-by-letter because they look like acronyms.
 _ACRONYM_FIXES: list[tuple[re.Pattern, str]] = [
@@ -156,8 +159,15 @@ CURATED_EDGE_VOICES: list[tuple[str, str]] = [
     ("en-AU-NatashaNeural", "Natasha (Australian, female)"),
     ("en-IE-ConnorNeural", "Connor (Irish, male)"),
     ("en-IN-PrabhatNeural", "Prabhat (Indian, male)"),
+    ("en-IN-NeerjaNeural", "Neerja (Indian, female)"),
 ]
 _CURATED_EDGE_VOICE_NAMES = {v for v, _ in CURATED_EDGE_VOICES}
+
+
+def _word_times(metadata: Path) -> str:
+    """edge-tts writes one JSON object per word, in units of 100 ns; keep [word, start in s]."""
+    rows = [json.loads(line) for line in metadata.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return json.dumps([[r["text"], round(r["offset"] / 1e7, 3)] for r in rows if r["type"] == "WordBoundary"])
 
 
 class EdgeTTSProvider:
@@ -184,12 +194,14 @@ class EdgeTTSProvider:
         text = _normalize_for_tts(text)
         key = hashlib.sha256((self.voice + rate + text).encode()).hexdigest()[:20]
         out = self.cache_dir / f"{key}.mp3"
-        if out.exists():
+        words = words_path(out)
+        if out.exists() and words.exists():
             return out
 
         import edge_tts
 
         tmp = out.with_suffix(out.suffix + ".tmp")
+        tmp_words = words.with_suffix(words.suffix + ".tmp")
 
         async def _run() -> None:
             # Atomic write: a timeout or dropped connection must never leave a
@@ -198,21 +210,35 @@ class EdgeTTSProvider:
             # documented for every other downloader in this codebase.
             try:
                 await asyncio.wait_for(
-                    edge_tts.Communicate(text, self.voice, rate=rate).save(str(tmp)),
+                    edge_tts.Communicate(
+                        text, self.voice, rate=rate, boundary="WordBoundary",
+                    ).save(str(tmp), str(tmp_words)),
                     timeout=self.SYNTH_TIMEOUT_S,
                 )
+                tmp_words.write_text(_word_times(tmp_words), encoding="utf-8")
+                # Words first: a voice file without its word times is made again.
+                tmp_words.replace(words)
                 tmp.replace(out)
             except Exception:
                 tmp.unlink(missing_ok=True)
+                tmp_words.unlink(missing_ok=True)
                 raise
 
         try:
-            asyncio.run(_run())
-        except (TimeoutError, asyncio.TimeoutError):
-            _log.warning(
-                "edge-tts synth timed out after %.0fs, retrying once", self.SYNTH_TIMEOUT_S
-            )
-            asyncio.run(_run())
+            try:
+                asyncio.run(_run())
+            except (TimeoutError, asyncio.TimeoutError):
+                _log.warning(
+                    "edge-tts synth timed out after %.0fs, retrying once", self.SYNTH_TIMEOUT_S
+                )
+                asyncio.run(_run())
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            # A voice file from before word times were kept still works, with estimated captions.
+            if not out.exists():
+                raise
+            _log.warning("could not fetch word times for %s: caption times are estimated", out.name)
         return out
 
     def synth_to_budget(self, text: str, target_s: float, tol: float = 0.15) -> Path:
@@ -259,8 +285,11 @@ def get_tts_provider(
     if provider in ("edge", "kokoro"):  # fall through from failed kokoro import
         try:
             import edge_tts  # noqa: F401
-            if voice in _CURATED_EDGE_VOICE_NAMES:
-                return EdgeTTSProvider(cache_dir, voice=voice)
+            for choice in (voice, settings.edge_voice):
+                if choice in _CURATED_EDGE_VOICE_NAMES:
+                    return EdgeTTSProvider(cache_dir, voice=choice)
+            if settings.edge_voice:
+                _log.warning("Unknown EDGE_VOICE=%r — using %s", settings.edge_voice, EdgeTTSProvider.DEFAULT_VOICE)
             return EdgeTTSProvider(cache_dir)
         except ImportError:
             _log.warning(
