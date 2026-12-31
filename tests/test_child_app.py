@@ -116,7 +116,7 @@ def asha(device, db_session):
 def test_the_child_app_has_only_its_own_routes():
     routes = {(m, r.path) for r in child_app.app.routes for m in (getattr(r, "methods", None) or {"MOUNT"})} - {("HEAD", "/")}
     assert routes == {
-        ("MOUNT", "/static"), ("GET", "/"), ("POST", "/pair"), ("GET", "/home"), ("POST", "/theme"), ("GET", "/journal"),
+        ("MOUNT", "/static"), ("GET", "/"), ("POST", "/pair"), ("GET", "/home"), ("POST", "/theme"), ("GET", "/journal"), ("GET", "/again"),
         ("GET", "/media/{sha256}"), ("GET", "/activities/{code}"),
         *(("POST", f"/activities/{{code}}/{a}") for a in ("open", "finish", "hint", "answer", "skip"))}
 
@@ -406,7 +406,7 @@ def test_a_question_left_open_can_still_be_answered_and_a_left_lesson_comes_back
     assert "G01 screen 2." in client.get(f"/activities/{code}?screen=2").text
     assert client.get(f"/activities/{code}?screen=3").status_code == 404
     clock.tick(hours=2)
-    assert client.get(f"/activities/{code}").status_code == 404 and offered(client) == code
+    assert "G01 screen 2." in client.get(f"/activities/{code}?screen=2").text and offered(client) == code  # it may stay on screen for long
     learn(client)
     question = start(client)
     clock.tick(hours=2)

@@ -19,7 +19,7 @@
     {% for c in children %}
     <section class="item" style="margin-bottom:16px;">
         <p><strong>{{ c.alias }}</strong>{% if c.key_saved_at %}: spare copy stored {{ day(c.key_saved_at).strftime("%d %b %Y") }}{% endif %}{% if c.key_code %} <span class="mono">({{ key_name(c) }})</span>{% endif %}</p>
-        {% if not c.key_saved_at %}<p class="warn">No spare copy stored yet.</p>{% endif %}
+        {% if not c.key_saved_at %}<p class="notice notice--warn">No spare copy stored yet.</p>{% endif %}
         <form method="post" action="/api/learning/children/{{ c.id }}/backup-key" style="display:inline;"><button type="submit">Download the key</button></form>
         {% if c.key_code and not c.key_saved_at %}<form method="post" action="/api/learning/children/{{ c.id }}/backup-key/saved" style="display:inline;"><input type="hidden" name="code" value="{{ c.key_code }}"><button type="submit">I have stored it safely</button></form>{% endif %}
     </section>

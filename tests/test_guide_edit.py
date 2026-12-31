@@ -99,9 +99,9 @@ def test_set_beat_field_vo_script_strips_a_leaked_label_prefix():
     stripped text) -- the operator's literal submitted text is still what gets stored
     and spoken."""
     beats = _beats()
-    changed = set_beat_field(beats, 1, "vo_script", "Guardiola: We need composure in the final third.")
+    changed = set_beat_field(beats, 1, "vo_script", "Pep Guardiola: We need composure in the final third.")
     assert changed is True
-    assert beats[1]["vo_script"] == "Guardiola: We need composure in the final third."
+    assert beats[1]["vo_script"] == "Pep Guardiola: We need composure in the final third."
     assert beats[1]["on_screen_text"] == ["We need composure in the"]   # label stripped, then word-wrapped to 28 chars
 
 

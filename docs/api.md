@@ -20,7 +20,7 @@ Create a reel (+ one `Cut` per selected platform) and enqueue **context enrichme
 | `niche` | string | no | `null` | Content category. Tag characters are removed as for `context` |
 | `voiceover_mode` | string | no | `voiceover` | `voiceover` \| `music_only` \| `silent`; any other value is silently dropped to `voiceover` (same policy as `tts_voice`) |
 | `target_length_s` | float | no | `45.0` | Target video length in seconds (30/45/60/75/90) |
-| `generation_path` | string | no | `auto` | `auto` \| `structured` \| `standard` — see guide generation paths in `docs/architecture.md` |
+| `generation_path` | string | no | `auto` | `auto` \| `structured` ("I wrote a script": its words are used as they are, nothing is added or replaced) \| `standard` — see guide generation paths in `docs/architecture.md` |
 | `platforms` | list of strings (repeated form field) | no | `["youtube_shorts", "instagram_reels"]` | One `Cut` is created per valid value in `CutPlatform` (`youtube_shorts`, `instagram_reels`, `tiktok`). Unrecognized values are silently dropped rather than causing a 422; if nothing valid remains, the default two-platform set is used. |
 | `tts_voice` | string | no | `null` | Must be one of `engine/render/tts.py::CURATED_EDGE_VOICES`; any other value (including a stale/typo'd one) is silently dropped to `null` (`EDGE_VOICE`, else the provider default) rather than a 422 |
 | `text_color` | string | no | `null` | Must be one of `engine/render/compositor.py::CURATED_TEXT_COLORS`; same silent-drop policy as `tts_voice` — this one is also a security-relevant validation, not just UX (see `docs/architecture.md`) |
@@ -173,7 +173,7 @@ The whole cut card, for a fragment that has outgrown the hole it was swapped int
 
 ### `PATCH /api/cuts/{cut_id}`
 
-Edit a cut's guide beats, caption, and hashtags. Only allowed when the cut is `in_review`. Accepts `multipart/form-data`.
+Edit a cut's guide beats, caption, and hashtags. Allowed while the cut is `draft`, `in_review` or `failed` and was never posted, so that a beat that cannot be rendered can be repaired. A beat's length is kept between 1 and 30 s. Accepts `multipart/form-data`.
 
 | Field | Type | Description |
 |---|---|---|
@@ -190,7 +190,7 @@ Edit a cut's guide beats, caption, and hashtags. Only allowed when the cut is `i
 
 **Errors:**
 - `404` — cut not found
-- `409` — cut is not in `in_review` status
+- `409` — cut is not `draft`, `in_review` or `failed`, or it was already posted
 
 ---
 
@@ -501,12 +501,16 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 | `POST /api/learning/lessons/{skill}/approve` | Approve and release what the page showed (`shown`, `name`, `checked_by` for a family topic, `first`). 409 if it changed since |
 | `POST /api/learning/lessons/{skill}/change` | A new version with a `note`; not for a lesson in use |
 | `POST /api/learning/lessons/{skill}/retry` | Start a failed or cut-off run again |
-| `POST /api/learning/lessons/{skill}/skip` | Remove a lesson that is not in use; a course goes on without it. Leads to the next one that waits |
+| `POST /api/learning/lessons/{skill}/more` | Make about ten new questions for a lesson in use. 409 when it cannot have more |
+| `POST /api/learning/lessons/{skill}/stop` | Revoke a whole lesson in use, with its questions (`reason`). A corrected version can be made afterwards |
+| `POST /api/learning/lessons/{skill}/skip` | Remove a lesson that is not in use, or only the new questions of one that is; a course goes on without it. Leads to the next one that waits |
 | `POST /api/learning/studio` | Start (`on`, `stock` 5, 10, 20 or 50) or stop making the lessons of all courses in the background |
 | `POST /api/learning/courses` | Add a course of the parent's own (`topic`, `brief`) |
+| `POST /api/learning/courses/{id}/next` | "Make this next": this course comes before all others |
 | `POST /api/learning/courses/{id}/active` | Leave a course out, or use it again (`on`) |
 | `GET /api/learning/packages` | List packages with status and approvals |
 | `POST /api/learning/packages` | Import a zip (`packages/*.json`, `media/*`), all or nothing |
+| `POST /api/learning/packages/from-cut/{cut_id}` | Make a lesson and three questions from an approved or published reel |
 | `GET /api/learning/packages/{code}` | Preview; also records that the parent opened it |
 | `POST /api/learning/packages/{code}/approvals` | Parent approval (`name`, and for a family topic `checked_by`), then on to the next item to check |
 | `POST /api/learning/packages/{code}/release` | Release; needs the parent's approval of this exact version, and a teacher's approval or an AI check. A family topic needs a teacher or someone who knows it instead |
@@ -534,7 +538,23 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 
 A separate process (`api/child_app.py`, port 8100), not part of the operator app and without its login. Every page except `/pair` needs a paired device's cookie (`401` with the pairing form otherwise). Unknown, revoked, not offered and another child's activities are all `404`. The routes are in section 12 of the build spec.
 
-`GET /media/{sha256}` answers a single byte range (`206` with `Content-Range`, and `Accept-Ranges: bytes` on every response), because a lesson *is* a video: Safari asks for one range up front and gives up on a `200` carrying the whole file, so without it a multi-MB lesson would not play or seek at all. A range header no media element would send — several ranges, a unit that is not bytes, a start past the end, nonsense — is answered with the whole file rather than a `416`, on the grounds that a child losing their lesson to a header they did not send is worse than an over-generous response.
+### The child's app
+
+A separate application on port 8100 (`api/child_app.py`), reached only through the HTTPS proxy. Plain HTML forms, no JavaScript. The child always comes from the device's cookie, never from the request.
+
+| Endpoint | Does |
+|---|---|
+| `GET /` | Leads to `/home` |
+| `POST /pair` | Connect this device with a one-use `code` |
+| `GET /home` | What comes next, and the pictures to choose |
+| `POST /theme` | Choose the pictures (`theme`) |
+| `GET /journal` | What the child practised, without scores or failures |
+| `GET /again` | Finished lessons to watch again |
+| `GET /activities/{code}` | One open lesson or question |
+| `POST /activities/{code}/open` · `/finish` · `/hint` · `/answer` · `/skip` | What the child does with it. An answer carries `choice` and `key`; the same `key` is scored once |
+| `GET /media/{sha256}` | A recording, picture or video of something that is open for this child; answers `Range` requests |
+
+`GET /media/{sha256}` answers a single byte range (`206` with `Content-Range`, and `Accept-Ranges: bytes` on every response), because a lesson *is* a video: Safari asks for one range up front and gives up on a `200` carrying the whole file, so without it a multi-MB lesson would not play or seek at all. A range header no media element would send — several ranges, a unit that is not bytes, a reversed range, nonsense, or anything alongside an `If-Range` it cannot check — is answered with the whole file rather than a `416`, on the grounds that a child losing their lesson to a header they did not send is worse than an over-generous response. A range whose START is past the end is the one exception and does get a `416` with `Content-Range: bytes */len`: answering that with the whole file would have a player believe it received the part it asked for.
 
 A lesson's media may include a `captions` part (WebVTT), which the player renders as a `<track>` inside the `<video>` it belongs to. The narration is baked into the video, so without it a deaf or hard-of-hearing child receives no lesson content at all; `engine/learning/from_cut.py` carries the source Cut's own `.srt` across, converted.
 

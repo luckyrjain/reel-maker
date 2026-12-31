@@ -18,7 +18,7 @@ import re
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import PlainTextResponse
 
 from api.config import settings
@@ -102,8 +102,17 @@ class OperatorAuthMiddleware:
             return await self.app(scope, receive, send)
         if scope["type"] != "http":
             return  # no websocket routes exist; never accept one unauthenticated
+        async def send_unframed(message):
+            """No other page may show this app inside itself and have the operator click in it unseen."""
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("X-Frame-Options", "DENY")
+                headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+            await send(message)
+
         refusal = self._refusal(scope)
-        await (refusal or self.app)(scope, receive, send)
+        await (refusal or self.app)(scope, receive, send_unframed)
 
     @staticmethod
     def _refusal(scope) -> PlainTextResponse | None:

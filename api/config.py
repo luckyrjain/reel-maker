@@ -1,3 +1,6 @@
+import re
+
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -122,6 +125,16 @@ class Settings(BaseSettings):
     # field — pydantic-settings parses it from its env var as JSON, e.g.
     # EVALUATOR_AXIS_WEIGHT_MULTIPLIERS='{"insight": 0.5}'.
     evaluator_axis_weight_multipliers: dict[str, float] = {}
+
+    # Set by docker-compose.yml: inside a container "localhost" is the container, and the computer has this name. So an
+    # Ollama that runs on the computer is found with the same .env as without Docker.
+    computer_from_container: str = ""
+
+    @model_validator(mode="after")
+    def _ollama_on_this_computer(self):
+        if self.computer_from_container:
+            self.llm_base_url = re.sub(r"^(https?://)(?:localhost|127\.0\.0\.1)(?=[:/]|$)", rf"\g<1>{self.computer_from_container}", self.llm_base_url)
+        return self
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 

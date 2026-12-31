@@ -8,8 +8,8 @@ and may never have been approved at all.
 Existing rows are backfilled from the status itself: a cut currently past approval is treated as
 approved, since it reached a state that was only ever reachable through the Approve button.
 
-Revision ID: 0022
-Revises: 0021
+Revision ID: 0023
+Revises: 0022
 Create Date: 2026-12-30
 """
 from typing import Sequence, Union
@@ -17,8 +17,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0022"
-down_revision: Union[str, None] = "0021"
+revision: str = "0023"
+down_revision: Union[str, None] = "0022"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

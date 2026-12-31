@@ -218,12 +218,15 @@ def _labels(show: dict) -> list[str]:
     return [str(n) for n in show["groups" if kind == "count" else "numbers"]] if kind != "big" else []
 
 
+_SMALL_WORDS = frozenset("the and its his her our your their with for".split())
+
+
 def appear_at(show: dict, words: list[tuple[str, float]], length: float) -> list[float]:
     """When each part appears: as the voice says its first word, or evenly spread. The first is there at once."""
     n = parts(show)
     times, position = [0.0], 0
     for i, label in enumerate(_labels(show)[:n]):
-        wanted = next((w for w in map(_plain, spoken(label).split()) if len(w) > 2 or w.isdigit()), "")
+        wanted = next((w for w in map(_plain, spoken(label).split()) if (len(w) > 2 and w not in _SMALL_WORDS) or w.isdigit()), "")
         hit = next((j for j in range(position, len(words)) if wanted and _plain(words[j][0]) == wanted), None)
         if hit is not None:
             position = hit + 1

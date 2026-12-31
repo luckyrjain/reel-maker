@@ -74,8 +74,20 @@ def _make_cut(session_factory, status, video_path="/data/videos/1/youtube_shorts
 def test_the_card_route_returns_the_whole_editable_card(client):
     """render_status.html swaps itself into `#render-section-{id}`, so a finished render left the card
     around it as the pre-render DOM — no caption field, no hashtag field, no hook variants, no
-    thumbnail picker. It pulls the whole card down through this route instead."""
+    thumbnail picker. It pulls the whole card down through this route instead.
+
+    The cut needs a guide: `editable` requires one, since there is nothing to edit without it."""
     cut_id = _make_cut(client._session_factory, models.CutStatus.in_review)
+    db = client._session_factory()
+    try:
+        db.get(models.Cut, cut_id).guide = {
+            "platform": "youtube_shorts",
+            "beats": [{"index": 0, "type": "hook", "vo_script": "one", "visual_direction": "a shot",
+                       "on_screen_text": ["one"], "duration_s": 3.0}],
+        }
+        db.commit()
+    finally:
+        db.close()
     resp = client.get(f"/api/cuts/{cut_id}/card")
     assert resp.status_code == 200
     assert f'id="cut-card-{cut_id}"' in resp.text

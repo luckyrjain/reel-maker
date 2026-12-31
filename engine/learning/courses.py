@@ -33,7 +33,7 @@ def is_behind(state: evidence.Skill, goal: str, questions_left) -> bool:
     `questions_left` gives what is left of a skill for a role, and its lessons for None."""
     if getattr(state, goal) is not None:
         return False
-    if not state.taught:
+    if not state.taught and state.independent_at is None:  # a corrected lesson does not take back what the child can do
         return bool(questions_left(state.skill, None))  # is there a lesson for this child at all?
     role = "ACQUIRE" if state.independent_at is None else "TRANSFER" if state.applied_at is None else "DELAYED"
     return bool(questions_left(state.skill, role))

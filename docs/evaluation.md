@@ -370,7 +370,7 @@ combined = int(rule_score * 0.4 + llm_score * 0.6)
 The LLM judge (5 semantic dimensions × 20 pts) is called when `rule_score ≥ 55`.
 
 Two of those five are **floors, not weights** — `factual_accuracy` and `hallucination_risk`, 12/20
-each (`engine/generation/llm_judge.FLOORS`). Below a floor a guide is refused whatever its total,
+each (`engine/generation/llm_judge.py::FLOORS`). Below a floor a guide is refused whatever its total,
 because every other signal here is weighted and an engaging-but-wrong script could otherwise outscore
 a dull-but-correct one. See `docs/product.md`.
 
@@ -381,8 +381,16 @@ a dull-but-correct one. See `docs/product.md`.
 | < threshold, no floor failed | Retry with prior issues as feedback (up to 3 attempts) |
 | < threshold after 3 attempts | Best-of-3 accepted; score written to `job.meta["quality_score"]` |
 | Every attempt failed a floor | **No guide.** The job fails naming the dimension and the attempt |
+| "I wrote a script", any score | Accepted as written; the score is only advice. No retry, no AI replacement |
+| "I wrote a script", a floor failed | Also accepted, and recorded as `job.meta["own_script_floor_failures"]` |
 
-The floors are checked per attempt, so best-of-N cannot resurrect a refusal — it exists so a near-miss
+**A script the person asked to have used is exempt from the floors, deliberately.** The floors exist
+because every other signal is a weight, so an invented-fact guide could make the loss up on
+shareability and win best-of-N — a hazard of CHOOSING between candidates. With `own_script` there are
+none to choose between: there is one script, the person's own, `generate.py` raises rather than
+letting the standard path replace it, and judging it against the context largely compares the script
+to itself. So the verdict is recorded as advice and a person still approves the cut before anything
+publishes. The floors are checked per attempt, so best-of-N cannot resurrect a refusal — it exists so a near-miss
 is not wasted, and a refused guide is not a near-miss. They fail **open** when the judge itself did not
 run: the neutral-50 fallback carries no dimensions, no dimensions means no floor was measured, and
 refusing every guide during a provider outage would be worse than the thing being guarded against. The

@@ -6,6 +6,7 @@ operator, reel, credential or publishing router (NET-2; tests/test_child_app.py 
 
 Plain HTML forms and no JavaScript, so nothing here can call out to another service.
 """
+import logging
 import secrets
 from datetime import timedelta
 
@@ -27,6 +28,7 @@ from api.learning_media import media_response
 from api.models import LearningChild
 from engine.learning import children, clock, packages, play
 
+log = logging.getLogger(__name__)
 COOKIE = "kls_device"
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'self'; "
@@ -49,8 +51,12 @@ class ChildGuard:
         if scope["type"] != "http":
             return
 
+        started = False
+
         async def send_secured(message):
+            nonlocal started
             if message["type"] == "http.response.start":
+                started = True
                 headers = MutableHeaders(scope=message)
                 for name, value in SECURITY_HEADERS.items():
                     headers.setdefault(name, value)
@@ -62,7 +68,13 @@ class ChildGuard:
             app = PlainTextResponse("Unknown address", status_code=400)
         elif scope["method"] not in {"GET", "HEAD"} and is_cross_site(headers):
             app = PlainTextResponse("Cross-site request refused", status_code=403)
-        await app(scope, receive, send_secured)
+        try:
+            await app(scope, receive, send_secured)
+        except Exception:
+            if started:
+                raise
+            log.exception("a page of the child's app failed")
+            await _page(Request(scope, receive), "oops.html", 500)(scope, receive, send_secured)
 
 
 app = FastAPI(title="Learning Studio", docs_url=None, redoc_url=None, openapi_url=None)
@@ -146,6 +158,12 @@ def journal(request: Request, child: LearningChild = Depends(current_child), db:
     return _page(request, "journal.html", days=play.journal(db, child),
                  activity=play.next_activity(db, child),
                  today=today, yesterday=today - timedelta(days=1))
+
+
+@app.get("/again", response_class=HTMLResponse)
+def again(request: Request, child: LearningChild = Depends(current_child), db: Session = Depends(get_db)):
+    """SES-11: lessons to watch again."""
+    return _page(request, "again.html", lessons=play.finished_lessons(db, child))
 
 
 @app.get("/media/{sha256}")

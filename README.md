@@ -60,7 +60,7 @@ Generate `APP_PASSWORD` with `python -c "import secrets; print(secrets.token_url
 ### 3. Start infrastructure
 
 ```bash
-docker compose up -d       # starts Postgres on :5432 and Redis on :6379 (this machine only)
+docker compose up -d postgres redis   # Postgres on :5432 and Redis on :6379 (this machine only)
 ```
 
 ### 4. Run database migrations
@@ -81,8 +81,8 @@ A smaller model works if VRAM is tight — change `LLM_MODEL` in `.env`. The 3.2
 
 ## Running the app
 
-Tasks are routed to two named queues, so a worker started without `-Q` consumes
-**nothing**. Open **four terminal tabs** from the project root (five with local Ollama):
+Tasks are routed to three named queues, so a worker started without `-Q` consumes
+**nothing**. Open **four terminal tabs** (API, two workers, beat) from the project root (one more each for local Ollama and the learning app):
 
 **Tab 1 — API server**
 ```bash
@@ -104,7 +104,12 @@ Tasks are routed to two named queues, so a worker started without `-Q` consumes
 .venv/bin/celery -A worker.celery_app beat -l info
 ```
 
-**Tab 5 — LLM** (skip if using NVIDIA NIM)
+**Tab 5 — Lesson worker** (only for the kids learning app)
+```bash
+.venv/bin/celery -A worker.celery_app worker -Q learning -c 2 -l info
+```
+
+**Tab 6 — LLM** (skip if using NVIDIA NIM)
 ```bash
 ollama serve
 ```
@@ -113,9 +118,9 @@ Open `http://localhost:8000` in your browser.
 
 ### Alternative: everything in Docker
 
-`docker-compose.yml` also defines `api`, `worker-generation`, `worker-rendering`,
+`docker-compose.yml` also defines `api`, `worker-generation`, `worker-learning`, `worker-rendering`,
 and `beat` services (in addition to `postgres`/`redis`) — one image
-(`Dockerfile`), built once, run four ways via `command:` overrides. This is a
+(`Dockerfile`), built once, run five ways via `command:` overrides. This is a
 real deploy path, not just the dev database:
 
 ```bash
@@ -128,10 +133,22 @@ docker compose run --rm api alembic upgrade head   # once, before first `up` —
 docker compose up -d
 ```
 
+The containers start again by themselves after a restart. Use a current Docker (28 or later): older ones can let
+other computers in the same network reach ports that are meant for this computer only.
+
 `http://localhost:8000` as above. `ollama serve` still runs on the host (skip
 entirely if using NVIDIA NIM) — it isn't containerized here, since most local
 setups already run it that way. The image installs `edge-tts` for you, so
 voiceover works out of the box in Docker without a separate install step.
+
+---
+
+## Kids learning app
+
+The same installation can make short lessons for a child of 7 to 9: a video, questions and a paper activity on a topic you
+choose or from a list. An AI writes and checks them, a parent approves each one, and the child uses them on a tablet through a
+separate app that has no way to the internet. Start with [the family trial, step by step](docs/learning-trial.md). The rules
+are in [the build spec](docs/specs/2026-12-learning-p0-build-spec.md).
 
 ---
 
@@ -146,7 +163,7 @@ voiceover works out of the box in Docker without a separate install step.
 5. Pick a **voice** (voiceover mode only) from a curated list of edge-tts neural voices (British/American/Australian/Irish/Indian, male/female) — or leave it on `Default` (`EDGE_VOICE` in `.env`, else `en-GB-RyanNeural`). This only applies when `TTS_PROVIDER=edge`; Kokoro always uses its own default voice.
 6. Pick a **text color** for on-screen captions from a curated list (white/yellow/cyan/red/orange/black) — or leave it on `Default` (white).
 7. Choose a **target length**: 30s, 45s, 60s, 75s, or 90s.
-8. Choose **how the script is written**: `Decide for me`, `I wrote the script` (the fast structured path, about 90 s), or `Write the script for me` (the full LLM path, 2–5 min).
+8. Choose **how the script is written**: `Decide for me`, `I wrote the script: use my words` (your words are used exactly as you wrote them, about 90 s; `[Visual: …]` lines say what to show and are not spoken), or `Write the script for me` (the full LLM path, 2–5 min).
 9. Click **Write the script**.
 
 The input is first scored for engagement potential (0–100) and enriched by an LLM if it scores below 60 — skipped automatically when you supply a structured script, since enrichment would drift off topic.
@@ -176,7 +193,7 @@ The render also samples 4 thumbnail candidate frames and, if the guide cleared t
 
 ### Re-render
 
-Renders can be triggered again from the `in_review` state — click **Re-render** below the video player. This re-sources footage (reusing any beat whose `visual_direction` hasn't changed) and re-runs the full compositing pipeline. A re-render replaces the thumbnail candidates and any picked hook variant's effect wholesale, same as the video file itself.
+Renders can be triggered again from `in_review` (click **Re-render** below the video player) or after a failure. This re-sources footage (reusing any beat whose `visual_direction` hasn't changed) and re-runs the full compositing pipeline. A re-render replaces the thumbnail candidates and any picked hook variant's effect wholesale, same as the video file itself.
 
 ### Pick a thumbnail or hook variant
 
@@ -188,7 +205,7 @@ Both actions are gated to `in_review` — they're not available once a cut is ap
 
 ### Edit and approve
 
-While `in_review`, the caption, hashtags, and every beat field (duration, voiceover script, visual direction, on-screen text) are editable inline. Click **Save changes** to persist an edit, then **Approve** when the cut is ready to render into a final video (or publish, if it's already rendered how you want). Approve asks for confirmation, since an approved cut is not editable — but it is reversible: **Back to review** returns it to `in_review`, up until something has actually been posted.
+Before the first render, while `in_review`, or after a failure, the caption, hashtags, and every beat field (duration, voiceover script, visual direction, on-screen text) are editable inline. Click **Save changes** to persist an edit, then **Approve** when the cut is ready to render into a final video (or publish, if it's already rendered how you want). Approve asks for confirmation, since an approved cut is not editable — but it is reversible: **Back to review** returns it to `in_review`, up until something has actually been posted.
 
 Each platform gets its own copy of the script, so an edit here applies to this version only. **Copy to the others** writes this version's script, caption and hashtags onto the reel's other versions, skipping any that are already approved or published.
 
@@ -350,7 +367,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (5746 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (5942 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -364,4 +381,4 @@ All values are read from `.env` (or environment variables). Defaults below are t
 .venv/bin/alembic upgrade head
 ```
 
-See [`docs/architecture.md`](docs/architecture.md) for a full technical deep-dive, [`docs/api.md`](docs/api.md) for every HTTP endpoint, [`docs/data-model.md`](docs/data-model.md) for the full schema and state machines, and [`docs/roadmap.md`](docs/roadmap.md) for what's shipped vs. not yet wired in.
+See [`docs/architecture.md`](docs/architecture.md) for a full technical deep-dive, [`docs/api.md`](docs/api.md) for every HTTP endpoint, [`docs/data-model.md`](docs/data-model.md) for the full schema and state machines, [`docs/roadmap.md`](docs/roadmap.md) for what's shipped, and [`docs/backlog.md`](docs/backlog.md) for what is known and not fixed.
