@@ -97,13 +97,20 @@ def import_packages(request: Request, bundle: UploadFile = File(...), db: Sessio
 @router.post("/packages/from-cut/{cut_id}", response_class=HTMLResponse)
 def make_lesson_from_cut(cut_id: int, request: Request, db: Session = Depends(get_db)):
     try:
-        data = from_cut_module.from_cut(db, cut_id)
-        added, present = packages.import_bundle(db, data)
+        data, report = from_cut_module.from_cut(db, cut_id)
+        # One transaction: the packages and the verdict on their answer keys land together, so no
+        # window exists where the questions are importable but unchecked.
+        added, present = packages.import_bundle(db, data, commit=False)
+        checked = packages.record_ai_check(db, report, commit=False)
+        db.commit()
     except (packages.PackageError, IntegrityError) as e:
         db.rollback()
         message = str(e) if isinstance(e, packages.PackageError) else "another import ran at the same time: retry"
         return _list_page(request, db, error=f"Nothing was imported. {message}", status_code=422)
-    return _list_page(request, db, message=f"Imported {added}. Already present: {present}.")
+    # A question whose key did not survive the check is worth saying straight away: it can still be
+    # released, but only by a person who reads it, never on the AI check alone.
+    return _list_page(request, db, message=f"Imported {added}. Already present: {present}.",
+                      error=f"Not passed: {' '.join(checked.failed)}" if checked.failed else "")
 
 
 @router.get("/packages/{code}", response_class=HTMLResponse)

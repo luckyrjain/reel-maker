@@ -33,6 +33,8 @@ SHORT_CODE_LENGTH = 12
 REVIEWERS = ("educator", "ai_check")
 FAMILY_REVIEWERS = ("educator", "elder")  # TOP-3: "elder" is anyone the parent names who knows the topic
 MAX_REPORT_BYTES = 2 * 1024 * 1024
+REPORT_KIND = "ai-check-1"      # the one value _read_ai_report accepts, and ai_check_report writes
+CHECKER_NAME_MAX = 100          # both writers truncated to this by hand
 # Only "content_error" invalidates evidence (EV-5); B5 reads the stored reason.
 REVOKE_REASONS = {"content_error": "The content or answer is wrong", "rights": "Rights or licence problem",
                   "other": "Another reason"}
@@ -100,6 +102,8 @@ def media_items(content: dict) -> list[dict]:
 
 def every_part_has_audio(content: dict) -> bool:
     parts = content["scenes"] if content["type"] == "LESSON" else [content]
+    # Captions deliberately do not satisfy this: they are a second way to receive the narration,
+    # not narration itself.
     return all(
         any(m["kind"] in ("audio", "video") for m in part["media"])
         for part in parts
@@ -153,7 +157,14 @@ _SIGNATURES = {
     "audio/mpeg": lambda b: b.startswith(b"ID3") or (len(b) > 1 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0),
     "image/svg+xml": lambda b: b.lstrip().startswith((b"<svg", b"<?xml")),
     "video/mp4": lambda b: len(b) >= 8 and b[4:8] == b"ftyp",
+    # A <track> renders WebVTT and nothing else. A lesson's narration is baked into its video, so
+    # without captions a deaf or hard-of-hearing child gets no lesson content at all.
+    "text/vtt": lambda b: b.lstrip().startswith(b"WEBVTT"),
 }
+
+# A media item's `kind` is normally the MIME type's own prefix ("image/png" for kind "image").
+# Captions are the one kind whose wire type does not start with its name.
+_KIND_TYPES = {"captions": "text/vtt"}
 _SVG_ACTIVE = re.compile(rb"<\s*(?:script|foreignObject|image|use|a|iframe|style)\b|\bon\w+\s*=|href|<!DOCTYPE|<!ENTITY|url\(", re.I)
 
 
@@ -260,7 +271,10 @@ def import_bundle(db: Session, data: bytes, *, commit: bool = True) -> tuple[int
                 body = media.get(item["sha256"])
                 if body is None:
                     body = read_media(item["sha256"])
-                if not media_type(body).startswith(f"{item['kind']}/"):
+                found = media_type(body)
+                expected = _KIND_TYPES.get(item["kind"])
+                ok = found == expected if expected else found.startswith(f"{item['kind']}/")
+                if not ok:
                     raise PackageError(f"a media file is not {item['kind']}")
             name_in_use = topics.setdefault(content["skill"], content.get("topic"))
             if name_in_use != content.get("topic"):  # TOP-2
@@ -398,6 +412,20 @@ class AiCheckResult:
     noted_in_use: int = 0  # passed with a new note, and children use it already
 
 
+def ai_check_report(checker: str, items: list[dict]) -> bytes:
+    """The `ai-check-1` envelope `record_ai_check()` reads, built in the one place that owns it.
+
+    Two callers produce one: `make_lesson.py` for a typed topic and `from_cut.py` for a lesson built
+    from an approved Cut. They each decide their own `items` -- what they checked is genuinely
+    different -- but the envelope, the checker-name cap and the date are this module's business,
+    since this module is what parses them back.
+
+    Each item is {"code", "verdict" ("ok"/"fix"), "answer" ("oN" or None), "notes"}.
+    """
+    return json.dumps({"report": REPORT_KIND, "checker": (checker or "unknown model")[:CHECKER_NAME_MAX],
+                       "checked_on": clock.today().isoformat(), "items": items}).encode()
+
+
 def _read_ai_report(data: bytes) -> tuple[str, date, dict[str, tuple]]:
     try:
         if len(data) > MAX_REPORT_BYTES:
@@ -407,7 +435,7 @@ def _read_ai_report(data: bytes) -> tuple[str, date, dict[str, tuple]]:
         if b"\\u0000" in data:                                  # can this one: refuse them here
             raise ValueError
         checker, on, items = report["checker"], date.fromisoformat(report["checked_on"]), report["items"]
-        if report["report"] != "ai-check-1" or not isinstance(checker, str) or not isinstance(items, list):
+        if report["report"] != REPORT_KIND or not isinstance(checker, str) or not isinstance(items, list):
             raise ValueError
         rows = {}
         for item in items:
