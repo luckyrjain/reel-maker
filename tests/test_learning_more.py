@@ -180,6 +180,7 @@ def test_a_stopped_video_does_not_hold_up_the_other_lessons(client, db_session, 
     db_session.commit()
     clock.tick(hours=48)
     assert studio._needs_questions(db_session) is None and steps(db_session, 1) == ["planned"]
+    assert not studio._more_will_come(db_session, "S01")  # and its own course does not wait for them
 
 
 def test_stopping_takes_waiting_questions_too_and_locks_first(client, db_session, writer, in_use, monkeypatch):

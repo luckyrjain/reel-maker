@@ -190,10 +190,15 @@ def _understood(db: Session) -> list[set[str]]:
 
 def _more_will_come(db: Session, skill: str) -> bool:
     last = make_lesson.latest(db, skill)
-    if last is None or _refused(last):
+    if last is None or _refused(last) or not _lesson_in_use(db, skill):
         return False
     return (last.more and last.status != "ready") or make_lesson.can_have_more(db, skill) or packages.can_wait_for_parent(
         db, packages.of_skill(db, skill))
+
+
+def _lesson_in_use(db: Session, skill: str) -> bool:
+    """The parent can stop the lesson alone, and leave its questions in use."""
+    return any(p.type == "LESSON" and p.status == "released" for p in packages.of_skill(db, skill))
 
 
 def _refused(last: LearningLesson) -> bool:
@@ -211,7 +216,7 @@ def _needs_questions(db: Session) -> str | None:
     for skill in sorted(gaps, key=packages.skill_order):
         if skill[0] != "S":  # someone who knows a family topic has to see them: only when the parent asks
             continue
-        if not any(p.type == "LESSON" and p.status == "released" for p in packages.of_skill(db, skill)):
+        if not _lesson_in_use(db, skill):
             continue  # only the questions are still in use: the parent has to decide about them
         last = make_lesson.latest(db, skill)
         if last is not None and last.more and (last.status == "failed" or make_lesson.is_stuck(last)):
