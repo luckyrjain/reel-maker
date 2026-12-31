@@ -401,15 +401,20 @@ def test_a_bad_upload_and_unknown_ids_are_clean_errors(client):
 def test_make_a_lesson_from_cut_succeeds_and_shows_on_the_list_page(client, db_session, tmp_path):
     from unittest.mock import patch
 
-    from test_from_cut import FakeLLM, _good_reply, _reel_and_cut
+    from test_from_cut import FakeLLM, _answer_key, _good_reply, _reel_and_cut
 
     _, cut = _reel_and_cut(db_session, tmp_path)
     cuts_page = client.get(URL).text
     assert f"#{cut.id}" in cuts_page
 
-    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=FakeLLM([_good_reply()])):
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=FakeLLM([_good_reply(), _answer_key()])):
         r = client.post(f"{URL}/from-cut/{cut.id}")
     assert r.status_code == 200 and "Imported 4" in r.text
+    # The route, not just from_cut(), must record the answer check: without it every question would
+    # look as if a checker had passed it, when nothing had checked the key at all.
+    checks = [p for p in P.in_order(db_session) if p.type == "CHECK"]
+    assert len(checks) == 3
+    assert all("ai_check" in P.approvals(db_session, p.code) for p in checks)
 
 
 def test_make_a_lesson_from_cut_on_a_draft_cut_is_a_clean_error(client, db_session, tmp_path):
@@ -853,3 +858,46 @@ def test_a_report_that_lost_a_race_is_a_clean_error(client, monkeypatch):
     monkeypatch.setattr(P, "record_ai_check", lost)
     r = client.post("/api/learning/ai-checks", files={"report": ("r.json", b"{}")})
     assert r.status_code == 422 and "another tab" in r.text
+
+def test_make_a_lesson_from_cut_records_a_failed_answer_check_and_says_so(client, db_session, tmp_path):
+    """A question whose key the independent check disagrees with must come out of this route marked
+    `ai_failed` — so `release()` needs a person — and the parent must be told which one, on the page
+    they are already looking at. A mutation that dropped `record_ai_check()` from the route passed
+    every test in tests/test_from_cut.py, because those call it themselves."""
+    from unittest.mock import patch
+
+    from test_from_cut import CutStatus, FakeLLM, _answer_key, _good_reply, _reel_and_cut
+
+    _, cut = _reel_and_cut(db_session, tmp_path, status=CutStatus.approved)
+    with patch("engine.learning.from_cut.get_enrichment_provider",
+               return_value=FakeLLM([_good_reply(), _answer_key((1, 3, 1))])):   # question 2 disagrees
+        r = client.post(f"{URL}/from-cut/{cut.id}")
+
+    assert r.status_code == 200 and "Imported 4" in r.text
+    assert "Not passed" in r.text and "chose" in r.text
+    roles = [P.approvals(db_session, p.code) for p in P.in_order(db_session) if p.type == "CHECK"]
+    assert sum("ai_failed" in given for given in roles) == 1
+    assert sum("ai_check" in given for given in roles) == 2
+
+def test_ai_check_report_round_trips_through_the_reader_that_owns_it(db_session):
+    """The envelope had two independent hand-built writers (make_lesson.py and from_cut.py) against
+    one reader. A field added to the format would have had to be added in two places, and only one of
+    them had a reader test. This pins the writer against `record_ai_check` itself."""
+    code = add(db_session, check(prompt="Which one?"))
+    row = P.get_package(db_session, code)
+    marked = row.content["correct_option_id"]
+
+    data = P.ai_check_report("some/model", [{"code": code, "verdict": "ok", "answer": marked, "notes": ""}])
+    # The literal, not P.REPORT_KIND: this is a wire format an operator can also upload a file
+    # against, so the writer and the reader agreeing with each other proves nothing on its own.
+    assert json.loads(data)["report"] == "ai-check-1"
+    result = P.record_ai_check(db_session, data)
+    assert result.recorded == 1 and not result.failed
+    assert "ai_check" in P.approvals(db_session, code)
+
+def test_ai_check_report_caps_the_checker_name_and_names_an_empty_one(db_session):
+    """Both old writers truncated to 100 by hand, with two different "unknown model" fallbacks."""
+    code = add(db_session, check(prompt="Another?"))
+    data = P.ai_check_report("m" * 500, [{"code": code, "verdict": "ok", "answer": None, "notes": ""}])
+    assert len(json.loads(data)["checker"]) == 100      # the literal both old writers used
+    assert json.loads(P.ai_check_report("", []))["checker"] == "unknown model"
