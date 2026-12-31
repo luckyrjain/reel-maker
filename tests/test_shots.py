@@ -200,6 +200,7 @@ class _Footage:
 
     def search_many(self, query, min_duration_s, count, used, *, extra=False):
         self.asked.append((query, min_duration_s, count, set(used)))
+        self.extra = extra
         free = [str(n) for n in range(1, 40) if str(n) not in used][:min(count, self.at_most)]
         return [SourcedAsset(source="pexels", source_ref=r, local_path=Path(f"/x/{r}.mp4"), license_str="l",
                              duration_s=10.0, safe_to_publish=True) for r in free]
@@ -252,9 +253,9 @@ def test_first_one_clip_for_every_beat_then_the_others(db_session, cut):
             db_session, cut, beat, "a city", 4.0, footage, shots=3, first_only=True)]
 
     assert [first(0), first(1)] == [["1"], ["2"]]
-    assert first(0) == ["1"]                                               # not looked up again
+    assert first(0) == ["1"] and not footage.extra                         # not looked up again
     assert _resolve(db_session, cut, 0, footage, 3) == ["1", "3", "4"]
-    assert _resolve(db_session, cut, 1, footage, 3) == ["2", "5", "6"]
+    assert _resolve(db_session, cut, 1, footage, 3) == ["2", "5", "6"] and footage.extra
     assert len(footage.asked) == 4
     assert first(0) == ["1", "3", "4"]                                     # the next render: all there
     rows = db_session.query(models.CutAsset).filter_by(beat_index=0).order_by(models.CutAsset.order_in_beat).all()
@@ -276,6 +277,21 @@ def test_a_beat_that_got_too_few_is_tried_again_only_if_something_went_wrong(db_
     assert after == before + [str(len(before) + 1)]
     asked = len(footage.asked)
     assert _resolve(db_session, cut, 0, footage, 4) == after and len(footage.asked) == asked
+
+
+@pytest.mark.parametrize("first_only", [True, False])
+@pytest.mark.parametrize("shots_now", [1, 2, 4])
+def test_another_length_never_costs_a_beat_its_clips(db_session, cut, shots_now, first_only):
+    footage, paid = _Footage(), MagicMock()
+    assert _resolve(db_session, cut, 0, footage, 3) == ["1", "2", "3"]
+    footage.at_most, footage.cut_short = 0, True                           # Pexels is down
+    pairs = resolve_or_reuse(db_session, cut, 0, "a city", 4.0, footage, hf_video=paid, hf=paid,
+                             shots=shots_now, first_only=first_only)
+    assert [a.source_ref for a, _ in pairs] == ["1", "2", "3"]
+    paid.generate.assert_not_called()
+    footage.at_most, footage.cut_short = 40, False
+    assert _resolve(db_session, cut, 0, footage, 4) == ["1", "2", "3", "4"]
+    assert _resolve(db_session, cut, 0, footage, 2, text="a river") == ["1", "2"]     # another text does
 
 
 def test_a_beat_with_enough_clips_is_not_looked_up(db_session, cut):
@@ -369,6 +385,37 @@ def test_a_search_says_whether_another_try_could_find_more(tmp_path):
         assert len(source.search_many("few", 4.0, 4)) == 2 and not source.cut_short # there are only two
         api.side_effect = RuntimeError("down")
         assert source.search_many("other", 4.0, 3) == [] and source.cut_short
+        api.side_effect = None
+        api.return_value.json.return_value = {"videos": None}
+        assert source.search_many("other", 4.0, 3) == [] and source.cut_short
+        asked = api.call_count
+        assert source.search_many("other", 4.0, 3, extra=True) == [] and api.call_count == asked   # no time left
+        source.api_key, source.cut_short = "", False
+        assert source.search_many("q", 4.0, 3) == [] and source.cut_short
+
+
+def test_a_slow_search_uses_up_the_time_for_extra_clips(tmp_path):
+    now = [0.0]
+
+    def hangs(*args, **kwargs):
+        now[0] += 60.0
+        raise RuntimeError("timeout")
+
+    source = PexelsVideoSource(api_key="k", store_dir=tmp_path)
+    with patch.object(safe_fetch, "_monotonic", lambda: now[0]), patch.object(safe_fetch, "api_get", side_effect=hangs):
+        for beat in range(16):
+            assert source.search_many(f"q{beat}", 4.0, 3, extra=True) == [] and source.cut_short
+        assert now[0] == 240.0                                             # four times, not sixteen
+        with safe_fetch.asset_budget(0.0):
+            source.more_shots_left_s = 200.0
+            source.search_many("late", 4.0, 3, extra=True)
+        assert now[0] == 240.0
+        source.more_shots_left_s = 0.0
+        source.search_many("first", 4.0, 1)                                # the first clip is still looked for
+        assert now[0] == 300.0
+        source.more_shots_left_s = 200.0
+        source.search_many("first", 4.0, 1)                                # and costs the others nothing
+        assert source.more_shots_left_s == 200.0
 
 
 # ── found by review ──────────────────────────────────────────────────────────────────────────

@@ -767,8 +767,11 @@ def test_every_beat_gets_its_first_clip_before_any_beat_gets_more():
         patch("worker.tasks.render.record_stage"),
         patch("worker.tasks.render.composite_cut", return_value=(42.0, ["thumb.jpg"], _FAKE_SRT_PATH)) as composite,
         patch.object(safe_fetch, "_monotonic", lambda: now[0]),
+        patch("worker.tasks.render.heartbeat") as beat,
     ):
         render_cut(1)
+    progress = [c.args[2] for c in beat.call_args_list]
+    assert progress == [26, 43, 60, 63, 70]
     assert asked == [(0, True, 1200.0), (1, True, 1100.0), (2, True, 1000.0), (0, False, 900.0)]
     assert composite.call_args.kwargs["beat_video_paths"] == [
         [Path("0-0.mp4"), Path("0-1.mp4"), Path("0-2.mp4")], [None], [Path("2-0.mp4")]]

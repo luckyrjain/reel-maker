@@ -419,10 +419,15 @@ class PexelsVideoSource:
         """
         self.cut_short = False
         if not self.api_key:
+            self.cut_short = True
             return []
 
         videos = self._replies.get(query)
         if videos is None:
+            if extra and (self.more_shots_left_s <= 0 or safe_fetch.asset_budget_spent()):
+                self.cut_short = True
+                return []
+            asked_at = safe_fetch.now() if extra else 0.0
             try:
                 resp = safe_fetch.api_get(
                     f"{self._API}/search",
@@ -440,13 +445,16 @@ class PexelsVideoSource:
                     raise ValueError("search response too large")
                 videos = resp.json().get("videos", [])
                 if not isinstance(videos, list):
-                    return []
+                    raise ValueError("search response without a list of videos")
                 self._replies[query] = videos
             except SoftTimeLimitExceeded:
                 raise
             except Exception:
                 self.cut_short = True
                 return []
+            finally:
+                if extra:            # a slow search is paid for from the same time as the downloads
+                    self.more_shots_left_s = max(0.0, self.more_shots_left_s - (safe_fetch.now() - asked_at))
 
         hits = [picked for video in videos if (picked := self._pick(video, min_duration_s)) is not None]
         found = self._fetch([hit for hit in hits if hit[0] not in used], count, extra)
@@ -964,10 +972,11 @@ def resolve_or_reuse(
     transaction is left idle across the network calls it makes or the TTS/ffmpeg work the
     caller does next.
     """
-    # For footage the number of shots is part of it: a cut from before beats had several gets them on its
-    # next render. A photo or a generated asset does not depend on the length of the beat.
+    # Footage that has all its clips also says for how many shots ("x3"): a longer beat gets more, and so does
+    # a cut from before beats had several. The text part stays readable, because only another text may
+    # throw clips away. A photo or a generated asset does not depend on the length of the beat.
     plain = _fp(visual_direction)
-    fingerprint = plain if shots in (None, 1) else _fp(f"{visual_direction}\n{shots} shots")
+    fingerprint = plain if shots in (None, 1) else f"{plain[:14]}x{shots}"
 
     pinned = (
         db.query(models.CutAsset)
@@ -980,7 +989,7 @@ def resolve_or_reuse(
     )
     db.commit()   # end the read transaction before any network call below
 
-    if pinned and all(p.resolved_from in (fingerprint, plain) for p in pinned):
+    if pinned and all(p.resolved_from == plain or (p.resolved_from or "")[:15] == f"{plain[:14]}x" for p in pinned):
         # All pins are current — reuse without any API call
         results = []
         for pin in pinned:
