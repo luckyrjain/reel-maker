@@ -49,7 +49,7 @@ The prerequisites are complete within the set: M01 → M03 → M04, L02 → L04,
 ### Connecting a tablet
 
 1. In `.env`, set `LEARNING_CHILD_HOST` to the name the tablet will use for this computer, for example `my-computer.local`.
-2. Run `docker compose run --rm api alembic upgrade head` and import a content bundle once, so that `data/learning` exists. Then run `docker compose --profile learning up -d`. This opens port 443 to the home network; nothing else is opened.
+2. Run `docker compose run --rm api alembic upgrade head` and import a content bundle once, so that `data/learning` exists. Then run `docker compose --profile learning build` and `docker compose --profile learning up -d`. This opens port 443 to the home network; nothing else is opened.
 3. Copy the local certificate with `docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt .` and install it on the tablet as a trusted certificate.
 4. On this computer open `/api/learning/children`, add the child and choose "Connect a device".
 5. On the tablet open `https://my-computer.local` and type the code.
@@ -69,7 +69,7 @@ This section defines what a child can be served. Nothing else can be served.
 - **PKG-4** Each question belongs to one family. No family used in a lesson may be used in a check.
 - **PKG-5** Each check has one role: `ACQUIRE`, `TRANSFER` or `DELAYED`.
 - **PKG-6** Every check has exactly three options and exactly one correct option.
-- **PKG-7** Options are shuffled when shown and the order is stored. Answers are recorded by option id.
+- **PKG-7** Options are shuffled when shown, and the order is stored. A question with a recording keeps its own order, because the voice reads the options and a slow reader follows it. For lessons the app makes, the app mixes the options before it records them. Answers are recorded by option id.
 
 States: `DRAFT → APPROVED → RELEASED → REVOKED`. `REVOKED` is final. There are two backward steps: `RELEASED → APPROVED` after a restore (BAK-5), and `APPROVED → DRAFT` when an AI check adds something that the parent has to read first (APP-4).
 
@@ -107,10 +107,12 @@ A family can add subjects of its own, such as a hobby, a language or its traditi
 
 ### Courses that go on by themselves
 
+- **MAKE-9** When a child has no question left for its next step in a school lesson that was made here, the app makes about ten new ones, before anything else and whatever the number of waiting lessons is. They go through MAKE-2 to MAKE-4, repeat no earlier question, and join the lesson after the parent's approval. The lesson stays as it is. A set that fails rests for a day and gets three tries. The parent can also ask for more questions on the lesson's page. For a family topic only the parent asks.
+- **MAKE-10** A lesson in use can be stopped as a whole, with one reason (section 4). After that a corrected version can be made from the same page.
 - **COURSE-1** Every suggested subject, and every subject the parent adds as a course, is a course (`kls_course`) with chapters (`kls_chapter`). A chapter is one lesson. The AI model plans 1 to 6 chapters of a level when the course gets its turn; after three plans that cannot be used, the subject itself is the only chapter. A lesson that has the same name already is the first chapter. A family topic is never part of a course, because it needs someone who knows it (TOP-3).
 - **COURSE-2** The parent starts it once and chooses how many lessons should wait (5, 10, 20 or 50). From then on a beat task does one step every two minutes: plan a course, or make its next chapter by MAKE-2 to MAKE-4. It rests while enough chapters wait for the parent. The parent's own courses come first, then the area with the fewest lessons, and in it the first course that is not finished. It never approves or releases anything (APP-1).
 - **COURSE-3** A child gets the chapters in order. A chapter opens once the released ones before it in its level are understood (stage Independent), and a level once the one before is remembered later (stage Retained). A chapter whose questions are used up, or whose lesson was stopped, does not hold up the rest. What the child has started stays open. The parent can approve in any order: a chapter that is not in use closes nothing.
-- **COURSE-4** Level 1 is written for ages 7 to 9, level 2 for 9 to 11, level 3 for 11 to 13. A higher level is planned when one child understands every chapter in use of the level before, or has used up its questions, and none of the course waits for the parent. What goes to the AI service is the level, the subject and the names of earlier chapters: never a child's age, name or answers. That a higher level is asked for does show that some child is ready for it.
+- **COURSE-4** Level 1 is written for ages 7 to 9, level 2 for 9 to 11, level 3 for 11 to 13. A higher level is planned when one child understands every chapter in use of the level before, and none of the course waits for the parent. What goes to the AI service is the level, the subject and the names of earlier chapters: never a child's age, name or answers. That a higher level is asked for does show that some child is ready for it.
 - **COURSE-5** A lesson that the check would not let through is not shown for approval. Nothing of it is kept. A chapter whose drafts cannot be used gets three tries, a day apart, and then the course goes on without it. An outage of a service or the database does not count as a try, but a model that is too slow for one chapter does when another lesson was finished since that chapter was first tried, and so does a lesson that was interrupted. Pressing Save tries again at once, except that after an interrupted lesson the next step can take up to 70 minutes, because the worker may still be alive. A course or chapter that failed rests for a day while all others go on. After three failures in a row everything rests for six hours and then tries again, and the page says why.
 - **COURSE-6** The parent can leave out a course, or remove a lesson that is not in use. A removed lesson is not made again.
 - **COURSE-7** Courses are in the shared part of a backup. After a restore they are switched off, and a chapter whose lesson was not finished is made again.
@@ -126,6 +128,8 @@ A family can add subjects of its own, such as a hobby, a language or its traditi
 - **SES-7** Asking for a hint marks the answer as assisted. "I don't know" is a skip, not a wrong answer.
 - **SES-8** There is no timer, streak, score or ranking for the child.
 - **SES-9** Every request rechecks that the package is `RELEASED`, the child is active, and the age band is 7–9.
+- **SES-10** No new lesson is offered while three subjects that were taught still have practice questions and are not Independent yet. Otherwise lessons come faster than their questions, and a child is asked weeks after watching. The parent can still put a lesson first.
+- **SES-11** A child can watch every finished lesson that is still in use again, from "Watch a lesson again". It does not count as the one new lesson of a sitting. A lesson that is open and not finished stays open however long it is on screen.
 
 ## 7. Evidence rules
 
@@ -199,16 +203,16 @@ There is no separate deny journal.
 - **BAK-4** Files the parent already exported cannot be recalled. The screen says so.
 - **BAK-5** After any restore the child app starts locked. All devices are revoked and every `RELEASED` package returns to `APPROVED`, or to `DRAFT` without the parent's approval if it failed an AI check while in use. The parent reconfirms each child and re-releases each package. Restored children are paused, and resuming one is the confirmation. Devices and pairing codes are not in the backup at all.
 - **BAK-6** `APP_PASSWORD` is not in the database, so a restore cannot bring back an old one.
-- **BAK-7** Backups older than 30 days are deleted, and after 7 days one of each week is kept, because each holds all the videos. One restore onto a clean machine must pass before the pilot.
+- **BAK-7** Backups older than 30 days are deleted, one of each past day is kept, and after 7 days one of each week, because each holds all the videos. The newest four stay whatever their age. A backup dated in the future, made while the clock was wrong, does not count as today's. One restore onto a clean machine must pass before the pilot.
 
 The backup covers the learning module only: not the video projects, and not `.env`. A copy on the same disk does not survive that disk, so copy `data/learning-backups` to another disk now and then. Never copy `data/learning-keys` with it.
 
 **Restoring onto a clean machine (P0-39)**
 
-1. Get the code, write a new `.env` with a new `APP_PASSWORD`, then run `docker compose build` and `docker compose run --rm api alembic upgrade head`.
-2. Put the newest backup folder (a name like `2026-12-28_091500`) into `data/learning-backups/`, and the spare key files into `data/learning-keys/`. Keep their names. Do not put back the key of a child you deleted.
-3. Run `docker compose run --rm api python -m engine.learning.backup restore data/learning-backups/2026-12-28_091500`. It refuses a database that already holds learning data, and changes nothing if anything is wrong. It lists any child file it had no key for.
-4. On *Children and devices*, resume each child and connect the devices again. On *Learning content*, release each package again.
+1. Get the code, write a new `.env` with a new `APP_PASSWORD`, set `LEARNING_CHILD_HOST`, then run `docker compose --profile learning build` and `docker compose run --rm api alembic upgrade head`.
+2. Put the newest backup folder (a name like `2026-12-28_091500`) into `data/learning-backups/`, and the spare key files into `data/learning-keys/`. Keep the folder's name. Do not put back the key of a child you deleted.
+3. Run `docker compose run --rm api python -m engine.learning.backup restore data/learning-backups/2026-12-28_091500`. It refuses a database that already holds learning data, and changes nothing if anything is wrong, also when a child's file or key is missing. For a child that was deleted, or cannot be brought back, add `--without-missing-children`.
+4. Run `docker compose --profile learning up -d`. The new computer has a new certificate: install it on each tablet as in section 3. On *Children and devices*, resume each child and connect the devices again. On *Learning content*, release each package again.
 5. Write down how long it took.
 
 If the database was restored in some other way, such as from a copy of the whole PostgreSQL volume, run `docker compose run --rm api python -m engine.learning.backup lock` before starting the child app. Such a copy can also bring back a deleted child: delete that child again.

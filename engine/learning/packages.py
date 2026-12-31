@@ -112,6 +112,12 @@ def families(content: dict) -> set[str]:
     return {scene["family"] for scene in content["scenes"] if "family" in scene}
 
 
+def _is_printable(value) -> bool:
+    if isinstance(value, str):
+        return printable(value) == value
+    return all(map(_is_printable, [*value, *value.values()] if isinstance(value, dict) else value if isinstance(value, list) else ()))
+
+
 def validate_content(content) -> None:
     """PKG-1 and PKG-6: the schema, then the rules a schema cannot express."""
     kind = content.get("type") if isinstance(content, dict) else None
@@ -121,6 +127,8 @@ def validate_content(content) -> None:
     if error:
         where = "/".join(str(p) for p in error.absolute_path) or "package"
         raise PackageError(f"{where}: {error.message[:200]}")
+    if not _is_printable(content):  # PostgreSQL could store a NUL in JSON, but never read it again
+        raise PackageError("a text has control characters or halves of characters in it")
     seen = content.get("topic", "x").replace("\u200c", "").replace("\u200d", "")  # joiners that some scripts need
     if not seen.strip() or not seen.isprintable():
         raise PackageError("topic may use only letters, signs and ordinary spaces")
@@ -209,7 +217,7 @@ def _read_bundle(data: bytes) -> tuple[list[tuple[str, dict]], dict[str, bytes]]
                     raise PackageError(f"unexpected file {entry.filename[:80]}")
     except PackageError:
         raise
-    except (zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, NotImplementedError,
+    except (zipfile.BadZipFile, ValueError, NotImplementedError,  # ValueError: no UTF-8, no JSON, a number with thousands of digits
             RuntimeError, RecursionError, EOFError, OSError, zipfile.zlib.error) as e:
         raise PackageError("this is not a readable content bundle") from e
     if not contents:
@@ -514,6 +522,23 @@ def of_skill(db: Session, skill: str) -> list[LearningPackage]:
 def missing_questions(roles: list[str]) -> str:
     """What is still needed for a child to get through a subject (section 7), in words. Empty if nothing is."""
     return ", ".join(f"{n - roles.count(role)} more {role}" for role, n in NEEDED.items() if roles.count(role) < n)
+
+
+def can_wait_for_parent(db: Session, rows: list[LearningPackage]) -> bool:
+    """Whether the parent could release something of these now. What a check did not pass does not count."""
+    mine = {"parent", "elder"}  # who an elder is, the parent writes on the same page
+    return any(p.status in ("draft", "approved") and may_be_released(p.skill, {*approvals(db, p.code), *(
+        mine if is_family_topic(p.skill) else {"parent"})}) for p in rows)
+
+
+def stop_lesson(db: Session, skill: str, reason: str) -> None:
+    """Everything of one lesson at once: a wrong video makes its questions useless too."""
+    rows = in_order(db, skill=skill, live=True)
+    if not any(p.status == "released" for p in rows):
+        raise PackageError("this lesson is not in use")
+    for code in sorted(p.code for p in rows):
+        revoke(db, code, reason=reason, commit=False)
+    db.commit()
 
 
 def approve_and_release(db: Session, skill: str, *, shown: str, name: str, checked_by: str = "") -> list[str]:

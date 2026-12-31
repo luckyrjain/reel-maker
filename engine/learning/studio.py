@@ -114,15 +114,17 @@ def skip(db: Session, skill: str) -> None:
     lesson = make_lesson._newest_locked(db, skill)
     rows = db.query(LearningPackage).filter(LearningPackage.skill == skill, LearningPackage.status != "revoked").order_by(
         LearningPackage.code).with_for_update().all()
-    if any(p.status == "released" for p in rows):
-        raise PackageError("this lesson is in use: open its items one by one to stop using them")
+    if in_use := any(p.status == "released" for p in rows):
+        rows = [p for p in rows if p.status != "released"]  # only the new questions are not wanted
+        if not rows:
+            raise PackageError("this lesson is in use: stop using it first")
     if lesson and lesson.status in ("queued", "working") and not make_lesson.is_stuck(lesson):
         raise PackageError("this lesson is being made right now")
     for p in rows:
         packages.revoke(db, p.code, reason="other", commit=False)
     if lesson:  # a message that is still on its way finds nothing to do
         lesson.status, lesson.step, lesson.error, lesson.run = "ready", "Removed", None, lesson.run + 1
-    if chapter:
+    if chapter and not in_use:
         chapter.skipped = True
     db.commit()
 
@@ -162,7 +164,9 @@ class State:
 def state(db: Session) -> State:
     rows = db.query(LearningPackage.skill, LearningPackage.status).filter(LearningPackage.status != "revoked").distinct().all()
     in_use = {skill for skill, status in rows if status == "released"}
-    return State(in_use=in_use, waiting={skill for skill, _ in rows} - in_use,
+    more = {skill for skill, status in rows if status != "released" and skill in in_use
+            and packages.can_wait_for_parent(db, packages.of_skill(db, skill))}  # new questions for a lesson in use
+    return State(in_use=in_use, waiting=({skill for skill, _ in rows} - in_use) | more,
                  lessons={r.skill: r for r in db.query(LearningLesson).order_by(LearningLesson.id)})
 
 
@@ -174,20 +178,37 @@ def waiting(db: Session) -> list[str]:
 
 
 def _understood(db: Session) -> list[set[str]]:
-    """For each child the chapters that it can use alone, or that have no questions left for it. The next level is made
-    then, so that it is there once they are remembered too."""
+    """For each child the chapters that it can use alone. The next level is made then, so that it is there once they are
+    remembered too. Used-up questions do not count: new ones are made (MAKE-9)."""
     out = []
     for child in db.query(LearningChild).filter(LearningChild.status == "active"):
-        plan = play.plan(db, child)
-        offered = {o.package.skill for o in plan.offers}  # such as a last question that is open but not answered
-        out.append({skill for skill, s in plan.skills.items()
-                    if s.independent_at is not None or (skill in plan.gaps and skill not in offered)})
+        out.append({skill for skill, s in play.plan(db, child).skills.items() if s.independent_at is not None})
     return out
+
+
+def _needs_questions(db: Session) -> str | None:
+    """MAKE-9. A lesson made here for which a child has no question left for its next step. A set that failed rests like a
+    chapter, and gets three tries."""
+    gaps = set()
+    for child in db.query(LearningChild).filter(LearningChild.status == "active"):
+        plan = play.plan(db, child)
+        gaps |= {skill for skill, gap in plan.gaps.items() if gap.startswith("Needs new questions")} - {o.package.skill for o in plan.offers}
+    for skill in sorted(gaps, key=packages.skill_order):
+        if skill[0] != "S":  # someone who knows a family topic has to see them: only when the parent asks
+            continue
+        last = make_lesson.latest(db, skill)
+        if last is not None and last.more and (last.status == "failed" or make_lesson.is_stuck(last)):
+            if last.run < MAX_TRIES and clock.aware(last.updated_at) + RETRY_AFTER <= clock.now():
+                return skill
+        elif make_lesson.can_have_more(db, skill):
+            return skill
+    return None
 
 
 def next_step(db: Session) -> tuple[str, LearningCourse, LearningChapter | None] | None:
     """COURSE-2: ("make", course, chapter) or ("plan", course, None). The area with the fewest lessons comes first, and in an
-    area the first course that is not finished. The parent's own courses come before all of them."""
+    area the first course that is not finished. The parent's own courses come before all of them, and first of all what the
+    parent asked for with "Make this next"."""
     now, by_course, understood = state(db), {}, None
     for chapter in courses.chapters(db):
         by_course.setdefault(chapter.course_id, []).append(chapter)
@@ -197,7 +218,7 @@ def next_step(db: Session) -> tuple[str, LearningCourse, LearningChapter | None]
         made[course.area] = made.get(course.area, 0) + sum(
             now.of(c) in ("in use", "waiting") for c in by_course.get(course.id, ()))
     now_at = clock.now()
-    for course in sorted(rows, key=lambda c: (c.area is not None, made[c.area], c.id)):
+    for course in sorted(rows, key=lambda c: (c.wanted_at is None, c.wanted_at and -clock.aware(c.wanted_at).timestamp(), c.area is not None, made[c.area], c.id)):
         mine = [(c, now.of(c)) for c in by_course.get(course.id, ())]
         todo = next(((c, s) for c, s in mine if s in ("planned", "failed", "being made")), None)
         if todo:
@@ -274,6 +295,16 @@ def _notice_a_dead_worker(db: Session, now) -> None:
 
 def _step(db: Session) -> tuple[str | None, str | None]:
     """What was done, and what went wrong with it."""
+    if skill := _needs_questions(db):  # before anything new: a child cannot go on without them
+        last = make_lesson.latest(db, skill)
+        again = last.more and last.status != "ready"
+        lesson = make_lesson.retry(db, skill) if again else make_lesson.request_more(db, skill)
+        try:
+            return ("made" if make_lesson.run(db, lesson.id) else "replaced"), None
+        except Exception as e:
+            log.exception("%s: new questions did not work", skill)
+            db.rollback()
+            return "failed", make_lesson.explain(e)
     ahead = set(courses.places(db)) & set(waiting(db))
     if len(ahead) >= settings_row(db).stock:
         return None, None
@@ -355,7 +386,9 @@ def _lesson_for(db: Session, course: LearningCourse, chapter: LearningChapter) -
     before = [c.title for c in courses.chapters(db, course.id)
               if (c.level, c.position) < (chapter.level, chapter.position) and not c.skipped]
     brief = chapter.brief[:1200] + f"\nThis is a chapter of the course \"{course.name}\"." + (
-        f" These chapters come before it, so build on them and do not teach them again: {'; '.join(before)[-600:]}." if before else "")
+        f" These chapters come before it, so build on them and do not teach them again: {'; '.join(before)[-600:]}." if before else "") + (
+        # Written by a person, and the planner may have left out a warning.
+        f"\nThe whole course follows this text. Keep to every rule and warning in it that concerns this chapter: {course.brief}" if course.brief else "")
     return make_lesson.request(db, topic=chapter.title, kind="S", brief=brief, level=chapter.level, chapter=chapter)
 
 

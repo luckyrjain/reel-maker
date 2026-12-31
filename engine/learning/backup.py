@@ -37,7 +37,7 @@ from engine.learning.children import ChildError, get_child
 _log = logging.getLogger(__name__)
 
 FORMAT = 1
-KEEP_DAYS, KEEP_EACH_DAY = 30, 7  # BAK-7
+KEEP_DAYS, KEEP_EACH_DAY, KEEP_ALWAYS = 30, 7, 4  # BAK-7
 SHARED = "shared.zip"
 _NAME = re.compile(r"(\d{4}-\d{2}-\d{2})_\d{6}")
 
@@ -91,6 +91,15 @@ def _read_key(path: Path) -> bytes | None:
     return key if key and path.stem.endswith(f"-{_key_code(key)}") else None
 
 
+def _find_key(folder: Path, stem: str) -> bytes | None:
+    """For a restore: also a spare copy that a browser saved under another name, such as "child-1-abc (1).key"."""
+    for path in [folder / f"{stem}.key", *sorted(folder.glob("*.key"))]:
+        key = path.read_bytes().strip() if path.is_file() else b""
+        if key and stem.endswith(f"-{_key_code(key)}"):
+            return key
+    return None
+
+
 def _ensure_key(child: LearningChild) -> bytes:
     """The child's key. A missing one is replaced, and the parent is asked to save the new one.
     Call it with the child's row locked, so that it cannot bring back a key that a delete has removed."""
@@ -142,7 +151,7 @@ def _child_file(db: Session, child: LearningChild) -> bytes:
     return Fernet(key).encrypt(json.dumps({"format": FORMAT, "tables": tables}).encode())
 
 
-def _write_shared(db: Session, path: Path) -> None:
+def _write_shared(db: Session, path: Path, children: list[str]) -> None:
     # One statement, so that an approval and the status it led to cannot be saved apart.
     pairs = db.query(LearningPackage, LearningApproval).outerjoin(
         LearningApproval, LearningApproval.package_code == LearningPackage.code).order_by(LearningPackage.code).all()
@@ -155,8 +164,10 @@ def _write_shared(db: Session, path: Path) -> None:
               LearningApproval.__tablename__: plain({a.id: a for _, a in pairs if a is not None})}
     # Chapters before courses: one that is added in between must not arrive without its course.
     tables |= {t.name: _rows(db, t) for t in (LearningChapter.__table__, LearningCourse.__table__, LearningStudio.__table__)}
+    # The words of a lesson, without which it cannot be changed or get new questions.
+    tables[LearningLesson.__tablename__] = _rows(db, LearningLesson.__table__, LearningLesson.status == "ready", LearningLesson.draft.isnot(None))
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as out:
-        out.writestr("shared.json", json.dumps({"format": FORMAT, "tables": tables}, ensure_ascii=False))
+        out.writestr("shared.json", json.dumps({"format": FORMAT, "tables": tables, "children": children}, ensure_ascii=False))
         for sha256 in sorted({m["sha256"] for p in found.values() for m in packages.media_items(p.content)}):
             try:
                 out.writestr(f"media/{sha256}", packages.read_media(sha256))
@@ -170,7 +181,7 @@ def back_up(db: Session) -> Path:
     root, _ = _folders()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     name = clock.now().astimezone(ZoneInfo(settings.household_timezone)).strftime("%Y-%m-%d_%H%M%S")
-    work = Path(tempfile.mkdtemp(prefix=".unfinished-", dir=root))
+    work, saved = Path(tempfile.mkdtemp(prefix=".unfinished-", dir=root)), []
     try:
         for (child_id,) in db.query(LearningChild.id).order_by(LearningChild.id).all():
             try:
@@ -180,9 +191,10 @@ def back_up(db: Session) -> Path:
                 continue
             data = _child_file(db, child)  # may give the child a key, which the file name needs
             _write_private(work / f"{_stem(child)}.enc", data)
+            saved.append(f"{_stem(child)}.enc")
             db.commit()
         # Last, so that every package a child's rows mention is in it: packages are never deleted.
-        _write_shared(db, work / SHARED)
+        _write_shared(db, work / SHARED, saved)
         db.rollback()
         work.rename(root / name)
     except BaseException:
@@ -194,16 +206,18 @@ def back_up(db: Session) -> Path:
 
 
 def _prune(root: Path) -> None:
-    weeks = set()
+    weeks, days, newest = set(), set(), {p.name for p in finished()[:KEEP_ALWAYS]}
     for path in sorted(root.iterdir(), reverse=True):  # the newest first
         match = _NAME.fullmatch(path.name)
         day = match and date.fromisoformat(match[1])
         age = clock.today() - day if match else None
         # Each holds all the videos, so after some days one a week has to do.
-        extra = match and age > timedelta(days=KEEP_EACH_DAY) and day.isocalendar()[:2] in weeks
+        extra = match and (age > timedelta(days=KEEP_EACH_DAY) and day.isocalendar()[:2] in weeks or age > timedelta(0) and day in days)
         if match:
             weeks.add(day.isocalendar()[:2])
-        if match and (extra or age > timedelta(days=KEEP_DAYS)):
+            days.add(day)
+        # After a long time off, the newest ones are all there is: whatever their age, they stay until newer ones are there.
+        if match and path.name not in newest and (extra or age > timedelta(days=KEEP_DAYS)):
             shutil.rmtree(path)
         elif path.name.startswith(".unfinished-") and clock.now().timestamp() - path.stat().st_mtime > 86400:
             shutil.rmtree(path)  # left by a computer that was switched off half way
@@ -216,8 +230,9 @@ def finished() -> list[Path]:
 
 
 def last_day() -> date | None:
-    latest = next(iter(finished()), None)
-    return latest and date.fromisoformat(latest.name[:10])
+    """Of the last backup. One from "tomorrow", made while the clock was wrong, does not count: it would hide missing ones."""
+    days = (date.fromisoformat(path.name[:10]) for path in finished())
+    return next((day for day in days if day <= clock.today()), None)
 
 
 def is_late() -> bool:
@@ -344,8 +359,9 @@ def _continue_ids(db: Session) -> None:
             db.execute(text("SELECT setval(pg_get_serial_sequence(:t, 'id'), :top)"), {"t": table.name, "top": top})
 
 
-def restore(db: Session, folder: Path) -> tuple[int, list[str]]:
-    """Returns the number of children restored and the files that had no key. All or nothing."""
+def restore(db: Session, folder: Path, *, all_children: bool = False) -> tuple[int, list[str]]:
+    """Returns the number of children restored and the files that had no key or were not there. All or nothing. With
+    `all_children` such a file is a reason to change nothing."""
     _, keys = _folders()
     if not _NAME.fullmatch(folder.name) or not (folder / SHARED).is_file():
         raise BackupError("This is not a finished backup folder.")
@@ -356,6 +372,7 @@ def restore(db: Session, folder: Path) -> tuple[int, list[str]]:
         db.execute(delete(LearningLesson))  # requests made here have nothing to do with what comes back
         with zipfile.ZipFile(folder / SHARED) as shared:
             tables = _payload(shared.read("shared.json"))
+            unread += sorted(n for n in json.loads(shared.read("shared.json")).get("children", []) if not (folder / n).is_file())
             for row in tables[LearningPackage.__tablename__]:
                 packages.validate_content(row["content"])
                 if packages.version_code(row["content"]) != row["code"]:
@@ -365,12 +382,19 @@ def restore(db: Session, folder: Path) -> tuple[int, list[str]]:
                 if name.startswith("media/"):
                     packages.store_media(name.removeprefix("media/"), shared.read(name))
         for path in sorted(folder.glob("child-*.enc")):
-            key = _read_key(keys / f"{path.stem}.key")
+            key = _find_key(keys, path.stem)
             if key is None:
                 unread.append(path.name)
                 continue
-            _insert(db, _payload(Fernet(key).decrypt(path.read_bytes())))
+            try:
+                _insert(db, _payload(Fernet(key).decrypt(path.read_bytes())))
+            except InvalidToken as e:
+                raise BackupError(f"The file {path.name} is damaged.") from e
             restored += 1
+        if unread and all_children:
+            raise BackupError(f"There is no key for these files, or they are missing from the folder: {', '.join(unread)}. Put each child's .key file "
+                              "into the keys folder and try again. If these children were deleted, or cannot be brought back, "
+                              "add --without-missing-children.")
         _continue_ids(db)
         lock_after_restore(db)
         db.commit()
@@ -389,7 +413,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m engine.learning.backup")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("now", help="make a backup now")
-    commands.add_parser("restore", help="restore into an empty database").add_argument("folder", type=Path)
+    again = commands.add_parser("restore", help="restore into an empty database")
+    again.add_argument("folder", type=Path)
+    again.add_argument("--without-missing-children", action="store_true", help="go on although a child's file or key is missing")
     commands.add_parser("lock", help="after restoring the database some other way: disconnect every device, "
                                      "pause every child and take back every release")
     args = parser.parse_args(argv)
@@ -402,12 +428,11 @@ def main(argv: list[str] | None = None) -> int:
             db.commit()
             print("Locked. Resume each child and release each package again.")
         else:
-            restored, unread = restore(db, args.folder.resolve())
+            restored, unread = restore(db, args.folder.resolve(), all_children=not args.without_missing_children)
             print(f"Children restored: {restored}. Everything is locked: open Children and devices to resume "
                   "each child, connect the devices again, and release each package again.")
             for name in unread:
-                print(f"Not restored, no key: {name}. If this child was not deleted, put "
-                      f"{Path(name).stem}.key into the keys folder and restore into an empty database again.")
+                print(f"Not restored, its key or its file is missing: {name}")
         return 0
     except (BackupError, packages.PackageError) as e:
         print(f"Nothing was changed. {e}")

@@ -37,7 +37,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 # Optional: Whisper word-level caption timing
 .venv/bin/pip install -e ".[captions]"
 cp .env.example .env              # fill in PEXELS_API_KEY + NVIDIA_API_KEY at minimum; set TTS_PROVIDER=edge for audio
-docker compose up -d              # starts postgres:5432 + redis:6379 (loopback only)
+docker compose up -d postgres redis  # postgres:5432 + redis:6379 (loopback only)
 .venv/bin/alembic upgrade head    # run migrations (0001–0003)
 
 # Daily dev — five terminals (Ollama only needed if not using NVIDIA NIM)
@@ -381,7 +381,7 @@ engine/
                       answering call and a review call, then import_bundle() + record_ai_check(). Run by
                       worker/tasks/learning_lesson.py; its state is the kls_lesson row. It calls the provider directly and not
                       through metered_call(), whose StageEvent and budget belong to a reel; it is bounded instead: 9 calls at most
-                      for each run, and only the parent starts one. Never import it from packages.py, play.py or children.py
+                      for each run, and only the parent or studio.py starts one. request_more() (MAKE-9) makes only new questions for a lesson in use. Never import it from packages.py, play.py or children.py
     suggestions.py    The fixed list of topics on the Lessons page, 157 in twelve areas (MAKE-8): written by hand, the fewest-made area first
     courses.py        Courses, chapters, levels (COURSE-1 to COURSE-4): database only, loaded by the child's app through play.py.
                       closed() decides which chapters wait for an earlier one
@@ -961,6 +961,7 @@ migrations/
     0019_learning_backup_keys.py  kls_child.key_code + key_saved_at
     0020_learning_lessons.py  kls_lesson table
     0021_learning_courses.py  kls_course, kls_chapter, kls_studio tables + kls_lesson.level
+    0022_learning_more_questions.py  kls_lesson.more (questions only), kls_course.wanted_at
 
 tests/
   test_evaluator.py           47 tests (3 added in Phase 7w: clip-availability credits a short-particle name, throughline sees the player in an interrogative hook, and its callback is case-insensitive — each mutation-tested at its call site) — all 17 evaluator axes + helpers, multi-platform dedupe,

@@ -115,3 +115,17 @@ def test_compose_publishes_ports_to_this_machine_only():
     assert "env_file" not in services["child"]  # the child app never holds the operator's secrets
     proxy = (Path(__file__).parent.parent / "Caddyfile").read_text()
     assert proxy.count("reverse_proxy") == 1 and "child:8100" in proxy
+
+
+def test_no_other_page_can_show_this_app_inside_itself(client):
+    for r in (client.get("/"), client.get("/", headers={"Authorization": "Basic x"})):
+        assert r.headers["X-Frame-Options"] == "DENY" and "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
+
+
+@pytest.mark.parametrize("url, found", [
+    ("http://localhost:11434/v1", "http://host.docker.internal:11434/v1"), ("http://127.0.0.1:11434/v1", "http://host.docker.internal:11434/v1"),
+    ("https://localhost.example.com/v1", "https://localhost.example.com/v1"), ("https://api.example.com/v1", "https://api.example.com/v1")])
+def test_ollama_on_this_computer_is_found_from_a_container(url, found):
+    from api.config import Settings
+    assert Settings(_env_file=None, llm_base_url=url, computer_from_container="host.docker.internal").llm_base_url == found
+    assert Settings(_env_file=None, llm_base_url=url, computer_from_container="").llm_base_url == url

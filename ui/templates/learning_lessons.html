@@ -24,7 +24,7 @@
             {% elif idle %}<strong>On.</strong> Nothing can be made right now. It goes on when your child is ready for a next level, or when a lesson that failed gets another try.
             {% else %}<strong>On.</strong> Making lessons, one after the other, until {{ studio.stock }} wait for you. If this computer is switched off in the middle of a lesson, it goes on up to 70 minutes later.{% endif %}</p>
         {% if studio.error %}<p role="alert" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin:8px 0;">The last try did not work: {{ studio.error }}</p>{% endif %}
-        {% else %}<p>The app plans the chapters of every subject below, makes them one after the other, and goes on to the next level when your child has understood one. You only look at each lesson and approve it.</p>{% endif %}
+        {% else %}<p>The app plans the chapters of every subject below, makes them one after the other, and goes on to the next level when your child has understood one. It also makes new questions when your child has used them up. You only look at each lesson and approve it.</p>{% endif %}
         <form method="post" action="/api/learning/studio" style="display:block;margin:12px 0 0;">
             <input type="hidden" name="on" value="true">
             <label>Lessons to keep waiting for you
@@ -56,6 +56,7 @@
             <td>{% if s.lesson and s.lesson.status in ("queued", "working") and not (s.stuck and s.in_use) %}{{ "Stopped half way" if s.stuck else s.lesson.step ~ "…" }}
                 {% elif s.lesson and s.lesson.status == "failed" and not s.in_use %}Could not be made{% if s.waiting %}. The version before is still there{% endif %}
                 {% elif s.waiting %}<strong>Waiting for you</strong>{% if s.in_use %}, partly in use{% endif %}
+                {% elif s.stopped %}<strong>The lesson itself was stopped</strong>, only its questions are in use
                 {% else %}In use{% endif %}</td></tr>
         {% endfor %}
         </tbody>
@@ -72,6 +73,7 @@
         {% for course, chapters in rows %}
         <div style="margin-top:14px;"><strong>{{ course.name }}</strong>{% if not course.active %} (left out){% endif %}
             <form method="post" action="/api/learning/courses/{{ course.id }}/active">{% if not course.active %}<input type="hidden" name="on" value="true">{% endif %}<button type="submit" class="secondary" aria-label="{{ "Leave out" if course.active else "Use again" }}: {{ course.name }}">{{ "Leave out" if course.active else "Use again" }}</button></form>
+            {% if course.active and course.planned_level < 3 %}<form method="post" action="/api/learning/courses/{{ course.id }}/next"><button type="submit" class="secondary" aria-label="Make this next: {{ course.name }}">Make this next</button></form>{% endif %}
             {% for level, some in chapters|groupby("0.level") %}
             <p class="form-hint">Level {{ level }}, ages {{ ages[level] }}</p>
             <ol>{% for chapter, status in some %}<li>{% if chapter.skill %}<a href="/api/learning/lessons/{{ chapter.skill }}">{{ chapter.title }}</a>{% else %}{{ chapter.title }}{% endif %} <span class="form-hint">{{ status }}</span></li>{% endfor %}</ol>

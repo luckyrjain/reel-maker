@@ -5,6 +5,7 @@ from sqlalchemy import (
     Boolean, Column, Date, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, String, Text,
     DateTime, Enum as SAEnum, UniqueConstraint, func, text,
 )
+from sqlalchemy import false as sql_false
 from sqlalchemy.orm import DeclarativeBase, deferred, relationship, undefer
 
 from api.crypto import Encrypted
@@ -351,6 +352,7 @@ class LearningLesson(Base):
     brief = Column(Text)
     level = Column(Integer, nullable=False, default=1, server_default="1")  # courses.LEVELS
     note = Column(Text)                                      # the change the parent asked for
+    more = Column(Boolean, nullable=False, default=False, server_default=sql_false())  # only new questions for a lesson in use
     version = Column(Integer, nullable=False, default=0)
     draft = Column(JSON(none_as_null=True))                  # as the writer made it; the version before, until this one is ready
     status = Column(String(10), nullable=False)              # queued | working | ready | failed
@@ -371,6 +373,7 @@ class LearningCourse(Base):
     area = Column(String(60))                                # of suggestions.AREAS; none for the parent's own
     planned_level = Column(Integer, nullable=False, default=0)  # the highest level that has its chapters
     active = Column(Boolean, nullable=False, default=True)   # the parent can leave a course out
+    wanted_at = Column(DateTime(timezone=True))  # the parent asked for this one next
     next_try = Column(DateTime(timezone=True))               # after a plan that failed
     created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
 

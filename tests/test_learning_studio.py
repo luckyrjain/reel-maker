@@ -34,6 +34,16 @@ class Planner(Model):
     plans = None
 
     def complete(self, messages, json_mode=True):
+        if messages[0]["content"].startswith("You write"):  # no two lessons ask the same
+            reply, topic = super().complete(messages, json_mode), messages[1]["content"].split("\n")[0].removeprefix("The topic: ")
+            try:
+                data = json.loads(reply)
+            except ValueError:
+                return reply
+            return json.dumps(data | {"questions": [q | {"prompt": f"{topic}: {q['prompt']}"} for q in data["questions"]]})
+        if messages[0]["content"].startswith("A child"):
+            asked = [q | {"prompt": q["prompt"].partition(": ")[2]} for q in json.loads(messages[2]["content"])]
+            return super().complete([*messages[:2], messages[2] | {"content": json.dumps(asked)}], json_mode)
         if not messages[0]["content"].startswith("You plan"):
             return super().complete(messages, json_mode)
         self.asked.append(messages)
@@ -231,7 +241,7 @@ def test_what_a_child_understands_is_read_from_the_answers(db_session, monkeypat
               "S04": E.Skill("S04", taught=True)}
     monkeypatch.setattr(play, "plan", lambda db, child: SimpleNamespace(
         skills=skills, gaps={"S03": "Needs new questions", "S04": "Needs new questions"}, offers=[SimpleNamespace(package=SimpleNamespace(skill="S04"))]))
-    assert studio._understood(db_session) == [{"S01", "S03"}]
+    assert studio._understood(db_session) == [{"S01"}]  # used-up questions show nothing: new ones are made (MAKE-9)
 
 
 # --- what a child may open ----------------------------------------------------------------------------------
@@ -452,10 +462,10 @@ def test_a_chapter_the_model_is_too_slow_for_does_not_hold_its_course_for_good(d
     studio.start(db_session, 50)
     real = M.write
 
-    def write(llm, row, tell):
+    def write(llm, row, tell, *rest):
         if row.topic == "Kites 1 first":
             raise error
-        return real(llm, row, tell)
+        return real(llm, row, tell, *rest)
 
     monkeypatch.setattr(M, "write", write)
     for _ in range(5):  # everything else is made on the first day, and nothing on the days after
@@ -586,7 +596,7 @@ def test_the_last_question_counts_until_it_is_answered(client, db_session, model
     assert [o.package.code for o in plan.offers] == [code] and studio._understood(db_session) == [set()]
     asha.post(f"/activities/{code}/skip")
     assert [play.name_of(o.package) for o in play.plan(db_session, child).offers] == ["Kites 1 second"]
-    assert studio._understood(db_session) == [{first}]
+    assert studio._understood(db_session) == [set()]  # skipped, not understood: no next level yet
 
 
 def test_a_subject_whose_plan_always_fails_holds_up_nothing(db_session, model, few):

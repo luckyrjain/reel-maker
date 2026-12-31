@@ -253,9 +253,11 @@ def test_backups_older_than_30_days_go_and_other_files_stay(family, db_session, 
     os.utime(new_work, (clock.at.timestamp() - 60,) * 2)
     B.back_up(db_session)
     assert first.is_dir() and not old_work.exists() and new_work.is_dir()
-    clock.tick(days=1)
-    B.back_up(db_session)
-    assert not first.exists() and (dirs[0] / "2020-01-01 my notes").is_dir() and len(B.finished()) == 2
+    for _ in range(3):
+        clock.tick(days=1)
+        assert first.is_dir()  # one of the newest four
+        B.back_up(db_session)
+    assert not first.exists() and (dirs[0] / "2020-01-01 my notes").is_dir() and len(B.finished()) == 4
 
 
 def test_the_key_stays_the_same_until_it_is_lost_and_then_the_parent_is_asked_again(
@@ -439,9 +441,12 @@ def test_the_restore_command_reports_what_it_did(family, db_session, empty, monk
     asha = child(db_session, "Asha")
     (dirs[1] / B.key_name(asha)).unlink()
     monkeypatch.setattr("api.db.SessionLocal", lambda: empty)
-    assert B.main(["restore", str(folder)]) == 0
+    assert B.main(["restore", str(folder)]) == 1
     out = capsys.readouterr().out
-    assert "Children restored: 1" in out and B.key_name(asha) in out
+    assert "Nothing was changed" in out and B.key_name(asha).removesuffix(".key") in out and not empty.query(LearningChild).count()
+    assert B.main(["restore", str(folder), "--without-missing-children"]) == 0
+    out = capsys.readouterr().out
+    assert "Children restored: 1" in out and B.key_name(asha).removesuffix(".key") in out
     assert B.main(["restore", str(folder)]) == 1
     assert "already holds" in capsys.readouterr().out
 
@@ -475,3 +480,70 @@ def test_after_a_week_one_backup_of_each_week_is_kept(tmp_path, monkeypatch):
     B._prune(tmp_path)
     kept = sorted(p.name[:10] for p in tmp_path.iterdir())
     assert kept == [str(d) for d in (date(2027, 1, 3), date(2027, 1, 10), date(2027, 1, 17))] + sorted(map(str, days[:8]))
+
+
+# --- months of use, and a restore that is not complete ----------------------------------------------------------
+
+def names(dirs):
+    return sorted(p.name for p in dirs[0].iterdir() if not p.name.startswith("."))
+
+
+def test_a_clock_that_was_wrong_for_an_hour_does_not_stop_or_multiply_backups(family, db_session, dirs, clock):
+    B.back_up_if_due(db_session)
+    now = clock.at
+    clock.at = now + timedelta(days=365)
+    B.back_up_if_due(db_session)
+    clock.at = now + timedelta(hours=2)
+    for _ in range(5):
+        B.back_up_if_due(db_session)
+        clock.tick(hours=1)
+    assert len(names(dirs)) == 2  # the one of today, and the one from the future
+    clock.at = now + timedelta(days=3)
+    assert B.is_late() and B.back_up_if_due(db_session) and not B.is_late()
+
+
+def test_only_one_backup_of_each_past_day_stays(family, db_session, dirs, clock):
+    for _ in range(12):
+        for _ in range(3):
+            B.back_up(db_session)
+            clock.tick(minutes=1)
+        clock.tick(hours=24)
+    B.back_up(db_session)
+    days = [n[:10] for n in names(dirs)]
+    assert len(days) <= len(set(days)) + B.KEEP_ALWAYS - 1
+
+
+def test_after_a_long_time_off_the_last_backups_stay(family, db_session, dirs, clock):
+    for _ in range(5):
+        B.back_up(db_session)
+        clock.tick(hours=24)
+    clock.tick(hours=24 * 60)
+    B.back_up(db_session)
+    assert len(names(dirs)) == B.KEEP_ALWAYS
+
+
+def test_a_restore_says_what_is_missing_and_changes_nothing(family, db_session, empty, dirs):
+    folder = B.back_up(db_session)
+    asha = child(db_session, "Asha")
+    key, file = dirs[1] / B.key_name(asha), folder / f"{Path(B.key_name(asha)).stem}.enc"
+    kept = file.read_bytes()
+    file.unlink()
+    with pytest.raises(B.BackupError, match=file.name):
+        B.restore(empty, folder, all_children=True)
+    file.write_bytes(kept[:-20])
+    with pytest.raises(B.BackupError, match=f"{file.name} is damaged"):
+        B.restore(empty, folder, all_children=True)
+    file.write_bytes(kept)
+    key.rename(key.with_name("saved by a browser (1).key"))
+    assert empty.query(LearningChild).count() == 0
+    assert B.restore(empty, folder, all_children=True) == (2, [])
+
+
+def test_the_words_of_a_lesson_come_back_with_it(family, db_session, empty):
+    from api.models import LearningLesson
+    from engine.learning import clock as K
+    for skill, status, draft in (("S01", "ready", {"scenes": []}), ("S02", "failed", {"scenes": []}), ("S03", "ready", None)):
+        db_session.add(LearningLesson(skill=skill, topic="Kites", version=0, status=status, draft=draft, updated_at=K.now()))
+    db_session.commit()
+    B.restore(empty, B.back_up(db_session))
+    assert [row.skill for row in empty.query(LearningLesson)] == ["S01"]

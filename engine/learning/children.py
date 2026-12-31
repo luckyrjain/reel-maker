@@ -7,6 +7,7 @@ import hashlib
 import re
 import secrets
 import threading
+import unicodedata
 from collections import deque
 from datetime import datetime, timedelta
 
@@ -49,7 +50,8 @@ def get_child(db: Session, child_id: int, *, lock: bool = False) -> LearningChil
 def add_child(db: Session, alias: str, *, confirmed_age_band: bool) -> LearningChild:
     alias = alias.strip()
     # One short word: there is no room for a full name (DATA-3).
-    if not re.fullmatch(r"[^\W_]{1,20}", alias):
+    # Vowel signs of Indian scripts (category M) are part of a letter there, but not a "word character" for a pattern.
+    if not 1 <= len(alias) <= 20 or not alias[0].isalnum() or not all(c.isalnum() or unicodedata.category(c)[0] == "M" for c in alias):
         raise ChildError("Use a one-word nickname of up to 20 letters or numbers.")
     if not confirmed_age_band:
         raise ChildError("Confirm that the child is 7, 8 or 9 years old.")

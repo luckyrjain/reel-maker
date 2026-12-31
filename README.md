@@ -60,7 +60,7 @@ Generate `APP_PASSWORD` with `python -c "import secrets; print(secrets.token_url
 ### 3. Start infrastructure
 
 ```bash
-docker compose up -d       # starts Postgres on :5432 and Redis on :6379 (this machine only)
+docker compose up -d postgres redis   # Postgres on :5432 and Redis on :6379 (this machine only)
 ```
 
 ### 4. Run database migrations
@@ -128,10 +128,22 @@ docker compose run --rm api alembic upgrade head   # once, before first `up` —
 docker compose up -d
 ```
 
+The containers start again by themselves after a restart. Use a current Docker (28 or later): older ones can let
+other computers in the same network reach ports that are meant for this computer only.
+
 `http://localhost:8000` as above. `ollama serve` still runs on the host (skip
 entirely if using NVIDIA NIM) — it isn't containerized here, since most local
 setups already run it that way. The image installs `edge-tts` for you, so
 voiceover works out of the box in Docker without a separate install step.
+
+---
+
+## Kids learning app
+
+The same installation can make short lessons for a child of 7 to 9: a video, questions and a paper activity on a topic you
+choose or from a list. An AI writes and checks them, a parent approves each one, and the child uses them on a tablet through a
+separate app that has no way to the internet. Start with [the family trial, step by step](docs/learning-trial.md). The rules
+are in [the build spec](docs/specs/2026-12-learning-p0-build-spec.md).
 
 ---
 

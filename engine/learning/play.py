@@ -29,6 +29,7 @@ ROLE_NAMES = {"ACQUIRE": "practice", "TRANSFER": "using it in a new way", "DELAY
 SITTING_GAP = timedelta(minutes=30)
 MAX_LESSONS, MAX_CHECKS = 1, 3       # per sitting (SES-2)
 MAX_ACQUIRE_PER_DAY = 2              # per skill and learning day (SES-3)
+MAX_IN_PROGRESS = 3                  # no new lesson while this many still have practice questions (SES-10)
 OUTCOMES = ("answer", "skip")
 
 
@@ -51,21 +52,25 @@ def _events(db: Session, child_id: int) -> list[LearningEvent]:
     return db.query(LearningEvent).filter(LearningEvent.child_id == child_id).order_by(LearningEvent.seq).all()
 
 
+def _this_sitting(events: list[LearningEvent]) -> int:
+    """Where the events since the last break of SITTING_GAP or more begin."""
+    start, later = len(events), clock.now()
+    while start and later - aware(events[start - 1].at) < SITTING_GAP:
+        start -= 1
+        later = aware(events[start].at)
+    return start
+
+
 def sitting(events: list[LearningEvent]) -> set[int]:
     """The activities used since the last break of SITTING_GAP or more."""
-    ids, later = set(), clock.now()
-    for event in reversed(events):
-        if later - aware(event.at) >= SITTING_GAP:
-            break
-        ids.add(event.shown_id)
-        later = aware(event.at)
-    return ids
+    return {event.shown_id for event in events[_this_sitting(events):]}
 
 
 @dataclass
 class Offer:
     package: LearningPackage
     reason: str
+    later: bool = False              # only if the parent picks it (SES-10)
 
 
 @dataclass
@@ -101,13 +106,15 @@ def plan(db: Session, child: LearningChild) -> Plan:
     current = sitting(events)
     ended = {e.shown_id for e in events if e.type in (*OUTCOMES, "finish")}
     seen_families = {row.family for row in shown.values() if row.family}
+    watched = {e.shown_id for e in events[:_this_sitting(events)] if e.type == "finish"}  # watching a lesson again is free
     today = clock.today()
     result = Plan(skills=skills, offers=[], gaps={}, sitting=current, shown=shown,
                   released={p.skill for p in released},
-                  in_sitting=Counter(sent[code].type for code, row in shown.items() if row.id in current))
-    def offer(package: LearningPackage, reason: str) -> None:
+                  in_sitting=Counter(sent[code].type for code, row in shown.items() if row.id in current - watched))
+
+    def offer(package: LearningPackage, reason: str, later: bool = False) -> None:
         if all(o.package.skill != package.skill for o in result.offers):  # one step at a time per skill
-            result.offers.append(Offer(package, reason))
+            result.offers.append(Offer(package, reason, later))
 
     def unseen(skill: str, role: str) -> list[LearningPackage]:
         return [p for p in released if p.skill == skill and p.role == role and p.family not in seen_families]
@@ -133,13 +140,13 @@ def plan(db: Session, child: LearningChild) -> Plan:
         if choices:
             offer(choices[0], reason)
 
-    def offer_learning(skill: str, reason: str) -> None:
+    def offer_learning(skill: str, reason: str, later: bool = False) -> None:
         if skills[skill].taught:
             return offer_check(skill, "ACQUIRE", reason)
         lessons = {p.theme: p for p in released if p.skill == skill and p.type == "LESSON"}
         lesson = lessons.get(child.theme) or lessons.get("neutral")
         if lesson:
-            offer(lesson, reason)
+            offer(lesson, reason, later)
 
     # What is already open comes back first: a question until it is answered or skipped, and a lesson
     # left half way in this sitting, even if the child has since chosen other pictures.
@@ -153,6 +160,9 @@ def plan(db: Session, child: LearningChild) -> Plan:
             offer(package, "Not finished yet")
 
     for skill in names:
+        if skills[skill].independent_at is not None and not skills[skill].taught:
+            offer_learning(skill, "The lesson was corrected")
+    for skill in names:
         if skills[skill].needs_practice:
             offer_check(skill, "ACQUIRE", "Needs practice")
     for skill in names:
@@ -165,24 +175,25 @@ def plan(db: Session, child: LearningChild) -> Plan:
     for skill in names:
         if skills[skill].shown and skills[skill].independent_at is None:
             offer_learning(skill, "In progress")
+    # Lessons can come faster than their questions. Without this a child would be asked weeks after watching.
+    unfinished = sum(skills[s].taught and skills[s].independent_at is None and bool(left(s, "ACQUIRE")) for s in names)
     for skill in names:
         if not skills[skill].shown:
-            offer_learning(skill, "New")
+            offer_learning(skill, "New", later=unfinished >= MAX_IN_PROGRESS)
 
     for skill in names:
-        gap = _gap(skills[skill], released, unseen)
+        gap = _gap(skills[skill], left(skill, None), unseen)
         if gap:
             result.gaps[skill] = gap
     return result
 
 
-def _gap(state: evidence.Skill, released: list[LearningPackage], unseen) -> str | None:
+def _gap(state: evidence.Skill, lessons: list[LearningPackage], unseen) -> str | None:
     """Section 8: what the child's next step needs and does not have."""
     if state.retained_at is not None and not state.needs_practice:
         return None
     if state.independent_at is None and not state.taught:
-        has_lesson = any(p.skill == state.skill and p.type == "LESSON" for p in released)
-        return None if has_lesson else "Needs a lesson"
+        return None if lessons else "Needs a lesson"
     if state.independent_at is None or state.needs_practice:
         role = "ACQUIRE"
     else:
@@ -200,9 +211,17 @@ def _gap(state: evidence.Skill, released: list[LearningPackage], unseen) -> str 
 def next_activity(db: Session, child: LearningChild, *, ignore_sitting: bool = False) -> LearningPackage | None:
     """The first offer that fits this sitting, or the parent's pick if that is one of them."""
     current = plan(db, child)
-    fitting = [o.package for o in current.offers if ignore_sitting or _fits(current, o.package)]
-    picked = [p for p in fitting if p.code == child.next_code]
-    return next(iter(picked or fitting), None)
+    fitting = [o for o in current.offers if ignore_sitting or _fits(current, o.package)]
+    picked = [o for o in fitting if o.package.code == child.next_code]
+    return next((o.package for o in picked or fitting if picked or not o.later), None)
+
+
+def finished_lessons(db: Session, child: LearningChild) -> list[LearningPackage]:
+    """SES-11: lessons the child has finished and may watch again, the newest first."""
+    return db.query(LearningPackage).join(LearningShown, LearningShown.package_code == LearningPackage.code).join(
+        LearningEvent, LearningEvent.shown_id == LearningShown.id).filter(
+        LearningShown.child_id == child.id, LearningPackage.type == "LESSON", LearningPackage.status == "released",
+        LearningEvent.type == "finish").order_by(LearningShown.id.desc()).all()
 
 
 def _fits(current: Plan, package: LearningPackage) -> bool:
@@ -233,7 +252,8 @@ def view(db: Session, child: LearningChild, code: str) -> dict:
     """Everything the page may contain, and nothing that is not due yet (SES-6)."""
     package, row = _shown(db, child, code)
     events = _events(db, child.id)
-    if row.id not in sitting(events):
+    ended = any(e.shown_id == row.id and e.type == "finish" for e in events)
+    if row.id not in sitting(events) and (package.type != "LESSON" or ended):  # a lesson may stay on screen for long
         raise LookupError("activity is not open")  # looking again later goes through open()
     content = package.content
     if package.type == "LESSON":
@@ -255,11 +275,10 @@ def view(db: Session, child: LearningChild, code: str) -> dict:
 
 def media(db: Session, child: LearningChild, sha256: str) -> bytes:
     """Only media of a released activity this child has been sent."""
-    for (code,) in db.query(LearningShown.package_code).filter(LearningShown.child_id == child.id):
-        try:
-            return packages.servable_media(db, code, sha256)
-        except LookupError:
-            continue
+    for package in db.query(LearningPackage).join(LearningShown, LearningShown.package_code == LearningPackage.code).filter(
+            LearningShown.child_id == child.id, LearningPackage.status == "released").order_by(LearningShown.id.desc()):
+        if sha256 in {item["sha256"] for item in packages.media_items(package.content)}:
+            return packages.servable_media(db, package.code, sha256)
     raise LookupError("media not found")
 
 
@@ -337,13 +356,14 @@ def open_activity(db: Session, child: LearningChild, code: str) -> None:
         db.commit()
         return
     offered = next_activity(db, child)
-    if offered is None or offered.code != code:
+    if (offered is None or offered.code != code) and all(p.code != code for p in finished_lessons(db, child)):
         raise LookupError("activity is not offered")
     if row is None:
         order = None
         if offered.type == "CHECK":
             order = [o["option_id"] for o in offered.content["options"]]
-            secrets.SystemRandom().shuffle(order)
+            if not any(m["kind"] == "audio" for m in offered.content["media"]):  # else the voice reads them in this order (PKG-7)
+                secrets.SystemRandom().shuffle(order)
         row = LearningShown(child_id=child.id, package_code=code, family=offered.family,
                             option_order=order, shown_at=clock.now())
         db.add(row)
