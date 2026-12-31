@@ -5,7 +5,6 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    {% if busy and not error %}<meta http-equiv="refresh" content="5;url=/api/learning/lessons/{{ skill }}">{% endif %}
     <title>{{ name }} — Lessons</title>
     <link rel="stylesheet" href="/static/main.css">
 </head>
@@ -21,6 +20,10 @@
 
     {% if busy %}
     <p role="status" class="notice notice--warn">{{ lesson.step }}… This page shows the lesson when it is done. It takes some minutes, up to an hour with a slow AI model. You can close this page and come back.</p>
+    {# No auto-refresh: this page used to reload itself every 5 seconds, which throws away focus and
+       restarts a screen reader from the top for as long as an hour (WCAG 2.2.1 / F41). The person
+       asks for the new state instead. #}
+    <p><a href="/api/learning/lessons/{{ skill }}">Check for the lesson now</a></p>
     {% if waits_long %}<p class="notice notice--bad">Nothing has started yet. Check that all containers run: docker compose up -d</p>{% endif %}
     {% if error %}<p><a href="/api/learning/lessons/{{ skill }}">Follow the lesson</a></p>{% endif %}
     {% elif lesson and in_use == lesson.more|default(false, true) and (stuck or lesson.status == "failed") %}
@@ -36,7 +39,7 @@
     {% for p, given in items %}
     {% if p.type == "CHECK" %}<h2 style="font-size:1rem;margin:18px 0 6px;">{{ {"ACQUIRE": "Practice", "TRANSFER": "Using it in a new way", "DELAYED": "Remembering it later"}[p.role] }}</h2>{% endif %}
     {{ show.content(p.content, src) }}
-    {% if given.ai_failed %}<p role="note" class="{{ 'warn' if 'ai_check' in given else 'bad' }}">{{ "An earlier AI check did not pass this" if "ai_check" in given else "The AI check did not pass this" }}: {{ given.ai_failed.reply }}</p>{% endif %}
+    {% if given.ai_failed %}<p role="note" class="notice notice--{{ 'warn' if 'ai_check' in given else 'bad' }}">{{ "An earlier AI check did not pass this" if "ai_check" in given else "The AI check did not pass this" }}: {{ given.ai_failed.reply }}</p>{% endif %}
     {% if given.ai_check and given.ai_check.reply %}<p role="note" class="notice notice--warn">The AI check asks you to look at this: {{ given.ai_check.reply }}</p>{% endif %}
     {% if not given.ai_check and not given.ai_failed and not given.educator and not given.elder %}<p role="note" class="notice notice--warn">Nobody has checked this yet.</p>{% endif %}
     {% if p.status == "released" %}<p class="form-hint">In use. <a href="/api/learning/packages/{{ p.code }}">Stop using it</a></p>

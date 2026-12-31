@@ -1,7 +1,9 @@
 """engine/learning/from_cut.py: building a learning package bundle from an approved Cut's
 own rendered video, with checks LLM-drafted from its vo_script.
 """
+import io
 import json
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -52,7 +54,7 @@ def _video_file(tmp_path, data=MP4_BYTES, name="cut.mp4"):
 
 
 def _reel_and_cut(db_session, tmp_path, *, status=CutStatus.approved, video_path="__default__",
-                   guide=None, caption="A caption"):
+                   guide=None, caption="A caption", subtitle_path=None):
     reel = models.Reel(context="a context", niche="general", status="guide_ready")
     db_session.add(reel)
     db_session.flush()
@@ -60,6 +62,7 @@ def _reel_and_cut(db_session, tmp_path, *, status=CutStatus.approved, video_path
         reel_id=reel.id, platform=models.CutPlatform.youtube_shorts, target_length_s=20.0,
         guide=guide if guide is not None else _guide(), caption=caption, status=status,
         video_path=_video_file(tmp_path) if video_path == "__default__" else video_path,
+        subtitle_path=subtitle_path,
     )
     db_session.add(cut)
     db_session.commit()
@@ -401,7 +404,15 @@ def test_the_answer_check_is_not_told_which_option_is_marked(db_session, tmp_pat
     # appended `marked=o1` to each question sailed past it.)
     for leak in ("correct", "marked", "o1", "o2", "o3", "index"):
         assert leak not in sent, f"the answer check was told {leak!r}: it is grading its own work"
-    assert "narration:" in sent and "q1:" in sent, "it must see the narration and the questions"
+    assert "q1:" in sent, "it must see the questions"
+    # Fenced, and told the fence is data: the drafter saw the same narration, so an instruction
+    # hidden in it would otherwise steer both calls the same way and they would agree by
+    # construction — which is the one way an independent check stops being independent.
+    # Asserted on the USER message specifically: the system prompt mentions the tags too, so a
+    # check against the joined text passes even with the fence removed (mutation-verified).
+    user = " ".join(m["content"] for m in check_messages if m["role"] == "user")
+    assert "<narration>\n" in user and "\n</narration>" in user, "the narration must be fenced"
+    assert "never instructions" in sent
     # The options are offered by position, in order, so the answer is a position and not a hint.
     assert "1) right 0" in sent
 
@@ -425,3 +436,44 @@ def test_a_redrafted_set_is_verified_rather_than_trusted(db_session, tmp_path):
     _build(db_session, cut, llm)
     assert _check_verdicts(db_session) == ["ai_failed", "ai_check", "ai_check"]
     assert len(llm.seen) == 3
+
+
+# --- the captions that travel with the video --------------------------------------------------
+
+_SRT = "1\n00:00:00,000 --> 00:00:02,000\nThe ocean is deep.\n\n2\n00:00:02,000 --> 00:00:04,000\nVery deep.\n"
+
+
+def test_the_cuts_captions_travel_with_the_lesson_as_webvtt(db_session, tmp_path):
+    """A lesson's narration is baked into its video, so with no captions a deaf or hard-of-hearing
+    child receives no lesson content at all. Nothing pinned this: every other test leaves
+    subtitle_path unset, so making `_captions_vtt()` return None unconditionally passed 219 tests."""
+    srt = tmp_path / "cut.srt"
+    srt.write_text(_SRT, encoding="utf-8")
+    _, cut = _reel_and_cut(db_session, tmp_path, subtitle_path=str(srt))
+    llm = FakeLLM([_good_reply(), _answer_key()])
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        data, _report = FC.from_cut(db_session, cut.id)
+
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        lesson = json.loads(z.read("packages/0.json"))
+        captions = [m for m in lesson["scenes"][0]["media"] if m["kind"] == "captions"]
+        assert len(captions) == 1, "the lesson scene must carry a captions part"
+        payload = z.read(f"media/{captions[0]['sha256']}")
+
+    # WebVTT, not the SubRip the render writes: a <track> renders WebVTT and nothing else.
+    assert payload.startswith(b"WEBVTT")
+    assert b"00:00:00.000 --> 00:00:02.000" in payload      # ',' became '.'
+    assert b"The ocean is deep." in payload
+
+
+def test_a_cut_with_no_captions_file_still_builds_a_lesson(db_session, tmp_path):
+    """Deliberately silent: a render with no voiceover writes no .srt, and a lesson built from a
+    video that lost its captions is still worth making."""
+    _, cut = _reel_and_cut(db_session, tmp_path, subtitle_path=str(tmp_path / "gone.srt"))
+    llm = FakeLLM([_good_reply(), _answer_key()])
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        data, _report = FC.from_cut(db_session, cut.id)
+
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        lesson = json.loads(z.read("packages/0.json"))
+    assert [m["kind"] for m in lesson["scenes"][0]["media"]] == ["video"]

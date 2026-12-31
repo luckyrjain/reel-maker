@@ -985,7 +985,7 @@ raw `compute_pins_fingerprint()`.
 ## UI review — every page, five personas (done)
 
 The first review pass aimed at the interface rather than the code. Five reviewers
-read all 29 templates and both stylesheets in parallel — usability, WCAG 2.2 AA
+read all 28 templates (20 operator, 8 child) and both stylesheets in parallel — usability, WCAG 2.2 AA
 (with measured contrast ratios and target sizes), visual craft, the child's
 experience judged as a seven-year-old on a tablet, and copy/IA. Every structural
 claim was verified against the code before being acted on; several did not

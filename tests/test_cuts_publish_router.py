@@ -1072,3 +1072,27 @@ def test_copy_guide_reaches_an_editable_sibling(client):
         assert b.caption == a.caption and b.hashtags == []
     finally:
         db.close()
+
+
+def test_editing_a_failed_cut_withdraws_its_approval(client):
+    """The hole this closes: a publish that fails AFTER approval leaves `approved_at` set and the cut
+    in `failed`, where editing is allowed. `caption` and `hashtags` are their own columns, so
+    `rendered_guide_fingerprint` does not cover them and `assert_video_matches_guide` never fires —
+    so editing a caption and clicking Retry publish posted text nobody had approved."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=True)
+
+    resp = client.patch(f"/api/cuts/{cut_id}", data={"caption": "a caption nobody approved"})
+    assert resp.status_code == 200
+
+    db = client._session_factory()
+    try:
+        cut = db.get(models.Cut, cut_id)
+        assert cut.caption == "a caption nobody approved"
+        assert cut.approved_at is None, "an edit must withdraw the approval it invalidates"
+    finally:
+        db.close()
+
+    # And the gate really refuses, rather than the column merely being cleared.
+    refused = client.post(f"/api/cuts/{cut_id}/publish", headers=_HX)
+    assert refused.status_code == 409
+    assert "has not been approved" in refused.json()["detail"]

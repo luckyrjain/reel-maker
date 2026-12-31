@@ -128,6 +128,17 @@ def test_the_checker_sees_a_learning_import_in_any_form(tmp_path, snippet, allow
     assert bool(hits) is (not allowed), f"{snippet!r} -> {hits}"
 
 
+def test_every_named_reel_side_path_actually_exists():
+    """`_python_files` filters by `.exists()`, so a renamed or typo'd entry silently resolves to
+    nothing and the guard stops covering that module without failing. Mutation-verified: typoing two
+    entries left all 15 tests passing while `cuts.py` and `cut_media.py` went unchecked."""
+    missing = [rel for rel in REEL_SIDE if not (REPO / rel).exists()]
+    assert missing == [], f"REEL_SIDE names paths that do not exist: {missing}"
+    # A whole root emptying (a package renamed) would pass the check above, since the directory
+    # itself still exists. A floor on the resolved count catches that too.
+    assert len(_python_files(*REEL_SIDE)) >= 40
+
+
 def test_the_child_app_is_covered_by_its_own_stricter_check():
     """Not a duplicate: `tests/test_child_app.py` asserts on the modules the child app actually LOADS
     in a fresh subprocess, which catches a transitive import these static rules cannot see. This one

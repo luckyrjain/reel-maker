@@ -49,7 +49,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5942 tests across 104 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5950 tests across 104 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below.
                                              # ~124 learning tests (test_learning_make/_studio/_suggestions,
@@ -89,7 +89,7 @@ The pipeline: context entry → guide generation (LLM or script parser + enrichm
 
    With `generation_path == "structured"` ("I wrote a script", `_GenerationContext.own_script`) the operator's words are used as they are: no context enrichment, no added sentence or conflict beat, no fallback to the standard path (the score is only advice), and a text without labels is split by paragraphs or sentences. Only auto-detected scripts can be replaced; the reel page then says so.
 
-2. **Standard LLM path** (2–5 min) — full `MasterGuide` JSON generated from `prompt.py`. Up to 3 retries with **closed-loop feedback**: failed-guide issues from `score_guide()` + `judge_guide()` are appended as a second user message in the next attempt so the LLM knows what to fix. Best-of-3 is accepted if no attempt clears the 80/100 threshold.
+2. **Standard LLM path** (2–5 min) — full `MasterGuide` JSON generated from `prompt.py`. Up to 3 retries with **closed-loop feedback**: failed-guide issues from `score_guide()` + `judge()` are appended as a second user message in the next attempt so the LLM knows what to fix. Best-of-3 is accepted if no attempt clears the 80/100 threshold.
 
 The generation path is explicitly selectable via the form's "How the script is written" dropdown (`auto` / `structured` / `standard`; the form field is still named `generation_path`). The choice is stored in `job.meta["generation_path"]` when the job is created, and read by the task. `job.meta["path"]` records which path was actually taken, and `job.meta["stub_count"]` the number of parsed beats.
 
@@ -97,7 +97,7 @@ In both paths, `postprocess.py` strips section-label prefixes from `vo_script` a
 
 **Two-tier quality evaluation:**
 - `score_guide()` — deterministic 17-axis rule scorer (retention architecture, narrative quality, context coverage, insight density, visual alignment, clip availability, editability, emotional impact+distribution, audio delivery+sentence length, visual variety, duration fit, caption/hashtag, CTA quality, conversational tone, hook-CTA throughline, per-beat specificity, repetition)
-- `judge_guide()` — LLM semantic judge via enrichment provider (factual accuracy, expertise depth, natural speech, hallucination risk, shareability) — only called when rule score ≥ 55.
+- `judge() -> Judgement` — LLM semantic judge via enrichment provider (factual accuracy, expertise depth, natural speech, hallucination risk, shareability) — only called when rule score ≥ 55.
 - `combined = int(rule * 0.4 + llm * 0.6)` — threshold **80 for NVIDIA generation, 65 for local Ollama** (`QUALITY_THRESHOLD_LOCAL`). Best-of-3 accepted below threshold.
 - `job.meta["quality_score"]` stores the combined score on success. `job.error` is `None` on success, set to exception message on failure only.
 - Feedback passed to LLM retries strips `"Score breakdown — ..."` lines — the LLM doesn't understand internal axis notation.
@@ -186,7 +186,10 @@ api/
   state.py            REEL_TRANSITIONS, CUT_TRANSITIONS, transition(); JOB_IN_FLIGHT — the owner state each
                       job type rolls back to `failed` (explicit: guide_ready/in_review are deliberately absent)
   routers/
-    reels.py          POST /api/reels (accepts generation_path + platforms), GET /api/reels (list),
+    reels.py          POST /api/reels (accepts generation_path + platforms), GET /api/reels (list,
+                      with a `status` filter that drops an unknown value rather than 422ing),
+                      POST /api/reels/{id}/regenerate (retry a failed reel in place, with the
+                      generation_path the original run asked for), active_job_for_reel(),
                       GET /api/reels/{id} (pipeline cost/latency/quality panel), POST /api/reels/estimate;
                       _pipeline_summary()'s total_cost/total_latency_ms sums exclude stages in
                       _EXCLUDED_FROM_TOTALS (currently {"instagram_metrics"} — Phase 7g) so a stage that
@@ -207,8 +210,12 @@ api/
                       recently failed enrich/generate Job for a "failed" reel, not type-filtered
                       (a reel can fail either stage) — see Key conventions
     jobs.py           GET /api/jobs/{id} (JSON only: id, status, progress, error — the one JSON endpoint; the HTML job fragments come from elsewhere: `active-job-fragment` in reels.py, `render-status`/`publish-status` in cuts.py)
-    cuts.py           POST /render, PATCH, POST /approve, POST /publish, render-status,
-                      publish-status, POST /thumbnail (choose a candidate), POST /hook-variant
+    cuts.py           POST /render, PATCH, POST /approve, POST /unapprove (back to in_review,
+                      refused once anything is posted), POST /publish, render-status,
+                      publish-status, GET /card (the whole card, for the render and publish
+                      fragments to pull down when they finish), POST /copy-guide (this version's
+                      script/caption/hashtags onto the reel's still-editable siblings),
+                      POST /thumbnail (choose a candidate), POST /hook-variant
                       (swap the hook beat's vo_script). The 3 GET file-streaming routes
                       (video/subtitles/thumbnail) and _resolve_within_video_store() moved to
                       cut_media.py (Phase 7t, candidate 2 of the improve-codebase-architecture
@@ -673,7 +680,7 @@ engine/
                       unconditionally football vocabulary with no niche gate at all, unlike the axes below
                       that swap in a _UNIVERSAL regex; see docs/evaluation.md and
                       docs/specs/2026-09-score-guide-decomposition-module-design.md
-    llm_judge.py      judge_guide() — LLM semantic judge; 5 dims × 0–20 = 100 pts
+    llm_judge.py      judge() -> Judgement — LLM semantic judge; 5 dims × 0–20 = 100 pts
     postprocess.py    clean_guide() — strips label prefixes; derives up to 5 on_screen_text segments
                       via script_parser.derive_on_screen() (own copy removed, see Key conventions)
     guide_edit.py     Operator-driven edits to an already-generated guide (the PATCH beat-edit form,
@@ -874,8 +881,8 @@ engine/
                       file (tts.py makes a voice file without them again, and falls back to it if the service is
                       down); else Whisper's words; else shared by length. Lines the operator wrote are shown as
                       written, by the older timing. The same cues feed the .srt. All times beat-relative.
-    srt.py            write_srt(cues, path) -> Path | None, and srt_to_vtt(text) -> str (the one
-                      in-browser consumer converts: a <track> and the child's lesson player both
+    srt.py            write_srt(cues, path) -> Path | None, and srt_to_vtt(text) -> str (the two
+                      in-browser consumers convert: a <track> and the child's lesson player both
                       need WebVTT, while the render writes .srt). (Phase 5d, new module) — pure
                       list[CaptionSegment] -> .srt formatter (sequential numbering, HH:MM:SS,mmm
                       timestamps), no ffmpeg/network; None (writes nothing) for empty cues, same
@@ -2201,7 +2208,7 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 - **Wikipedia licensing**: always check `asset.safe_to_publish` before publishing. Wikipedia images are often CC-BY-SA (requires attribution) or non-free. Pexels assets hardcode `safe_to_publish=True`.
 - **TTS caching**: `EdgeTTSProvider.synthesize(text, rate="+0%")` is idempotent. Cache key includes voice + rate + normalized text. `synth_to_budget()` may produce a second file at an adjusted rate. Clearing `ASSET_STORE_DIR/tts/` forces re-synthesis.
 - **Observability**: wrap slow/paid call sites with `record_stage(db, reel_id, "stage_name")`. The context manager writes a `StageEvent` row on exit (success or failure). Do not instrument trivial DB operations. An LLM stage goes through `engine/generation/metered_llm.py::metered_call()` instead (Phase 8l): it opens `record_stage` itself and fills the label, model, tokens, cost and call counts, so a new LLM stage never writes that bookkeeping by hand and never works out a billing label from settings.
-- **LLM helpers re-raise Celery's soft time limit** (Phase 8l): `SoftTimeLimitExceeded` is an `Exception` subclass, so an LLM helper that degrades with `except Exception` must put `except SoftTimeLimitExceeded: raise` before it (`_enrich_batch`, `_make_conflict_stub`, `judge_guide`, `generate_hook_variants`, `llm_enrich`, `_generate_caption_hashtags` all do; `tests/test_llm_helpers_soft_limit.py` has one test per clause for the first five, `tests/test_generate_task.py` covers `_generate_caption_hashtags`). The visuals stage's reply parsing re-raises it too (`tests/test_metered_call_sites.py`). `metered_call` also raises it again if a helper swallowed one that a call raised or that the Meter's usage accounting raised, as a best-effort second line (a limit landing elsewhere in the Meter is not stored), so the clauses above are what the rule rests on.
+- **LLM helpers re-raise Celery's soft time limit** (Phase 8l): `SoftTimeLimitExceeded` is an `Exception` subclass, so an LLM helper that degrades with `except Exception` must put `except SoftTimeLimitExceeded: raise` before it (`_enrich_batch`, `_make_conflict_stub`, `judge`, `generate_hook_variants`, `llm_enrich`, `_generate_caption_hashtags` all do; `tests/test_llm_helpers_soft_limit.py` has one test per clause for the first five, `tests/test_generate_task.py` covers `_generate_caption_hashtags`). The visuals stage's reply parsing re-raises it too (`tests/test_metered_call_sites.py`). `metered_call` also raises it again if a helper swallowed one that a call raised or that the Meter's usage accounting raised, as a best-effort second line (a limit landing elsewhere in the Meter is not stored), so the clauses above are what the rule rests on.
 - **`heartbeat()` and `job_task` live in `worker/tasks/common.py`** — never redefine either per task file. Three `heartbeat()` copies previously drifted apart, and the guard/retry/failure stanza was later copied four times; the reaper depends on all tasks writing `heartbeat_at` the same way.
 - **Never skip the state machine**: use `transition(obj, new_status, MAP)` for all status changes.
 - **Beat types are coerced**: `guide_schema.py` maps unknown strings ("closing", "outro", "tactical_analysis") to "cta" or "body". Safe to add new aliases.
@@ -2276,16 +2283,20 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
   `factual_accuracy` and `hallucination_risk`, 12/20 each). Everything else the quality system
   produces is weighted, so an engaging-but-wrong guide could outscore a dull-but-correct one and
   best-of-N would ship the least-bad of three refusals. `judge()` returns a `Judgement` carrying the
-  per-dimension scores (`judge_guide()` is the (score, issues) view for callers that do not gate);
+  per-dimension scores (`Judgement.score`/`.issues` is the plain view; there is no separate non-gating helper);
   `_combined_score()` returns `(score, issues, floor_failures)` and the retry loop refuses a
   floor-failing candidate OUTRIGHT — it is not eligible for best-of-N, and three such attempts raise
-  rather than accepting the highest-scoring one. A structured-path floor failure falls through to the
-  standard path like a low score. **Fails open when the judge did not run**: a neutral-50 fallback has
+  rather than accepting the highest-scoring one. A floor failure on an AUTO-DETECTED structured guide
+  falls through to the standard path like a low score. The explicitly chosen "I wrote a script" path
+  (`_GenerationContext.own_script`, i.e. `generation_path == "structured"`) is EXEMPT: there is nothing
+  to choose between, the standard path would replace the person's own words, and judging the script
+  against the context largely compares it to itself — so the verdict is recorded as
+  `job.meta["own_script_floor_failures"]` and the guide is accepted. See docs/evaluation.md. **Fails open when the judge did not run**: a neutral-50 fallback has
   no dimensions, no dimensions means no floor was measured, and refusing every guide during a provider
   outage would be worse than the thing being guarded against. Only those two dimensions, because they
   are the two already scored against the SOURCE — a floor on an uncalibrated dimension rejects good
   content at a rate nobody can predict. A test that stubs `_combined_score` must return a 3-tuple, and
-  one that patches the judge must patch `judge` (not `judge_guide`) with a `Judgement`.
+  one that patches the judge must patch `judge` (not `judge`) with a `Judgement`.
 - **Nothing is published unapproved, and `status` cannot carry that on its own.** `Cut.approved_at`
   (migration `0023`) is written by exactly one place (`approve_cut`), cleared by anything that sends
   the cut back toward editing (`unapprove_cut`, and `trigger_render` — a re-render replaces the very
@@ -2325,8 +2336,11 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
   narration, not narration.
 - **The child's `GET /media/{sha256}` answers one byte range.** A lesson IS a video, and Safari asks
   for a range up front and gives up on a 200 carrying the whole file. Anything a media element would
-  not send (several ranges, a non-bytes unit, a start past the end, nonsense) is answered whole rather
-  than with a 416 — a child losing their lesson to a header they did not send is the worse outcome.
+  not send (several ranges, a non-bytes unit, a reversed range, nonsense, or anything alongside an
+  If-Range it cannot check) is answered whole rather than with a 416 — a child losing their lesson to
+  a header they did not send is the worse outcome. A range whose START is past the end is the one
+  case that does get a 416 (`Content-Range: bytes */len`): the whole file there would have a player
+  believe it received the part it asked for.
 - **An emptied field is an edit.** `api/routers/cuts.py::update_cut` tests MEMBERSHIP (`if "caption" in
   form`) for `caption`, `hashtags_raw` and `visual_direction`, not truthiness. The old truthiness guard
   read an emptied textarea as "not submitted", so deleting a bad caption returned a 200 and a card

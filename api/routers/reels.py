@@ -24,6 +24,7 @@ _CURATED_TTS_VOICE_NAMES = {v for v, _ in CURATED_EDGE_VOICES}
 _CURATED_TEXT_COLOR_NAMES = {c for c, _ in CURATED_TEXT_COLORS}
 # The three options of the create-reel form. voiceover_mode is interpolated into every standard-path
 # prompt ("VOICEOVER MODE: ..."), so it is an allowlist, not free text.
+_GENERATION_PATHS = ("auto", "structured", "standard")
 _VOICEOVER_MODES = ("voiceover", "music_only", "silent")
 
 # Stage names excluded from the two headline pipeline-panel sums (total_cost,
@@ -67,6 +68,12 @@ def create_reel(
     # channel, tag characters or not), and the code downstream only knows these three values.
     if voiceover_mode not in _VOICEOVER_MODES:
         voiceover_mode = "voiceover"
+    # Same policy once more, and this is the field with the most behind it: "structured" is what sets
+    # `own_script`, which skips the quality-threshold fallback AND turns the non-waivable judge floors
+    # into advice (worker/tasks/generate.py). It was the only field here that gated a safety check and
+    # the only one with no allowlist; an unrecognized value used to be stored verbatim in job.meta.
+    if generation_path not in _GENERATION_PATHS:
+        generation_path = "auto"
 
     # Invisible Unicode tag characters (engine/hidden_text.py) are readable by the LLM that receives
     # the context and niche in nearly every prompt, so they never reach the table: this is the one

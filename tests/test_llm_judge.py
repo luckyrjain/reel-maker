@@ -88,7 +88,10 @@ class _Scripted:
 def test_a_passing_guide_has_no_floor_failures():
     result = judge("Argentina squad review.", _guide(), _Scripted(_reply()))
     assert result.floor_failures() == []
-    assert result.dimensions == {d: 20 for d in result.dimensions}
+    assert result.dimensions == {       # the literal: a self-derived comprehension passes against {}
+        "factual_accuracy": 20, "expertise_depth": 20, "natural_speech": 20,
+        "hallucination_risk": 20, "shareability": 20,
+    }
 
 
 @pytest.mark.parametrize("dimension", ["factual_accuracy", "hallucination_risk"])

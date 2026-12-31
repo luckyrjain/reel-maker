@@ -72,7 +72,9 @@ def stream_captions_vtt(cut_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Subtitles not found")
     resolved = _resolve_within_video_store(cut.subtitle_path)
     return Response(
-        srt_to_vtt(resolved.read_text(encoding="utf-8")),
+        # errors="replace": a stray byte in a .srt must not 500 the review page. Same posture as
+        # srt_to_vtt itself — captions that are wrong beat no captions.
+        srt_to_vtt(resolved.read_text(encoding="utf-8", errors="replace")),
         media_type="text/vtt; charset=utf-8",
     )
 

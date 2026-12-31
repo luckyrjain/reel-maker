@@ -51,7 +51,7 @@ def srt_to_vtt(srt_text: str) -> str:
 
     A `<track>` element renders WebVTT and nothing else — a browser handed SubRip shows no captions
     at all, silently. The render writes `.srt` (which is what every editor and both publish targets
-    want, and what the operator downloads), so the one in-browser consumer converts.
+    want, and what the operator downloads), so the two in-browser consumers convert.
 
     The two formats differ in exactly three ways that matter here: the `WEBVTT` header, `,` rather
     than `.` as the decimal separator in a timestamp, and cue numbers being optional. Anything this

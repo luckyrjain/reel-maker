@@ -18,7 +18,7 @@ means an engaging-but-wrong script can outscore a dull-but-correct one and best-
 least-bad of three attempts that all failed — so "the operator should notice" was the only thing
 standing between a confidently wrong guide and a platform. `floor_failures()` reports the dimensions
 that fell below their floor; the caller refuses the guide outright rather than scoring it lower.
-See docs/product.md ("Which safety and quality failures are non-waivable").
+See docs/product.md ("Factual accuracy and groundedness are floors, not weights").
 """
 
 import json

@@ -57,7 +57,7 @@
     ></video>
     <p style="font-size:0.8rem;color:#6b7280;margin-top:6px;">
         {{ "%.1f"|format(cut.duration_s or 0) }}s ·
-        <a href="/api/cuts/{{ cut.id }}/video" download style="color:#6366f1;">Download MP4</a>
+        <a href="/api/cuts/{{ cut.id }}/video" download style="color:var(--accent-ink);">Download MP4</a>
     </p>
     <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
         <button class="btn-render"

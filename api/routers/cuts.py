@@ -196,6 +196,14 @@ async def update_cut(cut_id: int, request: Request, db: Session = Depends(get_db
     if cut.status.value not in ("draft", "in_review", "failed") or cut.platform_post_id:
         raise HTTPException(status_code=409, detail="Can only edit cuts with status 'draft', 'in_review' or 'failed'")
 
+    # An edit is a new version, so the approval was for the old one. `failed` is the status that
+    # makes this load-bearing: a publish that failed AFTER approval leaves `approved_at` set, and
+    # editing is allowed there — but `caption` and `hashtags` are their own columns, so
+    # `rendered_guide_fingerprint` does not cover them and `assert_video_matches_guide` never fires.
+    # Without this line, editing a caption on such a cut and clicking Retry publish posts text
+    # nobody approved. Harmless in `draft`/`in_review`, where it is already None.
+    cut.approved_at = None
+
     # Membership, not truthiness: `if form.get("caption", "").strip()` treated an emptied textarea as
     # "not submitted", so deleting a bad caption returned a 200 and a card showing the old caption
     # back — indistinguishable from the app overwriting the edit. vo_script and on_screen_text below
@@ -299,6 +307,10 @@ def copy_guide_to_siblings(cut_id: int, request: Request, db: Session = Depends(
     siblings = (
         db.query(models.Cut)
         .filter(models.Cut.reel_id == cut.reel_id, models.Cut.id != cut.id)
+        # Sorted, like packages.record_ai_check's codes: this is the only site here that locks more
+        # than one row, so three concurrent copy-guide requests on one reel could otherwise form a
+        # lock cycle and Postgres would abort one with an unhandled 500.
+        .order_by(models.Cut.id)
         .with_for_update()
         .all()
     )

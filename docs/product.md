@@ -43,8 +43,9 @@ Concretely, as enforced by `tests/test_product_boundary.py`:
 - **Four named modules cross the other way**, listed as `BRIDGES` in
   `tests/test_product_boundary.py`: `from_cut.py` (an approved Cut becomes a lesson),
   `make_lesson.py` (a typed topic becomes one), `lesson_video.py` (its narration and captions) and
-  `studio.py` (plans a course through the same provider). Every one of them exists to BUILD A VIDEO,
-  which is the one thing the learning platform genuinely cannot do by itself. Each is separately
+  `studio.py` (plans a course through the same provider). Three of them exist to BUILD A VIDEO, which
+  is the one thing the learning platform genuinely cannot do by itself; `studio.py` crosses only for
+  the LLM provider it drafts through. Each is separately
   tested for still crossing, so the list cannot quietly overstate the rule. Everything else in the
   platform gets what it needs from `packages.py` / `play.py` / `children.py`, so the platform's own
   surface can be described without reference to video rendering.
@@ -102,7 +103,12 @@ against the source. Below a floor, the guide is refused whatever its total.
   naming the dimension and the attempt, rather than the highest-scoring refusal.
 - A floor-failing candidate is not eligible for best-of-N at all. Best-of-N exists so a near-miss is
   not wasted; a refused guide is not a near-miss.
-- On the structured path, a floor failure falls through to the standard path, the same as a low score.
+- On an AUTO-DETECTED structured guide, a floor failure falls through to the standard path, the same
+  as a low score. The explicitly chosen "I wrote a script" path is EXEMPT and the guide is accepted
+  with the verdict recorded as `job.meta["own_script_floor_failures"]` — the floors exist to stop a
+  wrong guide WINNING against alternatives, and there are none here; falling through would replace
+  the person's own words, which is the one thing that path exists to prevent. See
+  `docs/evaluation.md`.
 - The judge's per-dimension scores are persisted on its `StageEvent`, so a refusal can be explained
   after the fact.
 

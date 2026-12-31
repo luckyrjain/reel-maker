@@ -126,7 +126,10 @@
 
   {# Each platform has its own copy of the script, so one typo used to be two or three identical
      edits by hand — and fixing only the first shipped platforms that disagree. #}
-  {% if sibling_count %}
+  {# `reviewing`, like the hook variants above: copy-guide is refused outside in_review, and every
+     cut is `draft` WITH a guide straight after generation — so this button was live on the first
+     screen the operator sees, where htmx does not swap the 409 and the click does nothing. #}
+  {% if sibling_count and reviewing %}
   <p class="field-hint" style="margin-top:10px;">
     This reel has {{ sibling_count + 1 }} versions, each with its own copy of the script — edits here
     apply to this one only.
@@ -194,9 +197,9 @@
     {% endif %}</video>
     <p style="font-size:0.8rem;color:#6b7280;margin-top:6px;">
       {{ "%.1f" | format(cut.duration_s or 0) }}s ·
-      <a href="/api/cuts/{{ cut.id }}/video" download style="color:#6366f1;">Download MP4</a>
+      <a href="/api/cuts/{{ cut.id }}/video" download style="color:var(--accent-ink);">Download MP4</a>
       {% if cut.subtitle_path %}
-      · <a href="/api/cuts/{{ cut.id }}/subtitles" download style="color:#6366f1;">Download captions (.srt)</a>
+      · <a href="/api/cuts/{{ cut.id }}/subtitles" download style="color:var(--accent-ink);">Download captions (.srt)</a>
       {% endif %}
     </p>
     {% endif %}

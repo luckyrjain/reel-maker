@@ -35,7 +35,9 @@ CHILD_SKILL_NAMES = {
 # "Same keys, always" was a comment and nothing else. `name_of` indexes these with [], so a seventh
 # skill added above and forgotten here raises KeyError while rendering the CHILD's home page -- the
 # one app with no operator watching it and no JavaScript to fall back on. One line, checked at import.
-assert CHILD_SKILL_NAMES.keys() == SKILL_NAMES.keys(), "every skill needs a word a child can read"
+if CHILD_SKILL_NAMES.keys() != SKILL_NAMES.keys():   # a raise, not an assert: python -O strips those
+    raise RuntimeError(f"every skill needs a word a child can read, missing: "
+                       f"{sorted(SKILL_NAMES.keys() ^ CHILD_SKILL_NAMES.keys())}")
 ROLE_NAMES = {"ACQUIRE": "practice", "TRANSFER": "using it in a new way", "DELAYED": "remembering it later"}
 SITTING_GAP = timedelta(minutes=30)
 MAX_LESSONS, MAX_CHECKS = 1, 3       # per sitting (SES-2)

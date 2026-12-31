@@ -551,6 +551,7 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
     feedback: list[str] = list(ctx.active_notes)
     best_guide: MasterGuide | None = None
     best_score = 0
+    best_was_judged = True
     all_floor_failures: list[tuple[int, list[str]]] = []
     last_exc: Exception | None = None
     last_score = 0
@@ -602,6 +603,11 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
         )
         if floor_failures:
             all_floor_failures.append((attempt + 1, floor_failures))
+        # An empty `floor_failures` means one of two different things: measured and clean, or never
+        # measured, because `_combined_score` returns early below `_JUDGE_RULE_MIN` and the judge is
+        # the only thing that scores the floored dimensions. Carried separately so an unjudged
+        # candidate cannot read as a clean one.
+        judged = rule_s >= _JUDGE_RULE_MIN
 
         if last_score >= ctx.quality_threshold and not floor_failures:
             guide = candidate
@@ -613,18 +619,25 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
         if last_score > best_score and not floor_failures:
             best_score = last_score
             best_guide = candidate
+            best_was_judged = judged
 
         feedback = ctx.active_notes + [i for i in last_issues if not i.startswith("Score breakdown")]
         last_exc = None
 
-    # Accept best-of-N rather than failing when nothing clears the threshold
+    # Accept best-of-N rather than failing when nothing clears the threshold.
     if guide is None and best_guide is not None:
         guide = best_guide
         last_score = best_score
+        if not best_was_judged:
+            # Accepted WITHOUT the floors ever being measured: every attempt scored below
+            # `_JUDGE_RULE_MIN`, so the judge was never asked and the floored dimensions were never
+            # checked. Deliberately not a refusal — a weak guide is editable and a person approves
+            # every cut before anything publishes — but it must not be recorded as having passed.
+            ctx.job.meta = {**(ctx.job.meta or {}), "floors_unmeasured": True}
 
     # Every attempt refused by a floor: fail with the reason, rather than shipping the least-bad of
     # three guides that were each refused. This is the one failure mode best-of-N must not paper
-    # over — see docs/product.md ("Which safety and quality failures are non-waivable").
+    # over — see docs/product.md ("Factual accuracy and groundedness are floors, not weights").
     if guide is None and all_floor_failures:
         detail = "; ".join(
             f"attempt {n}: {', '.join(reasons)}" for n, reasons in all_floor_failures

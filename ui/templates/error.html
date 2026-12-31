@@ -11,7 +11,11 @@
     {% include "fragments/nav.html" %}
     <h1>{{ heading }}</h1>
     {% if detail %}<p class="notice notice--bad" role="alert">{{ detail }}</p>{% endif %}
-    <p class="form-hint">Nothing was changed. Use the links above, or go back in your browser.</p>
+    {# Deliberately not "nothing was changed": that is false on at least two paths that land here.
+       A refused lesson build has already paid for up to three LLM calls, and a broker failure has
+       already recorded a failed job. What IS true everywhere is that the thing being asked for did
+       not happen. #}
+    <p class="form-hint">This did not go through. Use the links above, or go back in your browser.</p>
 </main>
 </body>
 </html>

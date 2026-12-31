@@ -1182,3 +1182,98 @@ def test_hidden_text_in_a_stored_note_never_reaches_the_generation_prompt():
     assert mock_build_messages.call_args_list[0].kwargs.get("prior_feedback") == ["Real advice."]
     assert job.meta["performance_note_ids"] == [41, 42]
 
+
+
+# ── the floors on the structured path, and the "I wrote a script" carve-out ───
+
+def _structured_floor_patches(stack, scored):
+    """Everything _try_structured_path calls out to, so only its own branching is under test."""
+    for p in (
+        patch("worker.tasks.generate.heartbeat"),
+        patch("worker.tasks.generate._generate_from_structured_script",
+              return_value=MagicMock(niche="football", cuts=[MagicMock(beats=[])])),
+        patch("worker.tasks.generate.clean_guide"),
+        patch("worker.tasks.generate.score_guide", return_value=(100, [])),
+        patch("worker.tasks.generate._combined_score", return_value=scored),
+    ):
+        stack.enter_context(p)
+
+
+def test_a_floor_failure_on_an_auto_detected_structured_guide_falls_through():
+    """The structured path is the DEFAULT for a pasted script, and nothing tested its floor gate:
+    replacing the whole condition with `if False:` left 180 tests passing."""
+    from worker.tasks.generate import _try_structured_path
+
+    floors = ["factual accuracy scored 4/20, below the floor of 12"]
+    ctx = _generation_context(_reel(), MagicMock(), own_script=False)
+    with ExitStack() as stack:
+        _structured_floor_patches(stack, (100, floors, floors))
+        result = _try_structured_path(ctx, stubs=[])
+
+    assert result.guide is None, "a floor failure must not be accepted, whatever it scored"
+    assert ctx.job.meta["structured_fallback"] is True
+    assert ctx.job.meta["structured_floor_failures"] == floors
+
+
+def test_a_floor_failure_on_a_script_the_person_wrote_is_kept_as_advice():
+    """The deliberate carve-out, which had no test in either direction.
+
+    The floors exist to stop a wrong guide WINNING against alternatives. With "I wrote a script"
+    there are none — `generate_guide` raises rather than letting the standard path replace the
+    person's words — so the verdict is recorded and the guide is kept. Falling through here would
+    silently replace what they wrote, which is the one thing that path exists to prevent."""
+    from worker.tasks.generate import _try_structured_path
+
+    floors = ["factual accuracy scored 4/20, below the floor of 12"]
+    ctx = _generation_context(_reel(), MagicMock(), own_script=True)
+    with ExitStack() as stack:
+        _structured_floor_patches(stack, (100, floors, floors))
+        result = _try_structured_path(ctx, stubs=[])
+
+    assert result.guide is not None, "the person's own script must not be thrown away"
+    assert ctx.job.meta["own_script_floor_failures"] == floors
+    assert "structured_fallback" not in ctx.job.meta
+
+
+def test_a_guide_accepted_without_the_judge_ever_running_is_not_recorded_as_clean():
+    """`_combined_score` returns early below `_JUDGE_RULE_MIN` (55) with an EMPTY floor list, because
+    the judge — the only thing that scores the floored dimensions — was never asked. That empty list
+    is indistinguishable from "measured and clean", so a best-of-N guide whose factual accuracy was
+    never checked read as one that had passed.
+
+    Accepting it stays deliberate (a weak guide is editable, and a person approves every cut), but it
+    is now recorded as unmeasured rather than passed."""
+    from worker.tasks.generate import _run_standard_path_attempts
+
+    reel = _reel()
+    llm = MagicMock()
+    llm.complete.return_value = _valid_guide_raw()
+    ctx = _generation_context(reel, MagicMock(), llm=llm)
+    with ExitStack() as stack:
+        # rule 40 < 55: the judge never runs, so _combined_score's real early return fires.
+        for p in (
+            patch("engine.observability.paid_call_count", return_value=0),
+            patch("worker.tasks.generate.score_guide", return_value=(40, ["weak"])),
+            patch("worker.tasks.generate._enrich_standard_path_guide"),
+            patch("worker.tasks.generate.build_messages", return_value=[{"role": "system", "content": "x"}]),
+            patch("worker.tasks.generate._maybe_regenerate_caption_hashtags"),
+        ):
+            stack.enter_context(p)
+        result = _run_standard_path_attempts(ctx, stubs=None)
+
+    assert result.guide is not None, "a weak guide is still accepted and still editable"
+    assert ctx.job.meta["floors_unmeasured"] is True
+
+
+def test_a_judged_guide_accepted_by_best_of_n_is_not_flagged_unmeasured():
+    """The control: above the judge threshold the floors WERE measured and came back clean, so the
+    flag must stay off — otherwise it means nothing."""
+    from worker.tasks.generate import _run_standard_path_attempts
+
+    ctx, _ = _floor_ctx([])
+    with ExitStack() as stack:
+        _floor_patches(stack, (60, [], []))        # judged, clean, below the 65 threshold
+        result = _run_standard_path_attempts(ctx, stubs=None)
+
+    assert result.guide is not None
+    assert "floors_unmeasured" not in (ctx.job.meta or {})
