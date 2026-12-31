@@ -20,7 +20,8 @@ Reel Maker is a local-first, single-operator pipeline that turns a text prompt i
                            │ HTTP
 ┌──────────────────────────▼─────────────────────────────────────────┐
 │                      FastAPI (api/)                                 │
-│  Routers: reels · jobs · cuts · cut_media · credentials · insights   │
+│  Routers: reels · jobs · cuts · cut_media · credentials · insights · │
+│           learning (the parent's pages of the kids learning app)    │
 │  Returns HTML fragments (Jinja2) — only GET /api/jobs/{id} is JSON  │
 └────────────┬────────────────────────┬────────────────────────────────┘
              │ SQLAlchemy             │ Celery .delay()
@@ -31,7 +32,9 @@ Reel Maker is a local-first, single-operator pipeline that turns a text prompt i
 │   assets, cut_assets,  │             │ task execution
 │   jobs, stage_events,  │  ┌──────────▼────────────────────────────────┐
 │   credentials,         │  │   Celery Worker (worker/)                  │
-│   performance_notes    │  │   enrich_context      [generation Q]       │
+│   performance_notes,   │  │   enrich_context      [generation Q]       │
+│   kls_* (learning)     │  │   make_lesson         [learning Q]         │
+│                        │  │   keep_lessons_coming [learning Q, beat]   │
 └────────────────────────┘  │   generate_guide      [generation Q]       │
                              │   render_cut          [rendering Q]        │
                              │   publish_cut         [generation Q]       │
@@ -50,6 +53,8 @@ Reel Maker is a local-first, single-operator pipeline that turns a text prompt i
                                          │  YouTube Data API / Instagram Graph  │
                                          └───────────────────────────────────────┘
 ```
+
+The child's app is a second, separate application and is not in this diagram: see "Kids learning app" below.
 
 ---
 
@@ -103,13 +108,13 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 | File | Responsibility |
 |---|---|
-| `main.py` | FastAPI app factory; mounts static files, Jinja2 templates, all 6 routers; `lifespan` hook runs `validate_configured_models()` at startup (best-effort, never blocks) |
+| `main.py` | FastAPI app factory; mounts static files, Jinja2 templates, all 7 routers; `lifespan` hook runs `validate_configured_models()` at startup (best-effort, never blocks) |
 | `config.py` | `pydantic-settings` `Settings` — LLM/NVIDIA/HuggingFace/Pexels keys, `credentials_key`, OAuth client id/secret pairs, `public_base_url`, `music_library_dir`, `max_paid_llm_calls_per_reel`, `evaluator_axis_weight_multipliers` (dict, the first dict-typed setting) |
 | `crypto.py` | Fernet `seal()`/`open_()` + `Encrypted` SQLAlchemy TypeDecorator for encrypted columns (`Credential.token_blob`/`refresh_token_blob`, both `deferred()` so a stale key fails only where a token is read); fails loud on a removed key (Phase 8a) |
 | `display.py` | `safe_text()` — display-time cleaning of DB free text (controls, lone surrogates, bidi overrides; whitespace controls collapsed, outer whitespace trimmed) for the insights page; stored values are never rewritten (Phase 8b) |
 | `db.py` | SQLAlchemy engine (`pool_pre_ping=True`, `hide_parameters=True`), `SessionLocal`, `get_db()` FastAPI dependency |
 | `enqueue.py` | `enqueue_job(db, job, task, *, what)` — the one router-side add → commit → `task.delay` → unwind-on-failure (`fail_unenqueued` + 503) sequence, used by `create_reel`, `trigger_render`, `trigger_publish` |
-| `models.py` | All ORM models and status enums — `Reel`, `Cut`, `CutMetricSnapshot`, `Asset`, `CutAsset`, `Job`, `StageEvent`, `PerformanceNote`, `Credential` |
+| `models.py` | All ORM models and status enums — `Reel`, `Cut`, `CutMetricSnapshot`, `Asset`, `CutAsset`, `Job`, `StageEvent`, `PerformanceNote`, `Credential`, and the `Learning…` models (tables `kls_*`) |
 | `oauth.py` | Generic OAuth2 authorization-code flow; `YouTubeOAuth`, `InstagramOAuth`; `new_state()`/`consume_state()` (process-local CSRF state); token and discovery calls go through `platform_http` |
 | `platform_http.py` | `get`/`post`/`put` over `httpx` — the one place platform API calls go through (Phase 8i): default timeout 30 s (300 s for the video PUT), `raise_for_status` always, `bearer=` builds `Authorization: Bearer`, an enforced secret-in-URL guard (secret-named query keys, URL userinfo, unparseable URL/params raise `ValueError` before the request), header/bearer/timeout validation, and an allowlisted `server_supplied_url` for the YouTube upload session URL. Imports nothing from `api`/`engine`/`worker` |
 | `schemas.py` | `JobResponse` — the one JSON endpoint's response shape |
@@ -120,12 +125,16 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `routers/cut_media.py` | Video/subtitle/thumbnail file streams (`GET`, raw bytes, no template) + `_resolve_within_video_store()` — split out of `cuts.py` (CAR candidate 2, `improve-codebase-architecture` review) |
 | `routers/credentials.py` | Connect/disconnect UI, OAuth authorize/callback per provider |
 | `routers/insights.py` | Quality↔engagement correlation + top/bottom performers + `PerformanceNote` CRUD |
+| `routers/learning.py` | The parent's pages of the kids learning app: lessons, courses, approvals, children, devices, progress, backups |
+| `auth.py` | `OperatorAuthMiddleware`: the login (`APP_PASSWORD`) in front of every path of this app |
+| `child_app.py` | The child's app, a separate FastAPI process on port 8100 |
+| `learning_media.py` | Sends recordings, pictures and videos of lessons for both apps; answers `Range` requests |
 
 ### `worker/`
 
 | File | Responsibility |
 |---|---|
-| `celery_app.py` | Celery instance; `task_acks_late=True`, `visibility_timeout=7200`, split `generation`/`rendering` queues, beat schedule (`reap_stuck_jobs` every 60 s, `pull_publish_metrics` every 6 h) |
+| `celery_app.py` | Celery instance; `task_acks_late=True`, `visibility_timeout=7200`, split `generation`/`learning`/`rendering` queues, beat schedule (`reap_stuck_jobs` every 60 s, `pull_publish_metrics` every 6 h, `keep_lessons_coming` every 2 min, a learning backup check every hour) |
 | `tasks/common.py` | `job_task()` — the shared Job lifecycle decorator every task body runs under (atomic claim with fencing-token bump, captured once as an immutable `Claim` → heartbeat thread → `prepare` → body → fenced done-stamp → `after_commit`; retry-reset or failure stamp + per-job-type owner rollback on error, every write a compare-and-set); `heartbeat()`, `rollback_owner()`, `should_retry()`/`is_transient_error()` |
 | `tasks/enrich_context.py` | `enrich_context(job_id)` — `evaluate_context()` → `is_structured()` guard → optional `llm_enrich()` → stores `reel.enriched_context` → creates + enqueues the generate job |
 | `tasks/generate.py` | `generate_guide(job_id)` — a short orchestration sequence (Phase 7q decomposition) over `_try_structured_path()` / `_run_standard_path_attempts()` / `_maybe_regenerate_caption_hashtags()` / `_maybe_generate_hook_variants()` / `_persist_guide()`, sharing one `_GenerationContext` dataclass; retries transient failures twice |
@@ -200,55 +209,62 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 ### `tests/`
 
-89 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **4975 tests run by default / 4976 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
+103 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **5871 tests run by default / 5872 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
 
 | File | Tests | File | Tests |
 |---|---|---|---|
-| `test_job_lifecycle.py` | 133 | `test_evaluator.py` | 47 |
-| `test_maintenance.py` | 52 | `test_reels_router.py` | 62 |
-| `test_r3_proposed.py` | 40 | `test_cuts_publish_router.py` | 34 |
-| `test_compositor.py` | 33 | `test_r4_gaps.py` | 30 |
-| `test_generate_task.py` | 30 | `test_common.py` | 18 |
-| `test_audio_text_sync.py` | 16 | `test_guide_edit.py` | 16 |
-| `test_render_task.py` | 20 | `test_tts.py` | 16 |
-| `test_asset_sourcer_cost.py` | 15 | `test_enrichment.py` | 32 |
-| `test_state.py` | 15 | `test_variants_router.py` | 8 |
-| `test_asset_sourcer.py` | 14 | `test_context_enricher.py` | 14 |
-| `test_enrich_context_task.py` | 14 | `test_oauth.py` | 14 |
-| `test_publish_task.py` | 14 | `test_llm_provider.py` | 17 |
-| `test_publish_gate.py` | 13 | `test_correlation.py` | 36 |
-| `test_metrics_fetcher.py` | 12 | `test_script_parser.py` | 11 |
-| `test_metrics_task.py` | 17 | `test_credentials_router.py` | 16 |
-| `test_hook_variants.py` | 9 | `test_insights_router.py` | 48 |
-| `test_youtube_publisher.py` | 9 | `test_attribution.py` | 8 |
-| `test_estimate.py` | 8 | `test_music_source.py` | 8 |
-| `test_srt.py` | 8 | `test_guide_schema.py` | 7 |
-| `test_instagram_publisher.py` | 7 | `test_publish_registry.py` | 7 |
-| `test_tasks_real_db.py` | 7 | `test_wikipedia_image_source.py` | 5 |
-| `test_niche.py` | 22 | `test_cut_media.py` | 14 |
-| `test_names.py` | 109 | `test_visual_fallback.py` | 17 |
-| `test_asset_sourcer_names.py` | 7 | `test_enqueue.py` | 13 |
-| `test_pricing.py` | 4 | `test_config.py` | 2 |
-| `test_proportional_timing.py` | 28 | `test_sourcer_selection.py` | 96 |
-| `test_sourcer_contracts.py` | 124 | `test_sourcer_cache_and_chain.py` | 56 |
-| `test_sourcer_download_guards.py` | 199 | `test_sourcer_ids.py` | 87 |
-| `test_sourcer_watchdog.py` | 53 | `test_sourcer_soft_limit.py` | 18 |
-| `test_sourcer_budgets.py` | 23 | `test_sourcer_sniffing.py` | 110 |
-| `test_sourcer_dns.py` | 25 | `test_sourcer_tmp_files.py` | 11 |
-| `test_sourcer_api_limits.py` | 22 | `test_sourcer_api_streaming.py` | 72 |
-| `test_sourcer_image_check.py` | 178 | `test_sourcer_render_budget.py` | 27 |
-| `test_sourcer_pins_and_music.py` | 38 | `test_crypto.py` | 85 |
-| `test_llm_judge.py` | 3 | `test_main.py` | 3 |
-| `test_observability.py` | 7 | `test_golden_reel.py` | 1 (deselected) |
-| `test_display.py` | 173 | `test_hidden_text.py` | 53 |
-| `test_youtube_token_refresh.py` | 24 | `test_jobs_router.py` | 21 |
-| `test_job_claim.py` | 100 | `test_module_seams.py` | 317 |
-| `test_render_output.py` | 84 | `test_platform_http.py` | 1360 |
-| `test_platform_http_callsites.py` | 77 | `test_reel_performance.py` | 16 |
-| `test_structured_niche.py` | 42 | `test_metered_llm.py` | 121 |
-| `test_llm_stage_events.py` | 24 | `test_llm_billing_label.py` | 79 |
-| `test_llm_helpers_soft_limit.py` | 14 | `test_llm_json_unwrap.py` | 40 |
-| `test_metered_call_sites.py` | 37 | | |
+| `test_platform_http.py` | 1361 | `test_module_seams.py` | 317 |
+| `test_learning_make.py` | 209 | `test_sourcer_download_guards.py` | 199 |
+| `test_sourcer_image_check.py` | 178 | `test_display.py` | 173 |
+| `test_learning_packages.py` | 148 | `test_job_lifecycle.py` | 133 |
+| `test_sourcer_contracts.py` | 124 | `test_metered_llm.py` | 121 |
+| `test_sourcer_sniffing.py` | 110 | `test_names.py` | 109 |
+| `test_job_claim.py` | 100 | `test_learning_more.py` | 99 |
+| `test_sourcer_selection.py` | 96 | `test_sourcer_ids.py` | 87 |
+| `test_own_script.py` | 86 | `test_crypto.py` | 85 |
+| `test_render_output.py` | 84 | `test_learning_studio.py` | 80 |
+| `test_llm_billing_label.py` | 79 | `test_platform_http_callsites.py` | 77 |
+| `test_sourcer_api_streaming.py` | 72 | `test_reels_router.py` | 62 |
+| `test_sourcer_cache_and_chain.py` | 56 | `test_sourcer_watchdog.py` | 53 |
+| `test_hidden_text.py` | 53 | `test_maintenance.py` | 52 |
+| `test_learning_progress.py` | 51 | `test_learning_topics.py` | 50 |
+| `test_insights_router.py` | 48 | `test_evaluator.py` | 47 |
+| `test_learning_backup.py` | 44 | `test_structured_niche.py` | 42 |
+| `test_r3_proposed.py` | 40 | `test_llm_json_unwrap.py` | 40 |
+| `test_sourcer_pins_and_music.py` | 38 | `test_metered_call_sites.py` | 37 |
+| `test_cuts_publish_router.py` | 37 | `test_correlation.py` | 36 |
+| `test_compositor.py` | 33 | `test_spoken_captions.py` | 32 |
+| `test_enrichment.py` | 32 | `test_child_app.py` | 32 |
+| `test_r4_gaps.py` | 30 | `test_generate_task.py` | 30 |
+| `test_proportional_timing.py` | 28 | `test_sourcer_render_budget.py` | 27 |
+| `test_auth.py` | 26 | `test_sourcer_dns.py` | 25 |
+| `test_youtube_token_refresh.py` | 24 | `test_llm_stage_events.py` | 24 |
+| `test_sourcer_budgets.py` | 23 | `test_sourcer_api_limits.py` | 22 |
+| `test_niche.py` | 22 | `test_jobs_router.py` | 21 |
+| `test_from_cut.py` | 21 | `test_render_task.py` | 20 |
+| `test_sourcer_soft_limit.py` | 18 | `test_common.py` | 18 |
+| `test_visual_fallback.py` | 17 | `test_metrics_task.py` | 17 |
+| `test_llm_provider.py` | 17 | `test_tts.py` | 16 |
+| `test_reel_performance.py` | 16 | `test_guide_edit.py` | 16 |
+| `test_credentials_router.py` | 16 | `test_audio_text_sync.py` | 16 |
+| `test_state.py` | 15 | `test_asset_sourcer_cost.py` | 15 |
+| `test_publish_task.py` | 14 | `test_oauth.py` | 14 |
+| `test_llm_helpers_soft_limit.py` | 14 | `test_enrich_context_task.py` | 14 |
+| `test_cut_media.py` | 14 | `test_context_enricher.py` | 14 |
+| `test_asset_sourcer.py` | 14 | `test_publish_gate.py` | 13 |
+| `test_enqueue.py` | 13 | `test_metrics_fetcher.py` | 12 |
+| `test_sourcer_tmp_files.py` | 11 | `test_script_parser.py` | 11 |
+| `test_youtube_publisher.py` | 9 | `test_hook_variants.py` | 9 |
+| `test_variants_router.py` | 8 | `test_srt.py` | 8 |
+| `test_music_source.py` | 8 | `test_learning_ready.py` | 8 |
+| `test_estimate.py` | 8 | `test_attribution.py` | 8 |
+| `test_tasks_real_db.py` | 7 | `test_publish_registry.py` | 7 |
+| `test_observability.py` | 7 | `test_instagram_publisher.py` | 7 |
+| `test_guide_schema.py` | 7 | `test_asset_sourcer_names.py` | 7 |
+| `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 5 |
+| `test_pricing.py` | 4 | `test_main.py` | 3 |
+| `test_llm_judge.py` | 3 | `test_config.py` | 2 |
+| `test_golden_reel.py` | 1 (deselected) | | |
 
 Notable areas of coverage beyond what the filenames suggest: `test_job_lifecycle.py` and `test_maintenance.py` together carry the Job-fencing-token mechanism's regression suite (zombie resumed-while-still-alive detection at every `heartbeat()`/`lock_job()`/done-stamp/CAS checkpoint, differentiated per-job-type resume budgets), and `test_job_claim.py` pins the structure of that mechanism (a signature guard against any fence parameter having a default, a 13-scenario behavioral ledger of exactly which `_advance` writes are unfenced, an AST guard against writing `Job` rows around `_advance`, and the two deliberate SQL deltas); `test_compositor.py` covers the `ExitStack` reader-lifetime migration and the 2-up collage layout with real ffmpeg frame sampling; `test_evaluator.py` covers all 17 per-axis scorer functions in isolation; `test_publish_gate.py`/`test_cuts_publish_router.py` cover both staleness gates end-to-end; `test_render_output.py` pins the `render_output` module that owns the eight render-artifact columns and both fingerprints (`record()` on a real `Cut`, the checks and writer-to-reader round trips, plus AST/ledger guards G-A..G-D: every `Cut` column classified, `record()` changes exactly the eight, no other writer in `api/`/`engine/`/`worker/`, import direction); `test_module_seams.py` guards the `safe_fetch` / `media_policy` split (AST guards G1-G6: no stale or moved-name access through `asset_sourcer` in tests, strict patches, no seam captured in production code, one clock, dependency direction, no transport in `asset_sourcer`; plus seam probes that patch a sentinel on the owning module and watch each consumer use it, fixture-effectiveness tests for the conftest switch-offs, and logger-name tests), its checkers live in `tests/_seam_ast.py` and its name oracle in `tests/_seam_oracle.py`; the sourcer test files patch the OWNING module (`safe_fetch._http_stream`, `safe_fetch._monotonic`, `media_policy.image_ok`, ...) and conftest's four autouse switch-offs do too. `test_platform_http.py` and `test_platform_http_callsites.py` (Phase 8i) pin the platform HTTP module: the characterization test of the 14 call sites was written first on the old raw-`httpx` code (301 scripted mutants, all killed) and passes unmodified after the move; the module tests carry the secret-in-URL guard, header/bearer/timeout validation and the `server_supplied_url` allowlist, and AST guards (PH-G1, PH-G2, PH-G4, PH-G5) that confine raw `httpx` to three modules and fail closed on every call site's URL, params and bearer use.
 
@@ -329,7 +345,9 @@ context
 
 **Visual fallback**: `_is_degenerate_visual()` catches empty or boilerplate visuals. For a football niche `_fallback_visual()` maps VO keywords (beats with a player) or the section to football shot descriptions; any other niche gets a neutral query from the person or section, plus the niche.
 
-**Quality gate**: if `score_guide()` on the structured-path guide falls below the quality threshold, generation falls through to the standard LLM path (`job.meta["structured_fallback"] = True`, `job.meta["structured_score"]` records the discarded score).
+**"I wrote a script"** (`generation_path = "structured"`): none of the additions above apply. The words are used as they are, no insight sentence or conflict beat is added, and the score is only advice: there is no fallback to the standard path. A text without section labels is split by paragraphs or sentences. `[Visual: …]` lines become the picture of their beat and are never spoken.
+
+**Quality gate (auto-detected scripts only)**: if `score_guide()` on the structured-path guide falls below the quality threshold, generation falls through to the standard LLM path (`job.meta["structured_fallback"] = True`, `job.meta["structured_score"]` records the discarded score).
 
 ### Standard LLM path (2–5 min)
 
@@ -663,7 +681,46 @@ MasterGuide:
 
 ---
 
+## Kids learning app
+
+A private, family-first app for ages 7 to 9 in the same repository. The rules are in [the build spec](specs/2026-12-learning-p0-build-spec.md), the steps for a parent in [learning-trial.md](learning-trial.md).
+
+```
+parent's pages (api, port 8000, login)          tablet
+        │                                          │ HTTPS, port 443
+        │                                       proxy (Caddy)
+        │                                          │
+        │                                  child's app (port 8100, no internet)
+        ▼                                          ▼
+   engine/learning/  ◄──────────  PostgreSQL (kls_*)  +  media files
+        ▲
+        │
+worker-learning: keep_lessons_coming (every 2 min) ─► make_lesson ─► AI model, voice, video
+```
+
+| `engine/learning/` | Responsibility |
+|---|---|
+| `packages.py` | One lesson or question is a package that never changes. Import, approvals, release, stopping. `servable_package()` and `servable_media()` are the only lookups for the child's app |
+| `make_lesson.py` | A lesson, or new questions for one in use: the AI writes, code checks shape and sums, the AI answers without the key and reviews, and the result waits for the parent |
+| `lesson_video.py` | Draws the scenes and adds the voice |
+| `suggestions.py`, `courses.py` | The list of topics; courses, chapters and levels, and which chapter is open for a child |
+| `studio.py` | Decides what is made next, without being asked: first new questions for a child who has none left, then chapters. Approves nothing |
+| `play.py`, `evidence.py` | What a child is offered, how an answer is scored, and the stages worked out from the answers |
+| `children.py`, `clock.py` | Children, connection codes and devices; the household's day |
+| `backup.py` | Daily backup with one key per child, export, delete, restore |
+| `ready.py` | What is still missing before a child can start |
+| `from_cut.py` | A lesson from an approved reel |
+
+**What the child's app may load.** It never imports the reel, publishing or credential code, the AI code, or `make_lesson`, `studio` and `backup`. A test checks its loaded modules and its exact list of routes. Its container has no way to the internet.
+
+**Limits of what is sent out.** The AI service gets subjects, chapter names, levels and the parent's notes, and the voice service gets the words of a lesson. Nothing about a child is sent.
+
+---
+
 ## What is not yet built
+
+Defects and smaller gaps are in [backlog.md](backlog.md). This section is about whole features.
+
 
 - **TikTok publishing**: `CutPlatform.tiktok` exists (render/review works); `TikTokPublisher.publish()` raises `NotImplementedError` on purpose — the Content Posting API needs a separate audited app review, unlike YouTube/Instagram's self-serve OAuth
 - **Scheduling trigger**: `scheduled` cut status and `publish_cut` both handle a cut already sitting in `scheduled`; nothing currently transitions a cut *into* it (no date/time picker, no beat-driven scheduled publish)

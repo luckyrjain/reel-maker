@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-08-02.
+Status as of 2026-12-31. What is known and not fixed is in [`backlog.md`](backlog.md).
 
 **Product-level gap analysis and forward roadmap (Phase 4a onward):**
 [`docs/product-gap-analysis-and-roadmap-2026-08.md`](product-gap-analysis-and-roadmap-2026-08.md).
@@ -26,7 +26,8 @@ This file below is the build log (what shipped, phase by phase); that one is the
 | 4b | ✅ Done | Publishing (OAuth, safe_to_publish gate, YouTube + Instagram uploaders, TikTok platform) |
 | 5 | ✅ Done | Analytics and polish |
 | 6 | 🔲 Partial | Creative range — hook/thumbnail variant generation, per-reel TTS voice, non-football fairness fixes, configurable text color done; logo/watermark + per-channel presets not started |
-| 7 | 🔲 Partial | Production hardening — asset_sourcer black-frame visibility, a real Dockerfile/deploy path, startup LLM-model validation, and a golden-reel CI test done; only the auth/rate-limit scope decision not started |
+| 7 | 🔲 Partial | Production hardening — asset_sourcer black-frame visibility, a real Dockerfile/deploy path, startup LLM-model validation, a golden-reel CI test and a login (`APP_PASSWORD`, `api/auth.py`) done; request limits deliberately not (backlog O-5) |
+| 8 | 🔲 Partial | Kids learning app — built and tested on GitHub; the real AI model, the real voice in lessons and a real iPad have not been tried (backlog K-1) |
 
 ---
 
@@ -814,7 +815,7 @@ the source — this only stops the *result* from being silent).
 
 One `Dockerfile` (python:3.12-slim + ffmpeg via apt, matching
 `.github/workflows/ci.yml`'s own ffmpeg install so what passes CI is what
-this image runs), one image, run four ways: `docker-compose.yml` now
+this image runs), one image, run five ways: `docker-compose.yml` now
 defines `api`, `worker-generation`, `worker-learning`, `worker-rendering`, and `beat`
 services alongside the existing `postgres`/`redis`, each overriding
 `command:` for its role rather than each getting its own Dockerfile (they
@@ -981,14 +982,33 @@ case. Regression-guarded by
 mutation-tested against a version that reverted both call sites back to the
 raw `compute_pins_fingerprint()`.
 
-### Not started
+### 7f. Login — done
 
-- Auth / rate-limiting scope decision — still the silent absence the gap
-  analysis flagged, not yet an explicit "we chose not to, because X"
+Every path of the operator app needs `APP_PASSWORD` (`api/auth.py`), except the OAuth callback and a signed, expiring video
+link. Ports are open to this computer only. There is no limit on requests: one person uses it (backlog O-5).
+
+---
+
+## Phase 8 — Kids learning app (partial)
+
+A private learning app for ages 7 to 9. The rules, with their numbers, are in
+[the build spec](specs/2026-12-learning-p0-build-spec.md).
+
+| Step | What | Pull request |
+|---|---|---|
+| 8a | Packages, approvals, children and devices, the player, progress, backups, Docker with HTTPS | up to #75 |
+| 8b | Videos in lessons, a check by AI for the owner's own child, family topics | #76, #78 |
+| 8c | A lesson from a typed topic, with one approval page | #79 |
+| 8d | Suggestions, courses with chapters and levels, lessons that are made by themselves | #80 |
+| 8e | New questions when a child has used them up, stopping and correcting a lesson, watching again; a full review of both apps | #81 |
+
+A larger rework of the player and the pages is open as #77.
 
 ---
 
 ## Open issues
+
+This table keeps the history of what was fixed. New and unfixed items belong in [`backlog.md`](backlog.md).
 
 | Issue | Severity | Notes |
 |---|---|---|

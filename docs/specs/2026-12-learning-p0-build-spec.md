@@ -11,7 +11,7 @@ One parent, one or more children aged 7–9, English, home network, one develope
 | In P0 | Later |
 |---|---|
 | Six skills: M01, M03, M04, L02, L04, G01 | The other 61 skills |
-| Hand-written lessons and checks, and lessons the app makes from a topic the parent types (section 5) | Automatic lessons without a request |
+| Hand-written lessons and checks, and lessons the app makes, from a topic the parent types or by itself (section 5) | – |
 | Interactive player | MP4 export (a lesson may contain a ready-made MP4) |
 | Parent and child progress views | Weekly plans, printable reports |
 | Offline educator approval, or an AI check for the owner's own child. For family topics, someone who knows the topic | Reviewer accounts |
@@ -97,7 +97,7 @@ A family can add subjects of its own, such as a hobby, a language or its traditi
 ### Lessons made by the app
 
 - **MAKE-1** The parent types a topic, its kind (`S` or `T`) and, if wanted, what it should teach. The topic gets a number of its own. It is never used for another once anything was made for it. The topic and the notes go to the AI service set in `.env`, and the lesson's words go to the voice service (section 13). Nothing about a child is sent.
-- **MAKE-2** The AI model writes 4 to 7 scenes, a recap, a paper activity and 8 questions. Code accepts only the expected shape, lengths, letters and slide types, and no dash with spaces around it, or between numbers, in a text that has a number: the voice cannot know whether it is a minus, a "to" or a pause. Between plain numbers before "=" it becomes a minus; anything else goes back to the writer. At least 3 questions for now, 1 in a new situation and 1 for later must remain, because without them a child cannot get through (section 7). For a family topic no drawing of a person is used.
+- **MAKE-2** The AI model writes 4 to 7 scenes, a recap, a paper activity and 10 questions. Code accepts only the expected shape, lengths, letters and slide types, and no dash with spaces around it, or between numbers, in a text that has a number: the voice cannot know whether it is a minus, a "to" or a pause. Between plain numbers before "=" it becomes a minus; anything else goes back to the writer. At least 3 questions for now, 1 in a new situation and 1 for later must remain, because without them a child cannot get through (section 7). For a family topic no drawing of a person is used.
 - **MAKE-3** Code works out every sum of whole numbers that is written out. Then the model answers the questions without the key, and in a third call reads the whole for mistakes. The app compares the answers with the key (APP-4). The same model writes and checks, so it can miss its own mistaken beliefs: the parent is the real check.
 - **MAKE-4** A draft with problems is written again, three times at most. A question with a problem is left out while enough others remain. What is still wrong after that is shown to the parent and cannot be released on an AI check.
 - **MAKE-5** "Make it again with this change" makes a new version, with codes of its own, and revokes the one before when the new one is there. If it fails, the version before stays. A lesson in use is not changed: it is stopped, or a new one is made.
@@ -235,7 +235,10 @@ Operator app, all under `/api/learning`:
 | `POST /packages/{code}/approvals` · `/release` · `/revoke` | Approval steps. After an approval the next item to check opens |
 | `POST /releases` | Release every approved item; of two versions, only the later one |
 | `GET, POST /lessons` · `GET /lessons/{skill}` | Ask for a lesson; one page with all of it |
-| `POST /lessons/{skill}/approve` · `/change` · `/retry` | One approval and release, a new version, another try |
+| `POST /lessons/{skill}/approve` · `/change` · `/retry` · `/skip` | One approval and release, a new version, another try, remove |
+| `POST /lessons/{skill}/more` · `/stop` | More questions, or stop the whole lesson (MAKE-9, MAKE-10) |
+| `POST /studio` · `/courses` · `/courses/{id}/active` · `/courses/{id}/next` | Lessons that come by themselves (COURSE-1 to COURSE-7) |
+| `POST /packages/from-cut/{cut_id}` | A lesson from an approved reel |
 | `GET /ready` | What is still missing before a child can start (section 18) |
 | `POST /educator-approvals` | Record a teacher's reply |
 | `POST /ai-checks` | Import an AI check report (APP-4) |
@@ -251,6 +254,7 @@ Child app:
 | `GET /activities/{code}` | Show an activity already opened in this sitting |
 | `POST /activities/{code}/finish` | Finish a lesson |
 | `POST /activities/{code}/hint` · `/answer` · `/skip` | Respond to a check |
+| `GET /again` | Finished lessons to watch again (SES-11) |
 | `GET /journal` · `GET /media/{sha256}` | Child view, media for an opened package |
 
 Unknown ids and other children's ids both return 404.

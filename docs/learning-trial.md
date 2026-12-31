@@ -8,7 +8,7 @@ For the parent running it. The rules behind it are in [the build spec](specs/202
    ```
    git pull
    docker compose --profile learning build
-   docker compose run --rm api alembic upgrade head
+   docker compose --profile learning run --rm api alembic upgrade head
    docker compose --profile learning up -d
    ```
    `--profile learning` matters: without it the child's app is not started. On Linux, first run `mkdir -p data && sudo chown 1000 data`, because the app may write only there. The app starts again by itself after the computer restarts, as long as Docker does.

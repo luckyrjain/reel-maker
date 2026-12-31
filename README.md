@@ -82,7 +82,7 @@ A smaller model works if VRAM is tight — change `LLM_MODEL` in `.env`. The 3.2
 ## Running the app
 
 Tasks are routed to three named queues, so a worker started without `-Q` consumes
-**nothing**. Open **four terminal tabs** from the project root (one more each for local Ollama and the learning app):
+**nothing**. Open **four terminal tabs** (API, two workers, beat) from the project root (one more each for local Ollama and the learning app):
 
 **Tab 1 — API server**
 ```bash
@@ -193,7 +193,7 @@ The render also samples 4 thumbnail candidate frames and, if the guide cleared t
 
 ### Re-render
 
-Renders can be triggered again from the `in_review` state — click **Re-render** below the video player. This re-sources footage (reusing any beat whose `visual_direction` hasn't changed) and re-runs the full compositing pipeline. A re-render replaces the thumbnail candidates and any picked hook variant's effect wholesale, same as the video file itself.
+Renders can be triggered again from `in_review` (click **Re-render** below the video player) or after a failure. This re-sources footage (reusing any beat whose `visual_direction` hasn't changed) and re-runs the full compositing pipeline. A re-render replaces the thumbnail candidates and any picked hook variant's effect wholesale, same as the video file itself.
 
 ### Pick a thumbnail or hook variant
 
@@ -205,7 +205,7 @@ Both actions are gated to `in_review` — they're not available once a cut is ap
 
 ### Edit and approve
 
-While `in_review`, the caption, hashtags, and every beat field (duration, voiceover script, visual direction, on-screen text) are editable inline. Click **Save changes** to persist an edit, then **Approve ✓** when the cut is ready to render into a final video (or publish, if it's already rendered how you want).
+Before the first render, while `in_review`, or after a failure, the caption, hashtags, and every beat field (duration, voiceover script, visual direction, on-screen text) are editable inline. Click **Save changes** to persist an edit, then **Approve ✓** when the cut is ready to render into a final video (or publish, if it's already rendered how you want).
 
 ### Publishing
 
@@ -365,7 +365,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (4975 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (5871 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -379,4 +379,4 @@ All values are read from `.env` (or environment variables). Defaults below are t
 .venv/bin/alembic upgrade head
 ```
 
-See [`docs/architecture.md`](docs/architecture.md) for a full technical deep-dive, [`docs/api.md`](docs/api.md) for every HTTP endpoint, [`docs/data-model.md`](docs/data-model.md) for the full schema and state machines, and [`docs/roadmap.md`](docs/roadmap.md) for what's shipped vs. not yet wired in.
+See [`docs/architecture.md`](docs/architecture.md) for a full technical deep-dive, [`docs/api.md`](docs/api.md) for every HTTP endpoint, [`docs/data-model.md`](docs/data-model.md) for the full schema and state machines, [`docs/roadmap.md`](docs/roadmap.md) for what's shipped, and [`docs/backlog.md`](docs/backlog.md) for what is known and not fixed.
