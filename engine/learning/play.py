@@ -32,6 +32,10 @@ CHILD_SKILL_NAMES = {
     "G01": "Wheels and ramps", "L02": "Words and pictures", "L04": "Putting a story in order",
     "M01": "Counting to 20", "M03": "Adding big numbers", "M04": "Taking away big numbers",
 }
+# "Same keys, always" was a comment and nothing else. `name_of` indexes these with [], so a seventh
+# skill added above and forgotten here raises KeyError while rendering the CHILD's home page -- the
+# one app with no operator watching it and no JavaScript to fall back on. One line, checked at import.
+assert CHILD_SKILL_NAMES.keys() == SKILL_NAMES.keys(), "every skill needs a word a child can read"
 ROLE_NAMES = {"ACQUIRE": "practice", "TRANSFER": "using it in a new way", "DELAYED": "remembering it later"}
 SITTING_GAP = timedelta(minutes=30)
 MAX_LESSONS, MAX_CHECKS = 1, 3       # per sitting (SES-2)

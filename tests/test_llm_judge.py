@@ -1,4 +1,4 @@
-"""Tests for judge_guide's failure fallback — judging must never block generation (a Celery soft
+"""Tests for judge()'s failure fallback — judging must never block generation (a Celery soft
 time limit is the one exception: it is re-raised, see tests/test_llm_helpers_soft_limit.py) — and for
 the two per-dimension FLOORS, which are the one part of the quality signal that cannot be waived by
 scoring well elsewhere."""
@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from engine.generation.guide_schema import Beat, MasterGuide, PlatformGuide
-from engine.generation.llm_judge import FLOORS, judge, judge_guide
+from engine.generation.llm_judge import FLOORS, judge
 
 
 def _guide() -> MasterGuide:
@@ -45,20 +45,23 @@ class _OutOfRangeProvider:
 
 
 def test_provider_exception_returns_neutral_score():
-    score, issues = judge_guide("Argentina squad review.", _guide(), _RaisingProvider())
+    judged = judge("Argentina squad review.", _guide(), _RaisingProvider())
+    score, issues = judged.score, judged.issues
     assert score == 50
     assert issues and "judge unavailable" in issues[0].lower()
 
 
 def test_unparseable_response_returns_neutral_score():
-    score, issues = judge_guide("Argentina squad review.", _guide(), _GarbageProvider())
+    judged = judge("Argentina squad review.", _guide(), _GarbageProvider())
+    score, issues = judged.score, judged.issues
     assert score == 50
     assert issues
 
 
 def test_out_of_range_dimension_returns_neutral_score():
     """Pydantic bounds (0-20) reject the payload; that must fall back, not raise."""
-    score, issues = judge_guide("Argentina squad review.", _guide(), _OutOfRangeProvider())
+    judged = judge("Argentina squad review.", _guide(), _OutOfRangeProvider())
+    score, issues = judged.score, judged.issues
     assert score == 50
     assert issues
 

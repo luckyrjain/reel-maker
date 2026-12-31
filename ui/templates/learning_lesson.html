@@ -8,23 +8,23 @@
     {% if busy and not error %}<meta http-equiv="refresh" content="5;url=/api/learning/lessons/{{ skill }}">{% endif %}
     <title>{{ name }} — Lessons</title>
     <link rel="stylesheet" href="/static/main.css">
-    <style>audio{max-width:100%}.item{background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:12px 16px;margin-bottom:14px}.item p{margin:6px 0}.warn{background:#fef9c3;padding:8px 12px;border-radius:6px;margin-bottom:14px}.bad{background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:14px}</style>
 </head>
 <body>
 <main>
-    <div class="page-nav"><a href="/api/learning/lessons" class="back" style="margin-bottom:0;">← Lessons</a> · <a href="/api/learning/children">Children and devices</a></div>
+    {% include "fragments/nav.html" %}
+    <p class="crumbs"><a href="/api/learning/lessons">← Lessons</a></p>
     <h1>{{ name }}</h1>
     {% if place %}<p class="form-hint">Chapter {{ place[1].position }} of “{{ place[0].name }}”, level {{ place[1].level }} (written for ages {{ ages[place[1].level] }})</p>{% endif %}
-    {% if message %}<p role="status" style="background:#dcfce7;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ message }}</p>{% endif %}
+    {% if message %}<p role="status" class="notice notice--ok">{{ message }}</p>{% endif %}
     {% if next and not waiting %}<p style="margin-bottom:16px;"><a class="button-link" href="/api/learning/lessons/{{ next }}">Open the next lesson that waits for you</a> ({{ left }} left)</p>{% endif %}
-    {% if error %}<p role="alert" class="bad">{{ error }}</p>{% endif %}
+    {% if error %}<p role="alert" class="notice notice--bad">{{ error }}</p>{% endif %}
 
     {% if busy %}
-    <p role="status" class="warn">{{ lesson.step }}… This page shows the lesson when it is done. It takes some minutes, up to an hour with a slow AI model. You can close this page and come back.</p>
-    {% if waits_long %}<p class="bad">Nothing has started yet. Check that all containers run: docker compose up -d</p>{% endif %}
+    <p role="status" class="notice notice--warn">{{ lesson.step }}… This page shows the lesson when it is done. It takes some minutes, up to an hour with a slow AI model. You can close this page and come back.</p>
+    {% if waits_long %}<p class="notice notice--bad">Nothing has started yet. Check that all containers run: docker compose up -d</p>{% endif %}
     {% if error %}<p><a href="/api/learning/lessons/{{ skill }}">Follow the lesson</a></p>{% endif %}
     {% elif not in_use and (stuck or (lesson and lesson.status == "failed")) %}
-    <div class="bad"><p>{{ "This was stopped half way: the computer or the worker was switched off." if stuck else lesson.error }}</p>
+    <div class="notice notice--bad"><p>{{ "This was stopped half way: the computer or the worker was switched off." if stuck else lesson.error }}</p>
         <form method="post" action="/api/learning/lessons/{{ skill }}/retry" style="margin-top:10px;"><button type="submit">Try again</button></form></div>
     {% endif %}
 
@@ -34,8 +34,8 @@
     {% if p.type == "CHECK" %}<h2 style="font-size:1rem;margin:18px 0 6px;">{{ {"ACQUIRE": "Practice", "TRANSFER": "Using it in a new way", "DELAYED": "Remembering it later"}[p.role] }}</h2>{% endif %}
     {{ show.content(p.content, src) }}
     {% if given.ai_failed %}<p role="note" class="{{ 'warn' if 'ai_check' in given else 'bad' }}">{{ "An earlier AI check did not pass this" if "ai_check" in given else "The AI check did not pass this" }}: {{ given.ai_failed.reply }}</p>{% endif %}
-    {% if given.ai_check and given.ai_check.reply %}<p role="note" class="warn">The AI check asks you to look at this: {{ given.ai_check.reply }}</p>{% endif %}
-    {% if not given.ai_check and not given.ai_failed and not given.educator and not given.elder %}<p role="note" class="warn">Nobody has checked this yet.</p>{% endif %}
+    {% if given.ai_check and given.ai_check.reply %}<p role="note" class="notice notice--warn">The AI check asks you to look at this: {{ given.ai_check.reply }}</p>{% endif %}
+    {% if not given.ai_check and not given.ai_failed and not given.educator and not given.elder %}<p role="note" class="notice notice--warn">Nobody has checked this yet.</p>{% endif %}
     {% if p.status == "released" %}<p class="form-hint">In use. <a href="/api/learning/packages/{{ p.code }}">Stop using it</a></p>
     {% elif given.ai_failed %}<p class="form-hint"><a href="/api/learning/packages/{{ p.code }}">Open this item alone</a>, for example to remove it</p>{% endif %}
     {% endfor %}

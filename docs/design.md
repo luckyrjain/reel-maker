@@ -338,7 +338,7 @@ conventions were being kept only by accident.
   read a cleared caption as "not submitted" and answered with a 200 and the old caption, which is
   indistinguishable from the app discarding the edit.
 - **An irreversible action gets `hx-confirm`; a destructive one gets `.btn-danger`.** Publishing
-  cannot be undone from this app, Approve has no `approved → in_review` edge, Revoke is terminal,
+  cannot be undone from this app, Approve ends editing until `unapprove_cut` sends it back, Revoke is terminal,
   and deleting a child destroys their backup key — and for a long time none of them asked, while
   deleting a performance note did.
 - **A failure must still be a page.** Raw JSON with no heading and no nav is a dead end for a

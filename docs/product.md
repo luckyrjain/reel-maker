@@ -40,10 +40,14 @@ Concretely, as enforced by `tests/test_product_boundary.py`:
   the generation pipeline, not the operator's reel routers, not the reel workers. One import the
   other way and the reel generator stops being extractable without the children's platform coming
   with it.
-- **Exactly one module crosses the other way**: `engine/learning/from_cut.py`, which turns an
-  approved Cut into a lesson bundle. Everything else in the platform gets what it needs from
-  `packages.py` / `play.py` / `children.py`, so the platform's own surface can be described without
-  reference to video rendering.
+- **Four named modules cross the other way**, listed as `BRIDGES` in
+  `tests/test_product_boundary.py`: `from_cut.py` (an approved Cut becomes a lesson),
+  `make_lesson.py` (a typed topic becomes one), `lesson_video.py` (its narration and captions) and
+  `studio.py` (plans a course through the same provider). Every one of them exists to BUILD A VIDEO,
+  which is the one thing the learning platform genuinely cannot do by itself. Each is separately
+  tested for still crossing, so the list cannot quietly overstate the rule. Everything else in the
+  platform gets what it needs from `packages.py` / `play.py` / `children.py`, so the platform's own
+  surface can be described without reference to video rendering.
 - **The child's app crosses nothing.** `api/child_app.py` is a separate process that must not import
   an operator, reel, credential or publishing module, and whose container has no route to the
   internet. That is checked by loading it in a fresh subprocess and inspecting the modules it
@@ -73,8 +77,10 @@ gate. There is no unattended path and the system is not designed to be safe if o
 
 - **Publishing** requires `Cut.approved_at`, enforced in the router and again in the worker before
   any upload. The mechanism and the hole it closed are in `docs/known-limitations.md`.
-- **Reaching a child** requires two approvals of that exact version — an educator's and a parent's —
-  before `release()` will serve it.
+- **Reaching a child** requires the parent's approval of that exact version, plus a second reviewer:
+  an educator, or a passing AI answer-key check (`packages.REVIEWERS`). For a family topic the AI
+  check does not count — it takes an educator or an `elder` who knows the subject
+  (`FAMILY_REVIEWERS`). The AI check never substitutes for the parent, only ever for the educator.
 
 This is the decision that keeps several known weaknesses in the "accepted" column rather than the
 "blocking" one: the quality scorer can be out-argued (ARCH-01) and a timed-out upload can be
@@ -156,8 +162,8 @@ version of this decision is the one where nothing leaves the machine.
 **Operational rules.** Parent-initiated, never automatic or scheduled. Anything a model suggests comes
 back to the *parent* as advice; it cannot become content a child sees without the two approvals that
 already gate `release()`. And it belongs on the parent's side of the boundary: the child's app imports
-nothing, and any module that reaches into `engine.generation` for this is the second crossing of the
-product boundary, which `tests/test_product_boundary.py` will refuse until it is added there
+nothing, and a module that reaches into `engine.generation` for this would be a FIFTH crossing of
+the product boundary, which `tests/test_product_boundary.py` refuses until it is added to `BRIDGES`
 deliberately.
 
 ### A child's record is kept while they are using it, and deletion is the mechanism
@@ -211,8 +217,9 @@ children, and not a record of anyone.
 **Decided 2026-12-31.** Three things are mandatory, and one tempting fourth is explicitly not
 promised.
 
-**1. Two human approvals of that exact version.** An educator's and a parent's, of the content hash,
-not of "the lesson" in general. Already enforced by `release()`.
+**1. The parent's approval of that exact version, plus a second reviewer.** Of the content hash, not
+of "the lesson" in general. The second reviewer is an educator, or — outside family topics — a
+passing AI answer-key check. Already enforced by `release()`.
 
 **2. The answer key, re-derived independently.** The drafter is asked to produce a question *and* its
 key in one breath, so until now nothing had ever checked whether the key was right — and a wrong key
@@ -240,7 +247,10 @@ a human reviewer; the AI check never substitutes for the parent, only ever for t
 
 **3. Every claim traceable to the video's own narration.** The questions are drafted from `vo_script`
 under a prompt fence, and the reel that produced that narration cleared the `factual_accuracy` and
-`hallucination_risk` floors.
+`hallucination_risk` floors **where the judge ran**. Be precise about that last part: the floors fail
+open on a judge outage and are not measured at all when the rule score is below 55, and any Cut
+rendered before the floors shipped was never checked against them. `from_cut()` gates on
+`cut.status`, not on how the guide scored, so it does not re-check this.
 
 **Not promised: that the underlying facts are true.** Every gate above checks *internal consistency* —
 that the question matches the video, that the video matches the context it was written from. None of

@@ -48,6 +48,11 @@
     {% endif %}
 
     {% if jstatus == "done" %}
+    {# Same rule as render_status.html: a finished publish changes the status badge and reveals the
+       engagement block, both of which live in cut_card.html OUTSIDE this div. Without this the card
+       around the fragment stays pre-publish until the operator reloads. #}
+    <div hx-get="/api/cuts/{{ cut.id }}/card" hx-trigger="load delay:300ms"
+         hx-target="#cut-card-{{ cut.id }}" hx-swap="outerHTML"></div>
     <p class="success">
         Published
         {% if cut.platform_post_id %}

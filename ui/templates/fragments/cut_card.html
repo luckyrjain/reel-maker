@@ -245,7 +245,7 @@
       </button>
       <button class="btn-approve"
           hx-post="/api/cuts/{{ cut.id }}/approve"
-          hx-confirm="Approve this version? The caption, scenes, opening line and thumbnail can no longer be edited after this."
+          hx-confirm="Approve this version? The caption, scenes, opening line and thumbnail cannot be edited again until you send it back to review."
           hx-target="#cut-card-{{ cut.id }}"
           hx-swap="outerHTML">
         Approve

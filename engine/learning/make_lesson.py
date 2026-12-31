@@ -561,7 +561,7 @@ def _report(codes: list[str], draft: dict, found: Findings, model: str) -> bytes
     for n, code in enumerate(codes[1:], 1):
         answer, notes = found.answers.get(n), " ".join(found.questions.get(n, []))
         items.append({"code": code, "verdict": "fix" if notes else "ok", "answer": f"o{answer}" if answer else None, "notes": notes})
-    return json.dumps({"report": "ai-check-1", "checker": model[:100], "checked_on": clock.today().isoformat(), "items": items}).encode()
+    return packages.ai_check_report(model, items)
 
 
 def run(db: Session, lesson_id: int, usable=lambda db, skill: None) -> bool:

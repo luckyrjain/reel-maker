@@ -2,7 +2,10 @@
 
 Each router used to build its own `Jinja2Templates`, so a filter registered in one was invisible to
 the others — which is why `safe_text` only ever worked on the insights page. One object here, imported
-everywhere, means a filter is registered once.
+everywhere, means a filter is registered once — by whoever owns the data it formats, which is not
+always this module: `api/routers/learning.py` registers `short_code` on this environment at import
+time, because a learning function has no business being imported here (the operator UI must not
+learn about lessons — `tests/test_product_boundary.py` lists this file as reel-side).
 """
 from fastapi.templating import Jinja2Templates
 

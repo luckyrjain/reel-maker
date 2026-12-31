@@ -29,7 +29,7 @@ from api.models import Cut, CutStatus
 from engine.generation import metered_llm
 from engine.generation.guide_schema import PlatformGuide
 from engine.generation.llm import get_enrichment_provider, unwrap_json_list
-from engine.learning import clock, packages
+from engine.learning import packages
 from engine.render.srt import srt_to_vtt
 
 _OFFERED_SKILLS = ("M01", "M03", "M04", "L02", "L04")  # G01 needs `covers` -- see the design doc's Scope
@@ -222,17 +222,19 @@ def _answer_check_report(db: Session, cut, vo_script: str, checks: list[dict], l
 
     items = []
     for i, check in enumerate(checks, start=1):
-        marked = int(check["correct_option_id"][1:])          # "o2" -> 2
         if isinstance(answers, packages.PackageError):
-            given, notes = None, str(answers)
+            chosen, notes = None, str(answers)
         else:
             given = answers[i - 1]
+            # `True == 1` in Python, so a bare bool would otherwise read as "option 1" and pass.
             given = None if isinstance(given, bool) or not isinstance(given, int) else given
-            notes = "" if given == marked else (
-                "reading the narration alone supports no one option"
-                if given in (0, None) else
-                f'the checker chose "{check["options"][given - 1]["text"]}"'
-                if 1 <= given <= len(check["options"]) else
+            in_range = given is not None and 1 <= given <= len(check["options"])
+            # Stay in the stored "oN" form rather than decoding the key to an int and re-encoding:
+            # record_ai_check compares this same string against the key itself.
+            chosen = f"o{given}" if in_range else None
+            notes = "" if chosen == check["correct_option_id"] else (
+                f'the checker chose "{check["options"][given - 1]["text"]}"' if in_range else
+                "reading the narration alone supports no one option" if given in (0, None) else
                 f"the checker answered {given}, which is not one of the options"
             )
         items.append({
@@ -240,12 +242,11 @@ def _answer_check_report(db: Session, cut, vo_script: str, checks: list[dict], l
             # `answer` is what record_ai_check compares with the stored key itself, so a question the
             # checker answered differently cannot pass however this verdict reads.
             "verdict": "ok" if not notes else "fix",
-            "answer": f"o{given}" if given and 1 <= given <= len(check["options"]) else None,
+            "answer": chosen,
             "notes": notes,
         })
-    model = llm.model if isinstance(llm.model, str) and llm.model.strip() else "unknown model"
-    return json.dumps({"report": "ai-check-1", "checker": model[:100],
-                       "checked_on": clock.today().isoformat(), "items": items}).encode()
+    model = llm.model if isinstance(llm.model, str) and llm.model.strip() else ""
+    return packages.ai_check_report(model, items)
 
 
 def _messages(vo_script: str, feedback: str | None) -> list[dict]:

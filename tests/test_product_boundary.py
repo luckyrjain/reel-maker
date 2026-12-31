@@ -46,6 +46,7 @@ REEL_SIDE = (
     "engine/names.py", "engine/hidden_text.py", "engine/observability.py",
     "api/routers/reels.py", "api/routers/cuts.py", "api/routers/cut_media.py",
     "api/routers/insights.py", "api/routers/jobs.py", "api/routers/credentials.py",
+    "api/templating.py",   # the operator UI's one Jinja environment: it must not learn about lessons
     "worker/tasks/generate.py", "worker/tasks/render.py", "worker/tasks/publish.py",
     "worker/tasks/enrich_context.py", "worker/tasks/metrics.py",
 )
@@ -133,3 +134,22 @@ def test_the_child_app_is_covered_by_its_own_stricter_check():
     records that the pairing is deliberate, so neither gets deleted as redundant."""
     source = (REPO / "tests" / "test_child_app.py").read_text(encoding="utf-8")
     assert "engine.generation" in source and "subprocess" in source
+
+
+def test_every_status_a_page_can_show_has_a_word_for_it():
+    """`api/templating.py::STATUS_LABELS` claims to cover ReelStatus, CutStatus and JobStatus, and 40
+    lines of operator-facing vocabulary had no test at all. `_label` falls back to the softened enum
+    value, so a gap degrades rather than raises — which is exactly why nobody would notice one."""
+    from api import models
+    from api.templating import STATUS_LABELS
+
+    every = {m.value for enum in (models.ReelStatus, models.CutStatus, models.JobStatus) for m in enum}
+    assert every <= set(STATUS_LABELS), f"no label for: {sorted(every - set(STATUS_LABELS))}"
+
+
+def test_every_platform_and_beat_type_has_a_word_for_it():
+    from api import models
+    from api.templating import BEAT_TYPE_LABELS, PLATFORM_LABELS
+
+    assert {m.value for m in models.CutPlatform} <= set(PLATFORM_LABELS)
+    assert {"hook", "body", "cta"} <= set(BEAT_TYPE_LABELS)

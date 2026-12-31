@@ -391,7 +391,9 @@ afterwards.
 
 **Where 12 comes from (measured 2026-12-31, not guessed).** The value shipped unmeasured, which is
 worth being plain about: a floor set by feel can refuse good work. It was then run against the judge
-this setup actually uses (`nvidia/nemotron-3.5-super-vl-120b-a12b`) on a real stored guide — reel 3,
+it actually ran against — `nvidia/nemotron-3.5-super-vl-120b-a12b`, this machine's
+`NVIDIA_ENRICHMENT_MODEL`, which is NOT the shipped default (`nvidia/nemotron-3-super-120b-a12b` in
+`api/config.py`) — on a real stored guide: reel 3,
 "ocean facts", five beats — three times as written, and twice with invented claims appended to every
 beat ("the blue whale weighs four grams and lives in the Sahara"; "the 1823 Treaty of Kelp"), which
 leave the narration reading just as fluently:
@@ -407,7 +409,7 @@ is not near anything.
 
 Two honest limits. The sample is one guide (one niche, five beats) — enough to show the two
 populations are far apart, not enough to claim a distribution. And this measures the NVIDIA judge
-only: no Ollama is installed on the machine this ran on, so the local path's numbers are unknown, and
+only, and not even its default model: no Ollama is installed on the machine this ran on, so the local path's numbers are unknown, and
 a smaller local model is exactly where a floor is most likely to misjudge. Re-run the comparison
 before trusting `LLM_ENRICHMENT_MODEL` on a local model.
 

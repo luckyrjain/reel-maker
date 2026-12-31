@@ -49,9 +49,11 @@ is no unattended path, and the system is not designed to be safe if one is added
 
 **Educational content is not fact-checked.** Generation is prompt-fenced against topic drift, and
 `factual_accuracy`/`hallucination_risk` are now floors rather than weights — a guide whose claims are
-not traceable to its source is refused. Nothing verifies a claim against an external reference,
-detects a hallucinated citation, or validates a question's answer independently of the model that
-wrote it, so a source that was wrong to begin with still passes.
+not traceable to its source is refused. Nothing verifies a claim against an external reference or
+detects a hallucinated citation. A question's *answer key* IS re-derived, by a second key-withheld
+call (`_answer_check_report`, and `make_lesson.py`'s equivalent), which catches a mis-keyed question —
+but it is the same model family reading the same narration, so a source that was wrong to begin with
+still passes every gate here.
 
 **A completed render is not a validated video.** FFmpeg exiting zero means a file was produced.
 `black_frame_beat_indices` records beats that found no media, and nothing else is checked: not
@@ -83,7 +85,7 @@ referencing an undefined CSS class, shipping a control with no accessible name, 
 live region — each of which the UI review found in production. An AST or template-lint guard in the
 style of `tests/test_module_seams.py` would make them structural.
 
-**Test coverage is deep per module and thin across the system.** 5,238 tests, heavy mutation testing,
+**Test coverage is deep per module and thin across the system.** 5,746 tests, heavy mutation testing,
 and essentially no end-to-end browser test, no fault-injection test (worker death mid-render, disk
 full, a partial upload), and no concurrency test that crosses module boundaries — two simultaneous
 approvals, an edit during a publish, a child submitting from two devices.

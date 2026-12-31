@@ -27,9 +27,9 @@
         {% endfor %}
     </ul>
 
-    {% if approvals.ai_check and approvals.ai_check.reply %}<p role="note" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin-bottom:16px;">The AI check asks you to look at this: {{ approvals.ai_check.reply }}</p>{% endif %}
-    {% if approvals.ai_failed %}<p role="note" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ "An earlier AI check, on " ~ approvals.ai_failed.approved_on ~ ", did not pass this" if "ai_check" in approvals else "The AI check did not pass this" }}: {{ approvals.ai_failed.reply }}</p>{% endif %}
-    {% if older %}<p role="note" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin-bottom:16px;">This is an older version: a later one was imported, and only one can be released. Revoke this one once you no longer need it.</p>{% endif %}
+    {% if approvals.ai_check and approvals.ai_check.reply %}<p role="note" class="notice notice--warn">The AI check asks you to look at this: {{ approvals.ai_check.reply }}</p>{% endif %}
+    {% if approvals.ai_failed %}<p role="note" class="notice notice--bad">{{ "An earlier AI check, on " ~ approvals.ai_failed.approved_on ~ ", did not pass this" if "ai_check" in approvals else "The AI check did not pass this" }}: {{ approvals.ai_failed.reply }}</p>{% endif %}
+    {% if older %}<p role="note" class="notice notice--warn">This is an older version: a later one was imported, and only one can be released. Revoke this one once you no longer need it.</p>{% endif %}
     {% if package.status == "draft" and "parent" not in approvals %}
     <form method="post" action="/api/learning/packages/{{ package.code }}/approvals" style="margin-bottom:20px;">
         <label>Your name <input name="name" maxlength="200" value="{{ parent_name }}" required></label>

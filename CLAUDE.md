@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5735 tests across 102 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5746 tests across 102 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below.
                                              # ~124 learning tests (test_learning_make/_studio/_suggestions,
@@ -249,7 +249,7 @@ api/
                       out of cuts.py (Phase 7t, candidate 2 of the same improve-codebase-
                       architecture review that produced candidate 1's _resolve_within_video_store()
                       extraction, which this module now owns); _resolve_within_video_store(path_str)
-                      -> Path — the one shared path-traversal guard behind all 3 routes, replacing
+                      -> Path — the one shared path-traversal guard behind all 4 routes (captions.vtt joined them), replacing
                       what used to be 3 independent inlined copies; its own APIRouter(), mounted in
                       api/main.py the same way as every other routers/*.py module — see Key
                       conventions and docs/specs/2026-09-cut-media-router-split-module-design.md
@@ -479,8 +479,9 @@ engine/
                       kls_ table with a child_id is backed up and deleted without a change here. The child app must never
                       import it. Restore is command line only: `python -m engine.learning.backup restore <folder>`.
                       delete_child() returns a RECEIPT (row count per table, backup files removed, the destroyed
-                      key code), counted inside the same transaction and row lock as the delete, so the number
-                      reported is the number that went; the router shows it on the next page with the child's
+                      key code); the ROW COUNTS are taken inside the same transaction and row lock as the delete,
+                      so the number reported is the number that went, while the file count is simply what
+                      unlink() removed -- a filesystem unlink cannot be in the transaction; the router shows it on the next page with the child's
                       nickname deliberately kept OUT of the URL (the one page whose URL must not put their name
                       in browser history). There is no time-based pruning of a child's events and should not be:
                       EV-1 makes a stage the replay of EVERY event, so deleting old ones regresses the child's
@@ -496,8 +497,8 @@ engine/
                       SKILL_NAMES says what was TESTED, for the parent's screens and the teacher's
                       review pack; CHILD_SKILL_NAMES (same keys) is what the CHILD is shown, because
                       "Add within 100, without carrying" is the curriculum's phrasing and a six-year-
-                      old cannot read it. api/child_app.py registers the child one as its `skill_name`
-                      filter and journal() uses it; api/routers/learning.py and ready.py keep the
+                      old cannot read it. api/child_app.py registers play.child_name_of as
+                      its `name_of` filter and journal() calls it directly; api/routers/learning.py and ready.py keep the
                       curriculum names. practised_today() lets the home page tell "finished for today"
                       apart from "nothing released yet" — one sentence used to cover both. plan() is the one place that
                       decides what may come next (spec section 8); next_activity() applies the limits of one sitting.
@@ -2322,7 +2323,7 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
   is the mutation-tested guard.
 - **An irreversible action gets `hx-confirm`, and a destructive one gets `.btn-danger`.** Publishing is a
   public post this app cannot take down (`publish_cut` is `max_retries=0` for that reason), Approve has
-  no `approved → in_review` edge in `CUT_TRANSITIONS` so it permanently ends editing, Revoke is terminal,
+  an `approved → in_review` edge used only by `unapprove_cut` (refused once anything is posted), Revoke is terminal,
   Disconnect deletes a refresh token, and deleting a child destroys their backup key. Before this, the
   only confirm in the whole operator UI was on deleting a performance note, and "Delete {alias} for good"
   was styled identically to "Import".

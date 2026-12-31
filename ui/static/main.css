@@ -3,9 +3,7 @@
    backgrounds at every size it appeared at, so they are merged into the darker one. */
 :root {
     --surface: #fff;
-    --surface-2: #f3f4f6;
     --line: #e5e7eb;
-    --line-faint: #f3f4f6;
     --text-0: #111827;
     --text-1: #374151;
     --text-2: #6b7280;      /* every secondary/hint/meta colour: 4.83:1 on #fff, 4.63:1 on #f9fafb */
@@ -23,7 +21,6 @@
     --info-ink: #1e40af;
     --radius-sm: 4px;
     --radius: 6px;
-    --radius-lg: 10px;
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -245,7 +242,7 @@ h3 { font-size: 0.95rem; font-weight: 700; margin-bottom: 10px; color: #374151; 
 .pipeline-panel h3 { margin-bottom: 14px; }
 .pipeline-stats { display: flex; gap: 28px; margin-bottom: 18px; flex-wrap: wrap; }
 .stat-box { display: flex; flex-direction: column; gap: 2px; }
-.stat-value { font-size: 1.4rem; font-weight: 700; font-family: monospace; }
+.stat-value { font-size: 1.4rem; font-weight: 700; }
 .stat-label { font-size: 0.78rem; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
 .stage-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 .stage-table th { text-align: left; padding: 6px 10px; background: #f3f4f6; color: #374151; font-weight: 600; border-bottom: 1px solid #e5e7eb; }
@@ -294,14 +291,15 @@ h3 { font-size: 0.95rem; font-weight: 700; margin-bottom: 10px; color: #374151; 
 /* ── Hook / thumbnail variant picking ── */
 .btn-hook-variant { background: #fff; color: #374151; padding: 7px 10px; border: 1px solid var(--line-input); border-radius: 6px; font: inherit; font-size: 0.82rem; cursor: pointer; }
 .btn-hook-variant:hover { background: #f3f4f6; border-color: #6366f1; }
-.btn-thumbnail { background: transparent; cursor: pointer; }
-.btn-thumbnail:hover { opacity: 0.85; }
 
 /* ── Classes the templates referenced and no stylesheet defined ── */
 
 /* Used by learning_children / learning_progress / learning_backups and the learning_content
    fragment. It was defined only inside two pages' own <style> blocks, so on the other three each
    child, skill and backup ran together as one undifferentiated wall of text. */
+/* A learning page lists items with an audio player in each. */
+audio { max-width: 100%; }
+
 .item {
     background: var(--surface);
     border: 1px solid var(--line);
@@ -352,6 +350,7 @@ h3 { font-size: 0.95rem; font-weight: 700; margin-bottom: 10px; color: #374151; 
 /* The chosen thumbnail was marked by an inline border, written out twice. */
 .btn-thumbnail { background: transparent; cursor: pointer; padding: 0; border: 2px solid transparent; border-radius: var(--radius); line-height: 0; }
 .btn-thumbnail.chosen { border-color: var(--accent); }
+.btn-thumbnail:hover { opacity: 0.85; }
 
 /* ── States that did not exist ── */
 button:disabled, .btn-render:disabled, .btn-approve:disabled, .btn-save:disabled, .btn-danger:disabled {

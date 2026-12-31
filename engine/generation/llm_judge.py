@@ -144,7 +144,7 @@ FLOORS = {
 class Judgement:
     """A judge result the caller can gate on, not just a number.
 
-    `judge_guide` used to add the five dimensions into one 0–100 and throw the structure away, so the
+    The judge used to add the five dimensions into one 0–100 and throw the structure away, so the
     data for a hard gate was already being produced and discarded. `dimensions` is None when the
     judge did not run (an LLM or parse failure, which falls back to a neutral 50): no dimensions
     means no floor was MEASURED, and `floor_failures()` is empty — deliberately fail-open, because
@@ -177,7 +177,6 @@ def judge(
 ) -> Judgement:
     """Run the LLM quality judge and keep its per-dimension scores.
 
-    `judge_guide` below is the (score, issues) view of this, for callers that only need the number.
 
     On any LLM or parse failure, returns (50, [warning message]) so generation
     continues without blocking — the rule-based score still gates quality. Celery's
@@ -228,12 +227,3 @@ def judge(
         },
     )
 
-
-def judge_guide(
-    context: str,
-    guide: MasterGuide,
-    provider: LLMProvider,
-) -> tuple[int, list[str]]:
-    """(score 0–100, issue strings) — the view callers that do not gate on dimensions still use."""
-    result = judge(context, guide, provider)
-    return result.score, result.issues

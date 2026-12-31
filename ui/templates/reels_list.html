@@ -38,8 +38,8 @@
             {% for reel in reels %}
             {% set m = metrics[reel.id] %}
             <tr class="reel-row">
-                <td class="reel-context"><a class="row-link" href="/api/reels/{{ reel.id }}">{{ reel.context[:70] }}{% if reel.context|length > 70 %}…{% endif %}</a></td>
-                <td>{{ reel.niche or "—" }}</td>
+                <td class="reel-context"><a class="row-link" href="/api/reels/{{ reel.id }}">{{ reel.context[:70]|safe_text }}{% if reel.context|length > 70 %}…{% endif %}</a></td>
+                <td>{{ reel.niche|safe_text or "—" }}</td>
                 <td><span class="badge badge-{{ reel.status.value }}">{{ reel.status.value|status_label }}</span></td>
                 <td class="reel-cuts">
                     {% for cut in reel.cuts %}

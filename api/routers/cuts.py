@@ -1,3 +1,4 @@
+import copy
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -299,11 +300,18 @@ def copy_guide_to_siblings(cut_id: int, request: Request, db: Session = Depends(
     for other in siblings:
         if other.status.value not in ("draft", "in_review"):
             continue
-        guide = dict(cut.guide)
+        # Hygiene, not a fix for a live bug: `dict()` is shallow, so every sibling shared the source
+        # cut's own `beats` list for the rest of the session. Nothing mutates a sibling's guide after
+        # this point in the request and the next request re-reads the JSON from the database, so the
+        # sharing was never observable — which is also why no test can pin this. It costs one word
+        # and removes the trap for whoever adds a post-copy mutation.
+        guide = copy.deepcopy(cut.guide)
         guide["platform"] = other.platform.value   # the one field that is genuinely per-platform
         other.guide = guide
         other.caption = cut.caption
-        other.hashtags = list(cut.hashtags) if cut.hashtags else cut.hashtags
+        # Same reasoning: an empty list was assigned by reference to every sibling. `is not None`
+        # also says what was meant — copy a list, pass None through — in the same characters.
+        other.hashtags = list(cut.hashtags) if cut.hashtags is not None else None
     db.commit()
     return _cut_card(request, cut, db)
 

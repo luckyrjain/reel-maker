@@ -118,8 +118,7 @@ def create_reel(
 
     return templates.TemplateResponse(
         request, "fragments/pipeline_status.html",
-        {"job": job, "reel": reel,
-         "poll_url": f"/api/reels/{reel.id}/active-job-fragment"},
+        {"job": job, "reel": reel},
     )
 
 
@@ -205,10 +204,9 @@ def active_job_fragment(reel_id: int, request: Request, db: Session = Depends(ge
     if not job:
         raise HTTPException(status_code=404, detail="No jobs for reel")
 
-    poll_url = f"/api/reels/{reel_id}/active-job-fragment"
     return templates.TemplateResponse(
         request, "fragments/pipeline_status.html",
-        {"job": job, "reel": reel, "poll_url": poll_url},
+        {"job": job, "reel": reel},
     )
 
 
@@ -355,8 +353,7 @@ def regenerate_reel(reel_id: int, request: Request, db: Session = Depends(get_db
 
     return templates.TemplateResponse(
         request, "fragments/pipeline_status.html",
-        {"job": job, "reel": reel,
-         "poll_url": f"/api/reels/{reel.id}/active-job-fragment"},
+        {"job": job, "reel": reel},
     )
 
 
@@ -384,7 +381,7 @@ def reel_detail(reel_id: int, request: Request, db: Session = Depends(get_db)):
         {
             "reel": reel, "cuts": cuts, "active_jobs": active_jobs,
             "failed_jobs": failed_jobs, "failed_reel_job": failed_reel_job,
-            "reel_job": reel_job, "poll_url": f"/api/reels/{reel.id}/active-job-fragment",
+            "reel_job": reel_job,
             **pipeline,
         },
     )

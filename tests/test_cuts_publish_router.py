@@ -1000,3 +1000,63 @@ def test_new_on_screen_lines_win_when_both_fields_were_changed(client):
 def test_changing_only_the_on_screen_lines_keeps_the_voice_text(client):
     beat = _save_beat(client, _OLD_BEAT, beat_0_on_screen_text="2 HEARTS?")
     assert (beat["vo_script"], beat["on_screen_text"]) == (_OLD_BEAT["vo_script"], ["2 HEARTS?"])
+
+
+def test_publish_status_done_pulls_the_whole_card_down(client):
+    """A finished publish changes the status badge and reveals the engagement block, both of which
+    live in cut_card.html OUTSIDE this fragment's own div. render_status.html has pulled the card
+    down since the UI pass; this one did not, so a publish that completed left the card looking
+    pre-publish until the operator reloaded the page."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.published)
+    job_id = _make_job(client._session_factory, cut_id, status=models.JobStatus.done, progress=100)
+    resp = client.get(f"/api/cuts/{cut_id}/publish-status", params={"job_id": job_id})
+    assert resp.status_code == 200
+    assert f'hx-get="/api/cuts/{cut_id}/card"' in resp.text
+    assert f'hx-target="#cut-card-{cut_id}"' in resp.text
+
+
+def test_publish_status_while_running_does_not_pull_the_card_down(client):
+    """Only the done branch. Pulling the card mid-upload would replace the polling fragment's own
+    parent and stop the poll."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.publishing)
+    job_id = _make_job(client._session_factory, cut_id, status=models.JobStatus.running, progress=40)
+    resp = client.get(f"/api/cuts/{cut_id}/publish-status", params={"job_id": job_id})
+    assert resp.status_code == 200
+    assert "/card" not in resp.text
+
+
+def test_copy_guide_reaches_an_editable_sibling(client):
+    """The object-identity half of this (each sibling getting its own `beats` list) is deliberately
+    NOT asserted: a fresh session re-deserializes the JSON, so the sharing a shallow copy produced
+    was never observable through the route. A test that appeared to pin it passed against the
+    shallow copy too — see the comment at the copy site."""
+    db = client._session_factory()
+    try:
+        reel = models.Reel(context="c", status=models.ReelStatus.guide_ready)
+        db.add(reel)
+        db.flush()
+        beat = {"index": 0, "type": "hook", "vo_script": "one", "visual_direction": "a shot",
+                "on_screen_text": ["one"], "duration_s": 3.0}
+        guide = {"platform": "youtube_shorts", "beats": [beat]}
+        source = models.Cut(reel_id=reel.id, platform=models.CutPlatform.youtube_shorts,
+                            target_length_s=30, status=models.CutStatus.in_review,
+                            guide=guide, caption="cap", hashtags=[])
+        sibling = models.Cut(reel_id=reel.id, platform=models.CutPlatform.instagram_reels,
+                             target_length_s=30, status=models.CutStatus.in_review,
+                             guide={"platform": "instagram_reels", "beats": []})
+        db.add_all([source, sibling])
+        db.commit()
+        source_id, sibling_id = source.id, sibling.id
+    finally:
+        db.close()
+
+    assert client.post(f"/api/cuts/{source_id}/copy-guide").status_code == 200
+
+    db = client._session_factory()
+    try:
+        a, b = db.get(models.Cut, source_id), db.get(models.Cut, sibling_id)
+        assert b.guide["beats"][0]["vo_script"] == "one"
+        assert b.guide["platform"] == "instagram_reels", "each sibling keeps its own platform"
+        assert b.caption == a.caption and b.hashtags == []
+    finally:
+        db.close()

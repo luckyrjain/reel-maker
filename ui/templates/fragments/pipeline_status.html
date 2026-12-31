@@ -6,7 +6,7 @@
 <div
   aria-busy="{{ 'false' if is_final else 'true' }}"
   {% if not is_final %}
-    hx-get="{{ poll_url }}"
+    hx-get="/api/reels/{{ reel.id }}/active-job-fragment"
     hx-trigger="load delay:2s"
     hx-swap="outerHTML"
   {% endif %}

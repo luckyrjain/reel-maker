@@ -33,6 +33,8 @@ SHORT_CODE_LENGTH = 12
 REVIEWERS = ("educator", "ai_check")
 FAMILY_REVIEWERS = ("educator", "elder")  # TOP-3: "elder" is anyone the parent names who knows the topic
 MAX_REPORT_BYTES = 2 * 1024 * 1024
+REPORT_KIND = "ai-check-1"      # the one value _read_ai_report accepts, and ai_check_report writes
+CHECKER_NAME_MAX = 100          # both writers truncated to this by hand
 # Only "content_error" invalidates evidence (EV-5); B5 reads the stored reason.
 REVOKE_REASONS = {"content_error": "The content or answer is wrong", "rights": "Rights or licence problem",
                   "other": "Another reason"}
@@ -402,6 +404,20 @@ class AiCheckResult:
     noted_in_use: int = 0  # passed with a new note, and children use it already
 
 
+def ai_check_report(checker: str, items: list[dict]) -> bytes:
+    """The `ai-check-1` envelope `record_ai_check()` reads, built in the one place that owns it.
+
+    Two callers produce one: `make_lesson.py` for a typed topic and `from_cut.py` for a lesson built
+    from an approved Cut. They each decide their own `items` -- what they checked is genuinely
+    different -- but the envelope, the checker-name cap and the date are this module's business,
+    since this module is what parses them back.
+
+    Each item is {"code", "verdict" ("ok"/"fix"), "answer" ("oN" or None), "notes"}.
+    """
+    return json.dumps({"report": REPORT_KIND, "checker": (checker or "unknown model")[:CHECKER_NAME_MAX],
+                       "checked_on": clock.today().isoformat(), "items": items}).encode()
+
+
 def _read_ai_report(data: bytes) -> tuple[str, date, dict[str, tuple]]:
     try:
         if len(data) > MAX_REPORT_BYTES:
@@ -411,7 +427,7 @@ def _read_ai_report(data: bytes) -> tuple[str, date, dict[str, tuple]]:
         if b"\\u0000" in data:                                  # can this one: refuse them here
             raise ValueError
         checker, on, items = report["checker"], date.fromisoformat(report["checked_on"]), report["items"]
-        if report["report"] != "ai-check-1" or not isinstance(checker, str) or not isinstance(items, list):
+        if report["report"] != REPORT_KIND or not isinstance(checker, str) or not isinstance(items, list):
             raise ValueError
         rows = {}
         for item in items:

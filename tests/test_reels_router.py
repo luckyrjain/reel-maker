@@ -1098,3 +1098,34 @@ def test_a_message_hidden_after_a_flag_is_removed_from_the_niche(client):
         })
 
     assert _latest_reel(client).niche == "football " + england
+
+
+def test_list_reels_cleans_hostile_operator_text(client):
+    """The reel detail page passes context and niche through `safe_text`; the operator's INDEX — the
+    route to every other page — rendered the same two fields raw.
+
+    What actually reaches these columns: control characters and bidi overrides, both of which store
+    fine and then reorder or mangle the surrounding page. NOT a lone surrogate — the one that 500s a
+    response cannot be encoded by the DB driver either, so it can only arrive in LLM-written text
+    (the insights page's hook line, which is where that incident happened), never in a pasted
+    context. `strip_tag_chars` at write time cleans a different class again and leaves both of
+    these."""
+    _make_reel(
+        client._session_factory,
+        context="Ocean facts \x07 with \x1c control chars",
+        niche="finance‮",      # a bidi override: reorders the rest of the page's text
+    )
+    resp = client.get("/api/reels")
+    assert resp.status_code == 200
+    assert "\x07" not in resp.text and "\x1c" not in resp.text
+    assert "‮" not in resp.text
+    assert "Ocean facts" in resp.text and "finance" in resp.text
+
+
+def test_list_reels_still_falls_back_to_a_dash_for_a_niche_that_is_only_whitespace(client):
+    """The filter runs BEFORE the `or "—"` fallback, so a niche of nothing but whitespace or removed
+    characters comes out empty and the fallback shows — rather than rendering a blank cell."""
+    _make_reel(client._session_factory, context="Something", niche="‮ \x07")
+    resp = client.get("/api/reels")
+    assert resp.status_code == 200
+    assert "—" in resp.text
