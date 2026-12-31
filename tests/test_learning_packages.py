@@ -880,7 +880,6 @@ def test_a_report_that_lost_a_race_is_a_clean_error(client, monkeypatch):
     r = client.post("/api/learning/ai-checks", files={"report": ("r.json", b"{}")})
     assert r.status_code == 422 and "another tab" in r.text
 
-
 def test_ai_check_report_round_trips_through_the_reader_that_owns_it(db_session):
     """The envelope had two independent hand-built writers (make_lesson.py and from_cut.py) against
     one reader. A field added to the format would have had to be added in two places, and only one of
@@ -896,7 +895,6 @@ def test_ai_check_report_round_trips_through_the_reader_that_owns_it(db_session)
     result = P.record_ai_check(db_session, data)
     assert result.recorded == 1 and not result.failed
     assert "ai_check" in P.approvals(db_session, code)
-
 
 def test_ai_check_report_caps_the_checker_name_and_names_an_empty_one(db_session):
     """Both old writers truncated to 100 by hand, with two different "unknown model" fallbacks."""

@@ -569,7 +569,8 @@ def client():
 def _make_cut(session_factory, status, video_path="/data/videos/1/youtube_shorts.mp4",
               approved=True):
     """`approved=True` by default: these tests are about publish retries, which only exist for a cut
-    that was approved. A failed RE-RENDER reaching the same status is the case approved=False models."""
+    that was approved. A failed RE-RENDER reaching the same status is the case approved=False
+    models, and tests/test_cuts_publish_router.py covers it."""
     db = session_factory()
     try:
         reel = models.Reel(context="x", status=models.ReelStatus.guide_ready)

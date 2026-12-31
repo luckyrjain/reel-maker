@@ -2,7 +2,6 @@ import copy
 import math
 from datetime import datetime, timezone
 
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
@@ -149,7 +148,7 @@ def trigger_render(cut_id: int, request: Request, db: Session = Depends(get_db))
     if current not in ("draft", "in_review"):
         raise HTTPException(status_code=409, detail=f"Cannot render from status '{current}'")
 
-    # A re-render replaces the video the approval was given for, so the approval does not carry.
+    # A re-render replaces the very video the approval was given for.
     cut.approved_at = None
     transition(cut, "rendering", CUT_TRANSITIONS)
 

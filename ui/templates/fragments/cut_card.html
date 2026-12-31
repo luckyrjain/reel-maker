@@ -366,9 +366,14 @@
         </button>
       </div>
       {% endif %}
-      {# Only offer it when there is a real approval to go back to: a cut that reached `failed` by
-         way of a FAILED RE-RENDER still points at the previous render's video and may never have
-         been approved. #}
+      {# `approved_at`, not just a video: `failed` is reached by a failed RE-RENDER too, and that cut
+         still points at the previous render's file and may never have been approved at all. The
+         route refuses it either way; offering the button would just produce a 409 alert. #}
+      {% if cut.video_path and not cut.approved_at %}
+      <p class="error" style="margin-bottom:8px;">This version has not been approved, so it cannot be
+        published. A re-render that failed leaves the previous video here; review it and approve it
+        if it is the one you want.</p>
+      {% endif %}
       {% if cut.video_path and cut.approved_at %}
       <div id="publish-section-{{ cut.id }}" role="status" aria-live="polite">
         <button class="btn-approve"
