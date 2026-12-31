@@ -51,7 +51,8 @@ def test_the_example_on_the_form_can_be_used_as_it_is():
 @pytest.mark.parametrize("labels", [
     ["HOOK:", "STEP 1:", "STEP 2:", "CTA:"], ["**HOOK**", "**STEP 1**", "**STEP 2**", "**CTA**"],
     ["Hook", "Step 1", "Step 2", "Call to action"], ["## HOOK", "## SAVING & SPENDING", "## Q&A", "## END"],
-    ["HOOK", "RISK (repeat this one)", "WHY IT'S HARD", "OUTRO"],
+    ["HOOK", "RISK (repeat this one)", "**WHY IT'S HARD**", "OUTRO"], ["[HOOK]", "[STEP 1]", "Body:", "[CTA]"],
+    ["1. HOOK", "2. BODY", "HOOK - 3 seconds", "Closing (2s):"],
 ])
 def test_the_usual_ways_to_write_a_label(labels):
     words = ["Is it true?", "Save first.", "Spend later.", "Follow me."]
@@ -60,20 +61,84 @@ def test_the_usual_ways_to_write_a_label(labels):
 
 
 def test_a_label_with_its_words_on_the_same_line():
-    beats = script_parser.parse("Hook: Is it true?\nStep 1: Save first.\nStep 2: Spend later.\nCTA: Follow me.")
-    assert [b.vo_script for b in beats] == ["Is it true?", "Save first.", "Spend later.", "Follow me."]
+    script = "**Hook (0-3s):** Is it true?\nBody: Save first.\nVO: Spend later.\nVisual: a jar\nCTA: Follow me."
+    beats = script_parser.parse(script, own_script=True)
+    assert [b.vo_script for b in beats] == ["Is it true?", "Save first.\nSpend later.", "Follow me."]
+    assert beats[1].visual == "a jar"
 
 
-def test_a_line_in_capitals_under_a_label_is_spoken():
-    beats = script_parser.parse("HOOK\nMONEY IS A HABIT\nSTEP 1: SAVE\nTen percent.\nCTA: FOLLOW ME\nEND\nBYE NOW")
-    assert [b.vo_script for b in beats] == ["MONEY IS A HABIT", "Ten percent.", "FOLLOW ME", "BYE NOW"]
-    beats = script_parser.parse("HOOK\nMONEY IS\nA HABIT\nSTEP 1\nSAVE FIRST\nTen percent.\nSTEP 2\nCTA\nBye.")
-    assert [b.vo_script for b in beats] == ["MONEY IS", "A HABIT", "Ten percent.", "Bye."]
+def test_an_outline_or_a_list_is_not_a_script():
+    for topic in ("Intro: explain what it is\nPoint 1: how it works\nPoint 2: what it costs\nConclusion: start small",
+                  "SIP\nELSS\nPPF\nNPS"):
+        assert not script_parser.is_structured(topic) and script_parser.parse(topic) is None
+
+
+def test_a_line_in_capitals_is_spoken_unless_it_is_a_label():
+    beats = script_parser.parse("HOOK\nMONEY IS A HABIT\nSTEP 1: SAVE\nTen percent.\nDON'T PANIC\nIt comes back.\n"
+                                "STEP 2: INVEST IT\nCTA\nSAVE 500 A MONTH\n\nIT'S FREE\n\nTHANK YOU")
+    assert [b.vo_script for b in beats] == ["MONEY IS A HABIT", "Ten percent.\nDON'T PANIC\nIt comes back.", "INVEST IT",
+                                            "SAVE 500 A MONTH\nIT'S FREE", "THANK YOU"]
+
+
+@pytest.mark.parametrize("script,said", [
+    ("Is it true?\n\nSAVE FIRST\n\nThen spend what is left.\n\nFollow me.", ["Is it true?", "SAVE FIRST", "Then spend what is left.", "Follow me."]),
+    ("IS YOUR MONEY SAFE\n\nSAVE TEN PERCENT\n\nTHEN WAIT\n\nFOLLOW ME", ["IS YOUR MONEY SAFE", "SAVE TEN PERCENT", "THEN WAIT", "FOLLOW ME"]),
+    ("Mutual Funds: risky but strong.\n\nFixed Deposits: safe but slow.\n\nSIP: small amounts.",
+     ["Mutual Funds: risky but strong.", "Fixed Deposits: safe but slow.", "SIP: small amounts."]),
+    ("Meeting Time: 10:30 AM.\n\nSee https://x.in now.\n\nPay ₹500.", ["Meeting Time: 10:30 AM.", "See https://x.in now.", "Pay ₹500."]),
+    ("Step 1: Save. Step 2: Wait. Step 3: Spend.", ["Step 1: Save.", "Step 2: Wait.", "Step 3: Spend."]),
+    ("1. Save first. 2. Wait a bit. 3. Spend with Dr. Rao.", ["1. Save first.", "2. Wait a bit.", "3. Spend with Dr. Rao."]),
+    ("पहले बचाओ। फिर खर्च करो। मुझे फॉलो करो।", ["पहले बचाओ।", "फिर खर्च करो।", "मुझे फॉलो करो।"]),
+])
+def test_word_for_word(script, said):
+    assert [b.vo_script for b in script_parser.parse(script, own_script=True)] == said
+
+
+@pytest.mark.parametrize("space", [" ", "  ", "\n", "\u00a0 "])
+def test_a_name_in_the_middle_of_a_section(space):
+    script = f"HOOK\nWho wins?\nMIDFIELD\nArgentina has an engine.{space}Rodrigo De Paul: He runs all day. Nobody rests.\nEND\nFollow me."
+    beats = script_parser.parse(script)
+    assert [(b.player, b.vo_script) for b in beats] == [
+        ("", "Who wins?"), ("", "Argentina has an engine."), ("Rodrigo De Paul", "He runs all day. Nobody rests."), ("", "Follow me.")]
+    own = script_parser.parse(script, own_script=True)
+    assert own[2].player == "Rodrigo De Paul" and own[2].vo_script == "Rodrigo De Paul: He runs all day. Nobody rests."
+
+
+def test_notes_over_two_lines_with_brackets_or_before_any_words():
+    beats = script_parser.parse("[Visual: first shot]\nHOOK\nHello there.\n[Visual: a kite over a field\nwith red sky]\nBODY\n"
+                                "It rose. [Visual: chart [2024] rising]\nEND\nBye now. [Visual: no end", own_script=True)
+    assert [(b.vo_script, b.visual) for b in beats] == [
+        ("Hello there.", "a kite over a field with red sky"), ("It rose.", "chart [2024] rising"), ("Bye now.", "no end")]
+    beats = script_parser.parse("[Visual: first shot]\nHOOK\nHello.\nBODY\nWords.\nEND\nBye.")
+    assert beats[0].visual == "first shot"
+
+
+def test_no_word_is_lost_repeated_or_moved():
+    """Random scripts out of everything above, used word for word: what is said is what was written."""
+    import random
+    speech = ["Save ten percent.", "THIS IS BIG", "Why? Because: it grows.", "Rodrigo De Paul: he runs.", "At 10:30 we stop!", "DON'T PANIC",
+              "₹500 is enough", "SIP: small amounts.", "It is over.  Virgil van Dijk: he wins.", "- a point", "“Quoted” words…", "Dr. Rao said no.", "R&D"]
+    silent = ["", "[Visual: a dog]", "[Music: calm]", "HOOK", "CTA:", "**BODY**", "Visual: a cat"]
+    rnd = random.Random(7)
+    done = 0
+    for _ in range(3000):
+        lines = [(f"{line} w{i}x", True) if spoken and rnd.random() < 0.5 else (line, spoken) for i, (line, spoken) in enumerate(
+            rnd.choice([(rnd.choice(speech), True), (rnd.choice(silent), False)]) for _ in range(rnd.randint(1, 14)))]
+        beats = script_parser.parse("\n".join(x for x, _s in lines), own_script=True)
+        if beats:
+            done += 1
+            said = " ".join(b.vo_script for b in beats).split()
+            wanted = " ".join(x for x, s in lines if s).split()
+            headings = [x for x, s in lines if s and x in ("THIS IS BIG",)]
+            if script_parser._labelled(script_parser._split_sections(script_parser._prepare("\n".join(x for x, _s in lines))[0], True)) and headings:
+                continue   # in a script with labels, a plain line in capitals over other words is a label
+            assert said == wanted, lines
+    assert done > 1500
 
 
 @pytest.mark.parametrize("words", [
     "Here is the truth: money is a habit.", "The real question is: how much do you need?",
-    "My advice for New York: do not rent.", "Remember: pay yourself first.", "I said it before: Save.",
+    "My advice for New York: do not rent.", "Remember: pay yourself first.", "I said it before: Save.", "The End of Money: it begins.",
 ])
 def test_words_before_a_colon_are_spoken(words):
     assert _strip_label_prefix(words) == words
@@ -83,7 +148,7 @@ def test_words_before_a_colon_are_spoken(words):
 
 
 @pytest.mark.parametrize("line", ["DEFENSE: The wall holds.", "Cristian Romero: The wall holds.", "Hook: The wall holds.",
-                                  "STEP 1: The wall holds.", "DEFENSE: Cristian Romero: The wall holds."])
+                                  "STEP 1: The wall holds.", "Virgil van Dijk: The wall holds.", "Midfield: The wall holds.", "DEFENSE: Cristian Romero: The wall holds."])
 def test_a_label_or_a_name_before_a_colon_is_not_spoken(line):
     assert _strip_label_prefix(line) == "The wall holds."
 
@@ -110,7 +175,8 @@ def test_a_strange_script_takes_no_time():
     import time
     begun = time.monotonic()
     for text in ("A" * 100_000, "A A " * 25_000 + "a", "Ab " * 30_000 + ":", "[a" * 30_000, "[Visual:" * 10_000, "HOOK: " * 20_000 + "x",
-                 " " * 50_000 + "x", "**" * 40_000):
+                 " " * 50_000 + "x", "**" * 40_000, "AAA" + " " * 60_000 + "x", ("AAA" + " " * 300 + "x\n") * 300, "Ab de " * 20_000,
+                 "HOOK (" * 10_000, "[Visual: [" * 10_000, "A. " * 40_000, "Hook - 3" * 9_000):
         script_parser.parse(text, own_script=True)
         _strip_label_prefix(text)
     assert time.monotonic() - begun < 5
@@ -165,6 +231,28 @@ def test_my_own_script_is_never_replaced_and_nothing_is_added(run):
     assert [b["visual_direction"] for b in beats][:3] == [
         "Empty wallet on a wooden desk", "Phone screen with a bank transfer", "suggested wide shot number 2 outside"]
     assert len(done.llm.asked) == 2          # what to show, and the caption: nothing that writes speech
+
+
+def test_nothing_is_asked_that_could_add_words(run):
+    weak = "HOOK\nIs it true?\nBODY\nWarren Buffett waits.\nMORE\nSIP: ten percent.\nCTA\nFollow me."
+    with patch.object(G, "_enrich_with_insight") as enrich, patch.object(G, "_make_conflict_stub") as conflict:
+        done = run(weak, "structured", score=5)
+        assert not enrich.called and not conflict.called
+        assert [b["vo_script"] for b in done.cut.guide["beats"]] == ["Is it true?", "Warren Buffett waits.", "SIP: ten percent.", "Follow me."]
+        conflict.return_value = None
+        run(weak, "auto", score=99)
+        assert enrich.called and conflict.called
+
+
+def test_a_short_note_of_what_to_show_is_kept(run):
+    done = run("HOOK\nWho?\nBODY\nLionel Messi walks.\n[Visual: grass]\nCTA\nBye.", "structured", score=5)
+    assert done.cut.guide["beats"][1]["visual_direction"] == "grass"
+
+
+def test_an_error_with_an_own_script_fails_and_does_not_call_the_ai_writer(run):
+    with patch.object(G, "_generate_from_structured_script", side_effect=RuntimeError("the reason")):
+        done = run(LABELLED, "structured", score=5)
+    assert done.job.status.value == "failed" and "the reason" in done.job.error and not done.standard.called
 
 
 def test_an_own_script_without_labels_is_used_too(run):
@@ -267,6 +355,26 @@ def test_the_page_says_when_the_ai_replaced_a_script(client, db_session):
     db_session.add(job)
     db_session.commit()
     assert "wrote a new one" not in client.get(f"/api/reels/{cut.reel_id}").text
+    db_session.add(models.Job(type=models.JobType.generate, reel_id=cut.reel_id, status=models.JobStatus.done, progress=100,
+                              created_at=job.created_at.replace(year=2001), meta={}))
     job.meta = {"structured_fallback": True, "structured_score": 58}
     db_session.commit()
     assert "Your script scored 58" in client.get(f"/api/reels/{cut.reel_id}").text
+
+
+def test_a_cut_without_a_guide_has_no_form(client, db_session):
+    cut = _cut(db_session, models.CutStatus.draft)
+    cut.guide = None
+    db_session.commit()
+    assert "Save changes" not in client.get(f"/api/reels/{cut.reel_id}").text
+
+
+@pytest.mark.parametrize("status,can", [("in_review", True), ("failed", False)])
+def test_a_thumbnail_is_chosen_only_in_review(client, db_session, status, can):
+    cut = _cut(db_session, models.CutStatus(status), thumbnail_candidates=["/a.jpg", "/b.jpg"], thumbnail_path="/a.jpg")
+    assert ('class="btn-thumbnail' in client.get(f"/api/reels/{cut.reel_id}").text) is can
+
+
+def test_the_first_of_two_notes_is_shown():
+    beats = script_parser.parse("HOOK\nHi.\n[Visual: one]\n[Visual: two]\nBODY\nWords.\n\n[Visual: three]\n\n[Visual: four]\nEND\nBye.")
+    assert [b.visual for b in beats] == ["one", "three", ""]

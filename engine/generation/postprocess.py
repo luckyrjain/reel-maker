@@ -20,10 +20,10 @@ def _strip_label_prefix(text: str) -> str:
     return _clean_vo(text)
 
 
-def clean_guide(guide: MasterGuide, voiceover_mode: str) -> MasterGuide:
+def clean_guide(guide: MasterGuide, voiceover_mode: str, own_script: bool = False) -> MasterGuide:
     """
     Mutate guide in-place to fix label leakage and on_screen_text mismatches.
-    Returns the same object for chaining.
+    Returns the same object for chaining. The words of an `own_script` are not touched.
     """
     is_vo = voiceover_mode not in ("music_only", "silent")
 
@@ -33,7 +33,8 @@ def clean_guide(guide: MasterGuide, voiceover_mode: str) -> MasterGuide:
                 # Strip structural label prefixes, then always re-derive
                 # on_screen_text from the cleaned VO so the compositor's
                 # proportional timing matches the spoken sentences exactly.
-                beat.vo_script = _strip_label_prefix(beat.vo_script)
+                if not own_script:
+                    beat.vo_script = _strip_label_prefix(beat.vo_script)
                 beat.on_screen_text = derive_on_screen(beat.vo_script, max_items=5)
             elif beat.on_screen_text:
                 # Non-VO mode: fix section-label-only lines in place.

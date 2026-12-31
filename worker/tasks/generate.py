@@ -479,7 +479,7 @@ def _try_structured_path(ctx: _GenerationContext, stubs: list[BeatStub]) -> Guid
             ctx.reel, ctx.cuts, ctx.llm, ctx.db, ctx.target_lengths, stubs,
             context=ctx.effective_context, own_script=ctx.own_script,
         )
-        clean_guide(guide, ctx.voiceover_mode)
+        clean_guide(guide, ctx.voiceover_mode, ctx.own_script)
         rule_s, rule_i = score_guide(ctx.effective_context, guide, ctx.max_target, ctx.axis_multipliers)
         score, issues = _combined_score(
             rule_s, rule_i, guide, ctx.effective_context,

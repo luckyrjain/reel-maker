@@ -547,10 +547,11 @@ engine/
     prompt.py         build_messages(prior_feedback=) + build_visuals_messages() — visuals system prompt anchors LLM to per-beat VO only
     script_parser.py  BeatStub + parse() + is_structured() — structured-script extractor;
                       "[Visual: …]" becomes that beat's visual_direction and is never spoken (other
-                      "[Music: …]" notes are dropped); labels may be "CONFLICT / WEAKNESS", "STEP 1:",
-                      "**HOOK**" or a usual name in any case; words before a colon are speech unless they
-                      are a label in capitals, a usual section name or a full name. parse(own_script=True),
-                      for "I wrote a script", also splits a text without labels, and None then means too short;
+                      "[Music: …]" notes are dropped). Taken apart line by line (_label, _split_sections); what might be
+                      speech is spoken: a label is a usual name in any case ("Hook (0-3s):"), a plain line in
+                      capitals, or one that is marked (#, **, [], a colon, " / "). parse(own_script=True), for "I wrote
+                      a script", keeps every word (names before a colon too), splits a text without labels
+                      by paragraphs or sentences, and returns None when it is too short;
                       derive_on_screen(vo, max_items=3) is the single, canonical VO→on-screen-
                       text word-wrap implementation (strips label prefixes via _clean_vo() first)
                       — postprocess.py and engine/generation/guide_edit.py both import this one,
