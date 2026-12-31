@@ -23,8 +23,8 @@
     <p role="status" class="warn">{{ lesson.step }}… This page shows the lesson when it is done. It takes some minutes, up to an hour with a slow AI model. You can close this page and come back.</p>
     {% if waits_long %}<p class="bad">Nothing has started yet. Check that all containers run: docker compose up -d</p>{% endif %}
     {% if error %}<p><a href="/api/learning/lessons/{{ skill }}">Follow the lesson</a></p>{% endif %}
-    {% elif not in_use and (stuck or (lesson and lesson.status == "failed")) %}
-    <div class="bad"><p>{{ "This was stopped half way: the computer or the worker was switched off." if stuck else lesson.error }}</p>
+    {% elif lesson and in_use == lesson.more|default(false, true) and (stuck or lesson.status == "failed") %}
+    <div class="bad"><p>{% if in_use %}New questions for this lesson could not be made. {% endif %}{{ "This was stopped half way: the computer or the worker was switched off." if stuck else lesson.error }}</p>
         <form method="post" action="/api/learning/lessons/{{ skill }}/retry" style="margin-top:10px;"><button type="submit">Try again</button></form></div>
     {% endif %}
 
@@ -44,7 +44,7 @@
     {% elif given.ai_failed %}<p class="form-hint"><a href="/api/learning/packages/{{ p.code }}">Open this item alone</a>, for example to remove it</p>{% endif %}
     {% endfor %}
 
-    {% if waiting %}
+    {% if waiting and not (lesson and lesson_stopped) %}
     <form method="post" action="/api/learning/lessons/{{ skill }}/approve" style="margin:24px 0;">
         <h2 style="font-size:1.1rem;">Is it right?</h2>
         <input type="hidden" name="shown" value="{{ shown }}">
@@ -78,6 +78,7 @@
         <button type="submit" class="secondary">Make more questions</button>
     </form>
     {% endif %}
+    {% endif %}
     {% if in_use %}
     <details style="margin-bottom:24px;"><summary>Stop using this whole lesson</summary>
     <form method="post" action="/api/learning/lessons/{{ skill }}/stop" style="margin-top:10px;">
@@ -85,7 +86,6 @@
         <p class="form-hint">The video and all its questions are taken away at once. If the content is wrong, answers to it no longer count. Afterwards you can have a corrected lesson made from this page.</p>
         <button type="submit" class="secondary">Stop using it</button>
     </form></details>
-    {% endif %}
     {% endif %}
 </main>
 </body>

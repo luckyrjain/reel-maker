@@ -241,7 +241,8 @@ def test_what_a_child_understands_is_read_from_the_answers(db_session, monkeypat
               "S04": E.Skill("S04", taught=True)}
     monkeypatch.setattr(play, "plan", lambda db, child: SimpleNamespace(
         skills=skills, gaps={"S03": "Needs new questions", "S04": "Needs new questions"}, offers=[SimpleNamespace(package=SimpleNamespace(skill="S04"))]))
-    assert studio._understood(db_session) == [{"S01"}]  # used-up questions show nothing: new ones are made (MAKE-9)
+    monkeypatch.setattr(studio, "_more_will_come", lambda db, skill: skill == "S03")
+    assert studio._understood(db_session) == [{"S01", "S04"}]  # used-up questions show nothing while new ones are made (MAKE-9)
 
 
 # --- what a child may open ----------------------------------------------------------------------------------

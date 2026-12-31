@@ -203,7 +203,7 @@ def _lesson_page(request: Request, db: Session, skill: str, *, error: str = "", 
         "in_use": len(waiting) < len(rows), "note": note, "waits_long": busy and lesson.status == "queued" and (
             clock.now() - clock.aware(lesson.updated_at) > timedelta(minutes=2)),
         "can_change": lesson is not None and not busy and not make_lesson.is_stuck(lesson) and len(waiting) == len(rows)
-        and make_lesson.has_text(db, skill),
+        and make_lesson.has_text(db, skill) and lesson.version < make_lesson.MAX_VERSIONS,
         "can_more": make_lesson.can_have_more(db, skill), "lesson_stopped": bool(rows) and all(p.type != "LESSON" for p in rows), "reasons": packages.REVOKE_REASONS,
         "place": courses.of_skill(db, skill), "ages": courses.LEVELS, "removed": not rows and lesson.status == "ready", "can_skip": (bool(waiting) or (not rows and lesson.status != "ready")) and not busy,
         "next": next((s for s in studio.waiting(db) if s != skill), None), "left": sum(s != skill for s in studio.waiting(db)),

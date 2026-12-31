@@ -156,7 +156,7 @@ class State:
             return "being made"
         if skill in self.waiting:
             return "waiting"
-        if lesson is not None and (lesson.status == "failed" or make_lesson.is_stuck(lesson)):
+        if lesson is not None and not lesson.more and (lesson.status == "failed" or make_lesson.is_stuck(lesson)):
             return "failed" if chapter.tries < MAX_TRIES else "given up"
         return "removed"  # the parent revoked it
 
@@ -179,16 +179,31 @@ def waiting(db: Session) -> list[str]:
 
 def _understood(db: Session) -> list[set[str]]:
     """For each child the chapters that it can use alone. The next level is made then, so that it is there once they are
-    remembered too. Used-up questions do not count: new ones are made (MAKE-9)."""
+    remembered too. Used-up questions do not count, because new ones are made (MAKE-9), unless none will ever come."""
     out = []
     for child in db.query(LearningChild).filter(LearningChild.status == "active"):
-        out.append({skill for skill, s in play.plan(db, child).skills.items() if s.independent_at is not None})
+        plan = play.plan(db, child)
+        out.append({skill for skill, s in plan.skills.items() if s.independent_at is not None} | {
+            skill for skill, gap in plan.gaps.items() if gap.startswith("Needs new questions") and not _more_will_come(db, skill)})
     return out
 
 
+def _more_will_come(db: Session, skill: str) -> bool:
+    last = make_lesson.latest(db, skill)
+    if last is None or _refused(last):
+        return False
+    return (last.more and last.status != "ready") or make_lesson.can_have_more(db, skill) or packages.can_wait_for_parent(
+        db, packages.of_skill(db, skill))
+
+
+def _refused(last: LearningLesson) -> bool:
+    """The parent did not want the last new questions: more of them are only made when the parent asks."""
+    return last.more and last.step == "Removed"
+
+
 def _needs_questions(db: Session) -> str | None:
-    """MAKE-9. A lesson made here for which a child has no question left for its next step. A set that failed rests like a
-    chapter, and gets three tries."""
+    """MAKE-9. A lesson made here for which a child has no question left for its next step. A set that failed is
+    tried again after 1, 2, 4, 8 and then every 16 days: an outage must not end it, and a lesson that never works must not cost much."""
     gaps = set()
     for child in db.query(LearningChild).filter(LearningChild.status == "active"):
         plan = play.plan(db, child)
@@ -198,9 +213,9 @@ def _needs_questions(db: Session) -> str | None:
             continue
         last = make_lesson.latest(db, skill)
         if last is not None and last.more and (last.status == "failed" or make_lesson.is_stuck(last)):
-            if last.run < MAX_TRIES and clock.aware(last.updated_at) + RETRY_AFTER <= clock.now():
+            if clock.aware(last.updated_at) + RETRY_AFTER * 2 ** min(max(last.run, 1) - 1, 4) <= clock.now():
                 return skill
-        elif make_lesson.can_have_more(db, skill):
+        elif last is not None and not _refused(last) and make_lesson.can_have_more(db, skill):
             return skill
     return None
 

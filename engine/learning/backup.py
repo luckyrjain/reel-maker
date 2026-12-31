@@ -206,7 +206,7 @@ def back_up(db: Session) -> Path:
 
 
 def _prune(root: Path) -> None:
-    weeks, days, newest = set(), set(), {p.name for p in finished()[:KEEP_ALWAYS]}
+    weeks, days, newest = set(), set(), set([p.name for p in finished() if date.fromisoformat(p.name[:10]) <= clock.today()][:KEEP_ALWAYS])
     for path in sorted(root.iterdir(), reverse=True):  # the newest first
         match = _NAME.fullmatch(path.name)
         day = match and date.fromisoformat(match[1])

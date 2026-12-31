@@ -532,10 +532,20 @@ def can_wait_for_parent(db: Session, rows: list[LearningPackage]) -> bool:
 
 
 def stop_lesson(db: Session, skill: str, reason: str) -> None:
-    """Everything of one lesson at once: a wrong video makes its questions useless too."""
+    """Everything of one lesson at once: a wrong video makes its questions useless too. New questions that are being made for it,
+    or that failed, end with it."""
+    newest = db.query(LearningLesson).filter(LearningLesson.skill == skill).order_by(LearningLesson.id.desc())
+    row = newest.first()
+    while row is not None:  # locked before the items are listed: a worker that is saving new ones finishes first
+        db.query(LearningLesson).filter(LearningLesson.id == row.id).with_for_update().populate_existing().one_or_none()
+        if (last := newest.first()) is row:
+            break
+        row = last
     rows = in_order(db, skill=skill, live=True)
     if not any(p.status == "released" for p in rows):
         raise PackageError("this lesson is not in use")
+    if row is not None and row.more and row.status != "ready":
+        row.status, row.step, row.error, row.run = "ready", "Removed", None, row.run + 1  # its worker can write nothing any more
     for code in sorted(p.code for p in rows):
         revoke(db, code, reason=reason, commit=False)
     db.commit()
@@ -549,6 +559,8 @@ def approve_and_release(db: Session, skill: str, *, shown: str, name: str, check
     rows = of_skill(db, skill)
     if shown != pack_code([p.code for p in rows]) or any(p.status != "released" and p.previewed_at is None for p in rows):
         raise PackageError("this lesson has changed since you opened the page: please look at it again")
+    if not any(p.type == "LESSON" for p in rows) and db.query(LearningLesson.id).filter(LearningLesson.skill == skill).first():
+        raise PackageError("the lesson itself was stopped, so its questions are of no use: stop or remove the rest too")
     out, left = [], []
     for p in rows:
         mine = {"parent", "elder"} if is_family_topic(skill) else {"parent"}

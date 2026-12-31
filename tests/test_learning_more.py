@@ -105,23 +105,82 @@ def test_the_studio_makes_them_by_itself_when_a_child_has_none_left(client, db_s
     assert offered(asha) and "S01" not in play.plan(db_session, child).gaps
 
 
-def test_new_questions_that_fail_rest_and_get_three_tries(client, db_session, writer, in_use, device, clock, few):
-    studio.start(db_session, 5)
-    for c in db_session.query(LearningCourse):
+def no_courses(db):
+    studio.start(db, 5)
+    for c in db.query(LearningCourse):
         c.active = False
-    db_session.commit()
+    db.commit()
+
+
+def test_new_questions_that_fail_are_tried_again_ever_more_rarely(client, db_session, writer, in_use, device, clock, few):
+    no_courses(db_session)
     use_up(device("Asha"), clock)
     writer(httpx.ConnectError("no"))
-    done = []
-    for _ in range(6):
-        done += steps(db_session, 2)
-        clock.tick(hours=25)
-    assert done.count("failed") == 3 and {p.status for p in live(db_session)} == {"released"}
-    page = client.get(f"{URL}/S01").text
-    assert "Make more questions" in page  # the parent can still ask
+    days = []
+    for day in range(50):
+        days += [day] * steps(db_session, 2).count("failed")
+        clock.tick(hours=24, minutes=1)
+    assert days == [0, 1, 3, 7, 15, 31, 47] and {p.status for p in live(db_session)} == {"released"}
+    page, table = client.get(f"{URL}/S01").text, client.get(URL).text
+    assert "New questions for this lesson could not be made" in page and "Try again" in page and "could not be made" in table
     writer()
-    client.post(f"{URL}/S01/more")
-    assert M.latest(db_session, "S01").more
+    clock.tick(days=16)
+    assert steps(db_session, 1) == ["made"]
+    assert "could not be made" not in client.get(f"{URL}/S01").text
+
+
+def test_new_questions_that_were_refused_are_not_made_again(client, db_session, writer, in_use, device, clock, few):
+    no_courses(db_session)
+    use_up(device("Asha"), clock)
+    assert steps(db_session, 1) == ["made"]
+    client.post(f"{URL}/S01/skip")
+    for _ in range(5):
+        clock.tick(hours=48)
+        assert set(steps(db_session, 2)) <= {None}
+    assert M.latest(db_session, "S01").version == 1 and "Make more questions" in client.get(f"{URL}/S01").text
+
+
+def test_new_questions_leave_room_for_a_correction(client, db_session, writer, in_use):
+    M.latest(db_session, "S01").version = M.MAX_VERSIONS - M.KEPT_FOR_CHANGES
+    db_session.commit()
+    assert not M.can_have_more(db_session, "S01") and "Make more questions" not in client.get(f"{URL}/S01").text
+    client.post(f"{URL}/S01/stop", data={"reason": "other"})
+    assert M.change(db_session, "S01", "Shorter.").version == M.MAX_VERSIONS - M.KEPT_FOR_CHANGES + 1
+    row = M.latest(db_session, "S01")
+    row.version, row.status = M.MAX_VERSIONS, "ready"
+    db_session.commit()
+    assert "Make it again with this change" not in client.get(f"{URL}/S01").text
+
+
+@pytest.mark.parametrize("status", ["queued", "working", "failed"])
+def test_stopping_a_lesson_ends_the_new_questions_for_it(client, db_session, writer, in_use, status):
+    row = M.request_more(db_session, "S01")
+    row.status = status
+    db_session.commit()
+    assert "Stop using this whole lesson" in client.get(f"{URL}/S01").text  # also while they are being made
+    client.post(f"{URL}/S01/stop", data={"reason": "content_error"})
+    page = client.get(f"{URL}/S01").text
+    assert live(db_session) == [] and M.latest(db_session, "S01").step == "Removed" and "No child sees it" in page and "Make it again" in page
+    assert M.run(db_session, row.id) is False
+    with pytest.raises(P.PackageError):
+        M.retry(db_session, "S01")
+
+
+def test_questions_without_their_lesson_cannot_be_approved(client, db_session, writer, in_use):
+    M.run(db_session, M.request_more(db_session, "S01").id)
+    P.revoke(db_session, next(p.code for p in live(db_session) if p.type == "LESSON"), reason="other")
+    page = client.get(f"{URL}/S01").text
+    assert "Approve and release" not in page and "Stop using this whole lesson" in page
+    with pytest.raises(P.PackageError, match="lesson itself was stopped"):
+        P.approve_and_release(db_session, "S01", shown=P.pack_code([p.code for p in P.of_skill(db_session, "S01")]), name="A")
+
+
+def test_a_course_goes_on_when_no_new_questions_will_come(client, db_session, writer, in_use, device, clock, few):
+    use_up(device("Asha"), clock)
+    assert studio._understood(db_session) == [set()]  # new ones will be made
+    M.latest(db_session, "S01").draft = None  # restored from an old backup, or imported: nothing to write from
+    db_session.commit()
+    assert studio._understood(db_session) == [{"S01"}]
 
 
 def test_the_same_questions_again_are_not_new(client, db_session, writer, in_use):
@@ -141,8 +200,7 @@ def test_when_no_more_questions_can_be_made(client, db_session, writer):
     with pytest.raises(P.PackageError):
         M.request_more(db_session, "S01")
     P.stop_lesson(db_session, "S01", "other")
-    with pytest.raises(P.PackageError, match="stopped"):
-        M.run(db_session, row.id)
+    assert M.run(db_session, row.id) is False
     assert live(db_session) == [] and client.post(f"{URL}/S99/more").status_code == 404
 
 
@@ -210,6 +268,37 @@ def test_no_new_lesson_while_three_wait_for_their_questions(db_session, device, 
     code = next(o.package.code for o in plan.offers if o.package.skill == "S05")
     play.pick_next(db_session, child.id, code)  # the parent decides otherwise
     assert offered(asha) == code
+
+
+@pytest.mark.parametrize("why", ["understood", "used up"])
+def test_a_subject_that_is_understood_or_has_no_questions_does_not_hold_up_new_lessons(db_session, device, clock, why):
+    for n in range(1, 5):
+        released(db_session, lesson(f"S{n:02}-F90") | {"topic": f"Topic {n}"})
+        for i in range(1, 7):
+            released(db_session, check(f"S{n:02}-F{i:02}") | {"topic": f"Topic {n}"})
+    asha, child = device("Asha"), db_session.query(LearningChild).one()
+    for n in range(3):
+        play.pick_next(db_session, child.id, next(o.package.code for o in play.plan(db_session, child).offers if o.package.skill == f"S{n + 1:02}"))
+        learn(asha)
+        clock.tick(hours=1)
+    assert next(o for o in play.plan(db_session, child).offers if o.package.skill == "S04").later
+    if why == "used up":
+        for p in db_session.query(LearningPackage).filter(LearningPackage.skill == "S01", LearningPackage.type == "CHECK").all():
+            P.revoke(db_session, p.code, reason="other")
+    else:
+        for _ in range(12):
+            plan = play.plan(db_session, child)
+            if plan.skills["S01"].independent_at:
+                break
+            code = next((o.package.code for o in plan.offers if o.package.skill == "S01"), None)
+            if code:
+                play.pick_next(db_session, child.id, code)
+                code = start(asha)
+                asha.post(f"/activities/{code}/answer", data={"choice": 3, "key": f"{KEY}{code[:8]}"})
+                asha.post(f"/activities/{code}/finish")
+            clock.tick(hours=25)
+        assert play.plan(db_session, child).skills["S01"].independent_at
+    assert not next(o for o in play.plan(db_session, child).offers if o.package.skill == "S04").later
 
 
 def test_a_finished_lesson_can_be_watched_again(device, db_session, clock):

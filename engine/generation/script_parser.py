@@ -28,7 +28,7 @@ _PLAIN_CAPS_RE = re.compile(r"^[A-Z][A-Z ]{2,}$")
 _NOTE_RE = re.compile(
     r"\[ ?([A-Za-z][A-Za-z \-]{0,20}?) ?:((?:[^\[\]]|\[[^\[\]]{0,80}\]){0,500})\]"
     r"|\[ ?([A-Za-z][A-Za-z \-]{0,20}?) ?:([^\]\n]*)$"
-    r"|^ ?((?i:visuals?|b-?roll|footage|music|sfx)) ?:(.*)$", re.M)
+    r"|^(?: ?[-*•] )? ?\(?((?i:visuals?|b-?roll|sfx)) ?:(.*)$", re.M)
 _VISUAL_NOTES = {"visual", "visuals", "video", "footage", "shot", "scene", "b-roll", "broll", "image", "photo"}
 _MARK_RE = re.compile("\ufdd0(\\d+)\ufdd1")   # stands for a note while the script is taken apart
 _SPEAKER_RE = re.compile(r"(?im)^ ?(?:vo|voice ?over|narrator) ?: ?")
@@ -137,7 +137,8 @@ def _split_sections(text: str, own_script: bool = False, only_named: bool = Fals
     for line in text.split("\n"):
         line = line.strip()
         here = sections[-1]
-        found = _label(line, after_blank) if line else None
+        marks, bare = "".join(m.group(0) for m in _MARK_RE.finditer(line)), _MARK_RE.sub("", line).strip()
+        found = _label(bare, after_blank) if bare else None
         if found and found[0] == "caps":
             # Right under "HOOK" comes what is said, not one more label.
             under = here.kind == "named" and not here.title and not here.spoken() and not after_blank
@@ -150,16 +151,19 @@ def _split_sections(text: str, own_script: bool = False, only_named: bool = Fals
         kind, name, words = found
         new = _Section(name, [], kind)
         numbered = re.fullmatch(rf"(?i){_NUMBERED}", name)
+        if marks and not words:   # "HOOK [Visual: a wallet]"
+            new.lines = [marks]
         if words and numbered and _CAPS_RE.match(words):
             new.title = words
         elif words:
             new.inline = True
-            new.lines = [f"{name}: {words}" if numbered and own_script else words]
+            new.lines = [(f"{name}: {words}" if numbered and own_script else words) + marks]
         sections.append(new)
     for some in sections:
         if not some.spoken():
             # a title or a line in capitals with nothing under it is what is said
-            alone = some.title or (some.label if some.kind == "caps" else "")
+            # (outside a script used word for word, "ARGENTINA SQUAD REVIEW" over the first label is a heading)
+            alone = some.title or (some.label if some.kind == "caps" and own_script else "")
             some.lines = [alone, *some.lines] if alone else some.lines
             some.inline = True
     return [x for x in sections if x.spoken() or _MARK_RE.search("\n".join(x.lines))]
@@ -167,6 +171,8 @@ def _split_sections(text: str, own_script: bool = False, only_named: bool = Fals
 
 def _prepare(context: str) -> tuple[str, list[str]]:
     """The script with even spacing and a mark in place of each note, and what each note says to show."""
+    # "**HOOK**" keeps its marks, because they show that it is a label; "**Visual:** a jar" does not.
+    context = re.sub(r"\*\*([A-Za-z][A-Za-z \-]{0,20}:)\*\*", r"\1", context)
     text = re.sub(r"[ \t\u00a0]+", " ", re.sub(r"\r\n?", "\n", context).replace("\ufdd0", "").replace("\ufdd1", ""))
     notes: list[str] = []
 
@@ -210,9 +216,13 @@ def is_structured(context: str) -> bool:
 def _sentences(text: str) -> list[str]:
     found: list[str] = []
     for part in re.split(r"(?<=[.!?।]) |\n+", text):
-        if found and re.search(r"(?:^|\W)(?:Dr|Mr|Mrs|Ms|Rs|St|vs|\d{1,2})\.$", found[-1]):
-            found[-1] += " " + part.strip()
-        elif part.strip():
+        said, before = _MARK_RE.sub("", part).strip(), _MARK_RE.sub("", found[-1]).strip() if found else ""
+        if not part.strip():
+            continue
+        # A note is no sentence, and neither is "Dr." or the "1." of a list.
+        if found and (not said or not before or re.search(r"(?:^|\W)(?:Dr|Mr|Mrs|Ms|Rs|St|vs)\.$|^\d{1,2}\.$", before)):
+            found[-1] += (" " if said and before else "") + part.strip()
+        else:
             found.append(part.strip())
     return found
 

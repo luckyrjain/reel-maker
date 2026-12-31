@@ -57,7 +57,7 @@
                 {% elif s.lesson and s.lesson.status == "failed" and not s.in_use %}Could not be made{% if s.waiting %}. The version before is still there{% endif %}
                 {% elif s.waiting %}<strong>Waiting for you</strong>{% if s.in_use %}, partly in use{% endif %}
                 {% elif s.stopped %}<strong>The lesson itself was stopped</strong>, only its questions are in use
-                {% else %}In use{% endif %}</td></tr>
+                {% else %}In use{% if s.lesson and s.lesson.more and s.lesson.status == "failed" %}. New questions for it could not be made{% endif %}{% endif %}</td></tr>
         {% endfor %}
         </tbody>
     </table>

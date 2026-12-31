@@ -36,6 +36,7 @@ KINDS = {"S": "A school topic", "T": "A family topic: someone who knows it has t
 WANTED = {"ACQUIRE": 6, "TRANSFER": 2, "DELAYED": 2}   # asked for: two wrong answers must not use up the practice
 PER_VERSION = 12                 # question numbers kept for each version of a lesson
 MAX_VERSIONS = 40
+KEPT_FOR_CHANGES = 10            # of these: sets of new questions must not use up the versions that a correction needs
 ATTEMPTS = 3
 LONGEST_WORD = 20
 SPOKEN = 400                     # the schema's limit for what is read aloud on one screen
@@ -182,7 +183,7 @@ def has_text(db: Session, skill: str) -> bool:
 def can_have_more(db: Session, skill: str) -> bool:
     """MAKE-9. Whether new questions can be made for this lesson now."""
     newest, rows = latest(db, skill), packages.of_skill(db, skill)
-    return (newest is not None and newest.version < MAX_VERSIONS and _written(db, skill) is not None
+    return (newest is not None and newest.version < MAX_VERSIONS - KEPT_FOR_CHANGES and _written(db, skill) is not None
             and (newest.status not in ("queued", "working")) and any(p.type == "LESSON" and p.status == "released" for p in rows)
             and not packages.can_wait_for_parent(db, rows))
 
@@ -213,6 +214,8 @@ def retry(db: Session, skill: str) -> LearningLesson:
         raise PackageError("this lesson cannot be started again")
     if not row.more:
         _not_in_use(db, skill)
+    elif not any(p.type == "LESSON" and p.status == "released" for p in packages.of_skill(db, skill)):
+        raise PackageError("the lesson was stopped: new questions for it cannot be made any more")
     row.status, row.step, row.error, row.updated_at = "queued", "Waiting to start", None, clock.now()
     db.commit()
     return row
@@ -588,6 +591,7 @@ def write(llm, row: LearningLesson, tell=lambda step: None, used: frozenset[str]
                  "\n\nAsked already:\n- " + "\n- ".join(asked))
     system = "\n".join([_for(level, _WRITER)] + [_LEVELS.get(level)] * (level > 1) + [_FAMILY] * family + [_MORE] * bool(row.more))
     feedback, best, last = "", None, None
+    whole = "all the questions" if row.more else "the whole lesson"
     for attempt in range(1, ATTEMPTS + 1):
         again = f" again ({attempt} of {ATTEMPTS})" if attempt > 1 else ""
         try:
@@ -603,7 +607,7 @@ def write(llm, row: LearningLesson, tell=lambda step: None, used: frozenset[str]
                 found.lesson = []  # the lesson was approved: only its questions are new
         except Rejected as e:
             last = e
-            feedback = f"Your last draft could not be used. {e} Write the whole lesson again and avoid this."
+            feedback = f"Your last draft could not be used. {e} Write {whole} again and avoid this."
             continue
         good = [n for n in range(1, len(draft["questions"]) + 1) if not found.questions.get(n)]
         enough = not packages.missing_questions([draft["questions"][n - 1]["role"] for n in good])
@@ -620,7 +624,7 @@ def write(llm, row: LearningLesson, tell=lambda step: None, used: frozenset[str]
         if score == (False, 0):
             break
         feedback = ("A check of your last draft found these problems:\n- " + "\n- ".join(problems)
-                    + f"\nThis was the draft:\n{written}\nWrite the whole lesson again with the problems solved.")
+                    + f"\nThis was the draft:\n{written}\nWrite {whole} again with the problems solved.")
     if best is None:
         raise PackageError(f"The AI model did not write a usable lesson in {ATTEMPTS} tries. Try again, or say more about what it should teach. "
                            f"The last problem: {str(last)[:300]}")

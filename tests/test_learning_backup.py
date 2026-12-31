@@ -522,6 +522,20 @@ def test_after_a_long_time_off_the_last_backups_stay(family, db_session, dirs, c
     assert len(names(dirs)) == B.KEEP_ALWAYS
 
 
+def test_backups_from_the_future_do_not_push_out_the_newest_real_ones(family, db_session, dirs, clock):
+    now = clock.at
+    clock.at = now + timedelta(days=700)
+    for _ in range(B.KEEP_ALWAYS):
+        B.back_up(db_session)
+        clock.tick(hours=24)
+    for days in (0, 7, 14):
+        clock.at = now + timedelta(days=days)
+        B.back_up(db_session)
+    clock.at = now + timedelta(days=54)
+    B.back_up(db_session)
+    assert len([n for n in names(dirs) if n[:4] < "2028"]) == 4
+
+
 def test_a_restore_says_what_is_missing_and_changes_nothing(family, db_session, empty, dirs):
     folder = B.back_up(db_session)
     asha = child(db_session, "Asha")

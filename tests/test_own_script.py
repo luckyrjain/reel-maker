@@ -74,8 +74,11 @@ def test_an_outline_or_a_list_is_not_a_script():
 
 
 def test_a_line_in_capitals_is_spoken_unless_it_is_a_label():
+    beats = script_parser.parse("ARGENTINA SQUAD REVIEW\n\nGOALKEEPER\nA.\nDEFENSE\nB.\nATTACK\nC.")
+    assert [b.vo_script for b in beats] == ["A.", "B.", "C."]
     beats = script_parser.parse("HOOK\nMONEY IS A HABIT\nSTEP 1: SAVE\nTen percent.\nDON'T PANIC\nIt comes back.\n"
-                                "STEP 2: INVEST IT\nCTA\nSAVE 500 A MONTH\n\nIT'S FREE\n\nTHANK YOU")
+                                "STEP 2: INVEST IT\nCTA\nSAVE 500 A MONTH\n\nIT'S FREE\n\nTHANK YOU", own_script=True)
+    # "THANK YOU" is a heading without text for the AI path; word for word, it is spoken
     assert [b.vo_script for b in beats] == ["MONEY IS A HABIT", "Ten percent.\nDON'T PANIC\nIt comes back.", "INVEST IT",
                                             "SAVE 500 A MONTH\nIT'S FREE", "THANK YOU"]
 
@@ -88,6 +91,8 @@ def test_a_line_in_capitals_is_spoken_unless_it_is_a_label():
     ("Meeting Time: 10:30 AM.\n\nSee https://x.in now.\n\nPay ₹500.", ["Meeting Time: 10:30 AM.", "See https://x.in now.", "Pay ₹500."]),
     ("Step 1: Save. Step 2: Wait. Step 3: Spend.", ["Step 1: Save.", "Step 2: Wait.", "Step 3: Spend."]),
     ("1. Save first. 2. Wait a bit. 3. Spend with Dr. Rao.", ["1. Save first.", "2. Wait a bit.", "3. Spend with Dr. Rao."]),
+    ("India made 82. Then rain came. Follow me.", ["India made 82.", "Then rain came.", "Follow me."]),
+    ("Sound helps.\n\nMusic: it calms you.\n\nFollow me.", ["Sound helps.", "Music: it calms you.", "Follow me."]),
     ("पहले बचाओ। फिर खर्च करो। मुझे फॉलो करो।", ["पहले बचाओ।", "फिर खर्च करो।", "मुझे फॉलो करो।"]),
 ])
 def test_word_for_word(script, said):
@@ -113,6 +118,20 @@ def test_notes_over_two_lines_with_brackets_or_before_any_words():
     assert beats[0].visual == "first shot"
 
 
+@pytest.mark.parametrize("script,shown", [
+    ("Is it true?\nSave ten percent.\nFollow me.\n[Visual: a phone]", ["", "", "a phone"]),
+    ("Is it true?\n[Visual: a]\nSave.\n[Visual: b]\nFollow me.\n[Visual: c]", ["a", "b", "c"]),
+    ("[Visual: a]\nIs it true?\nSave.\nFollow me.\n[Music: calm]", ["a", "", ""]),
+    ("HOOK [Visual: a]\nIs it true?\nBODY [Visual: b]\nSave.\nCTA: [Visual: c]\nFollow me.", ["a", "b", "c"]),
+    ("Hook: Is it true? [Visual: a]\nBody: Save.\nCTA: Follow me. [Visual: c]", ["a", "", "c"]),
+    ("**VO:** Is it true?\n**Visual:** a\n(Visual: x)\n\nSave.\n- Visual: b\n\nFollow me.", ["a", "b", ""]),
+])
+def test_a_note_is_no_sentence_and_belongs_to_the_words_before_it(script, shown):
+    beats = script_parser.parse(script, own_script=True)
+    assert [b.vo_script for b in beats] == ["Is it true?", "Save ten percent." if "ten" in script else "Save.", "Follow me."]
+    assert [b.visual for b in beats] == shown
+
+
 def test_no_word_is_lost_repeated_or_moved():
     """Random scripts out of everything above, used word for word: what is said is what was written."""
     import random
@@ -125,6 +144,7 @@ def test_no_word_is_lost_repeated_or_moved():
         lines = [(f"{line} w{i}x", True) if spoken and rnd.random() < 0.5 else (line, spoken) for i, (line, spoken) in enumerate(
             rnd.choice([(rnd.choice(speech), True), (rnd.choice(silent), False)]) for _ in range(rnd.randint(1, 14)))]
         beats = script_parser.parse("\n".join(x for x, _s in lines), own_script=True)
+        assert beats or sum(s for _x, s in lines) < 3, lines
         if beats:
             done += 1
             said = " ".join(b.vo_script for b in beats).split()
