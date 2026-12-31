@@ -446,14 +446,29 @@ engine/
                       a question AND its key in one call, so nothing had ever checked the key, and a wrong key is
                       the one error neither approval catches (both approvers read the key itself). The check is
                       asked to answer from the narration and the options alone with the marked answer WITHHELD --
-                      a prompt that leaks it is self-grading and proves nothing, which a mutation test pins. It
-                      FAILS CLOSED: an unreachable, unparseable or disagreeing verifier, or a `0` ("the narration
-                      supports no option"), refuses the lesson, because building one is deliberate and retryable.
-                      It runs on whichever check set survived validation, so a redraft is verified not trusted.
-                      A test that drives from_cut() to completion must script TWO replies: the draft and the
-                      answer key. NOTE: main's make_lesson.py does the same keyless answer check for the
-                      typed-topic path and records it as an `ai_check` APPROVAL (packages.record_ai_check,
-                      REVIEWERS), which is the better shape — converging these two is a follow-up
+                      a prompt that leaks it is self-grading and proves nothing, which a mutation test pins. The verdict
+                      is RECORDED, not raised: `_answer_check_report()` returns an `ai-check-1` report and
+                      `from_cut()` returns `(bundle, report)`, which the ROUTE records with
+                      `packages.record_ai_check()` in the same transaction as `import_bundle()` (it can only run
+                      after the packages exist, since a report names codes). This is the shape make_lesson.py
+                      already uses for a typed topic, adopted here in place of the PackageError the first version
+                      raised: `release()` needs the parent plus an educator OR an `ai_check`, so a question whose
+                      key did not survive cannot reach a child on the AI's word, while the rest of the bundle
+                      stays inspectable and the parent is told WHICH question and why (`Not passed: ...` on the
+                      page they are already on). FAILS CLOSED: a disagreement, an answer outside the options, a
+                      `0` ("the narration supports no option") or an unreadable reply all record `ai_failed`,
+                      which removes an earlier pass and undoes the parent's approval. A provider that cannot be
+                      REACHED still raises and fails the build — a reply we cannot trust is a verdict, no reply is
+                      not, and importing three unreleasable questions because the LLM was down would leave the
+                      operator to delete and redo them. Only the CHECK items are reported: this pass examines
+                      answer keys and says nothing about the LESSON, whose video is an already-approved Cut, so a
+                      from_cut lesson still needs a human reviewer exactly as before. Two things the tests must
+                      do, both learned by mutation: drive it through the ROUTE (every tests/test_from_cut.py test
+                      calls record_ai_check itself, so dropping it from the route passed all 33 of them), and
+                      mutate `verdict` and `answer` TOGETHER (record_ai_check compares `answer` with the stored
+                      key itself, so each alone catches the other). It runs on whichever check set survived
+                      validation, so a redraft is verified not trusted. A test that drives from_cut() to
+                      completion must script TWO replies: the draft and the answer key
     ready.py          What is still missing before a child can start (ticket B9, spec section 18): report() behind GET
                       /api/learning/ready. It only reads; the checks by hand are in docs/learning-trial.md
     children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;

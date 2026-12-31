@@ -4,6 +4,11 @@ LLM-drafted from the Cut's own vo_script. Reuses the existing, unmodified
 packages.import_bundle() to ingest the result -- same schema validator, same
 size caps, same two-approval gate before anything releases to a child.
 
+Returns (bundle, ai_check_report): the zip, and an `ai-check-1` report of the
+independent answer-key check, for packages.record_ai_check() to record once the
+bundle is imported. Both go through the caller, because a report names package
+codes and so can only be recorded after the packages exist.
+
 Never import this from packages.py/play.py/children.py (the three
 engine.learning modules child_app.py already legitimately imports).
 
@@ -24,7 +29,7 @@ from api.models import Cut, CutStatus
 from engine.generation import metered_llm
 from engine.generation.guide_schema import PlatformGuide
 from engine.generation.llm import get_enrichment_provider, unwrap_json_list
-from engine.learning import packages
+from engine.learning import clock, packages
 from engine.render.srt import srt_to_vtt
 
 _OFFERED_SKILLS = ("M01", "M03", "M04", "L02", "L04")  # G01 needs `covers` -- see the design doc's Scope
@@ -32,7 +37,7 @@ _MAX_VIDEO_BYTES = packages.MAX_BUNDLE_BYTES - 1 * 1024 * 1024  # margin for the
 _N_CHECKS = 3
 
 
-def from_cut(db: Session, cut_id: int) -> bytes:
+def from_cut(db: Session, cut_id: int) -> tuple[bytes, bytes]:
     # Step 1: load, status gate, video_path-is-set gate.
     cut = db.query(Cut).filter(Cut.id == cut_id).one_or_none()
     if cut is None:
@@ -127,7 +132,7 @@ def from_cut(db: Session, cut_id: int) -> bytes:
 
     # Step 10b: the answer key, checked independently of the model that wrote it. Runs on whichever
     # set of checks survived above, so a redraft is verified rather than trusted. See docs/product.md.
-    _verify_answer_key(db, cut, vo_script, checks, llm)
+    report = _answer_check_report(db, cut, vo_script, checks, llm)
 
     # Step 11: build the zip in memory.
     buf = io.BytesIO()
@@ -138,7 +143,7 @@ def from_cut(db: Session, cut_id: int) -> bytes:
         z.writestr(f"media/{video_sha256}", video_bytes)
         if captions_sha256:
             z.writestr(f"media/{captions_sha256}", captions_bytes)
-    return buf.getvalue()
+    return buf.getvalue(), report
 
 
 def _captions_vtt(cut) -> bytes | None:
@@ -160,8 +165,7 @@ def _captions_vtt(cut) -> bytes | None:
 def _answer_key_messages(vo_script: str, checks: list[dict]) -> list[dict]:
     """Ask the model to ANSWER the drafted questions, without telling it the marked answer.
 
-    This is the only independent check available: the drafter is asked to produce a question and its
-    key in one breath, so nothing has ever checked whether the key is right. Asking a second time —
+    The drafter is asked to produce a question and its key in one breath, so nothing has ever checked whether the key is right. Asking a second time —
     from the narration and the options alone, with `correct_option_id` withheld — is a genuine second
     opinion rather than a model grading its own work.
     """
@@ -181,13 +185,28 @@ def _answer_key_messages(vo_script: str, checks: list[dict]) -> list[dict]:
     ]
 
 
-def _verify_answer_key(db: Session, cut, vo_script: str, checks: list[dict], llm) -> None:
-    """Refuse the bundle unless the independently-derived answer matches the marked one.
+def _answer_check_report(db: Session, cut, vo_script: str, checks: list[dict], llm) -> bytes:
+    """Answer the drafted questions blind, and report the result as an `ai-check-1` AI check.
 
-    FAILS CLOSED, unlike the reel pipeline's quality floors: an unreachable or unparseable verifier
-    refuses the lesson. Building a lesson is a deliberate, retryable action with no urgency, so
-    refusing costs a retry rather than anything a child needed — and a wrong answer key is the one
-    error neither approval reliably catches, because both approvers are reading the key itself.
+    The verdict is RECORDED rather than raised. `packages.record_ai_check()` turns each item into an
+    `ai_check` or `ai_failed` approval, and `release()` needs the parent plus an educator OR an
+    `ai_check` -- so a question whose key does not survive this cannot reach a child on the AI's word
+    alone, while the rest of the bundle stays inspectable instead of vanishing behind an error. That
+    is the shape `make_lesson.py` already uses for a typed topic; this used to raise a `PackageError`
+    and throw the whole build away, which was both harsher and less informative.
+
+    FAILS CLOSED: a disagreeing answer, an answer that is not one of the options, or a reply that
+    cannot be read produces `fix`, which records `ai_failed`, takes away any earlier pass and undoes
+    the parent's approval. Nothing is waved through, and a later good check replaces the failure.
+
+    A provider that cannot be reached at all is a different case and still raises, so the build fails
+    the way `make_lesson.py`'s does: a reply we received but cannot trust is a verdict, while no reply
+    is not a verdict at all, and importing three unreleasable questions because the LLM was down
+    would leave the operator to delete and redo them.
+
+    Only the CHECK items are reported. This pass examines answer keys; it says nothing about the
+    LESSON, whose video is an already-approved Cut, so a from_cut lesson still needs a human
+    reviewer exactly as it did before.
     """
     def ask(meter):
         return unwrap_json_list(meter.complete(_answer_key_messages(vo_script, checks), json_mode=True))
@@ -195,22 +214,38 @@ def _verify_answer_key(db: Session, cut, vo_script: str, checks: list[dict], llm
     try:
         answers = metered_llm.metered_call(db, cut.reel_id, "learning_answer_key", llm, ask)
     except (ValueError, TypeError) as e:
-        raise packages.PackageError(
-            f"The answer key could not be checked, so the lesson was not made: {e}"
-        ) from e
+        answers = packages.PackageError(f"the answer could not be checked: {e}")
+    if isinstance(answers, list) and len(answers) != len(checks):
+        answers = packages.PackageError("the answer check came back for a different number of questions")
+    elif not isinstance(answers, (list, packages.PackageError)):
+        answers = packages.PackageError("the answer check came back in an unusable shape")
 
-    if not isinstance(answers, list) or len(answers) != len(checks):
-        raise packages.PackageError(
-            "The answer key check came back in an unusable shape, so the lesson was not made."
-        )
-    for i, (given, check) in enumerate(zip(answers, checks), start=1):
-        marked = int(check["correct_option_id"][1:])        # "o2" -> 2
-        if isinstance(given, bool) or not isinstance(given, int) or given != marked:
-            raise packages.PackageError(
-                f"Question {i} did not survive the answer check: it is marked {marked} but reading "
-                f"the narration alone gives {given!r}. The lesson was not made — the video may not "
-                f"answer the question clearly enough to ask it."
+    items = []
+    for i, check in enumerate(checks, start=1):
+        marked = int(check["correct_option_id"][1:])          # "o2" -> 2
+        if isinstance(answers, packages.PackageError):
+            given, notes = None, str(answers)
+        else:
+            given = answers[i - 1]
+            given = None if isinstance(given, bool) or not isinstance(given, int) else given
+            notes = "" if given == marked else (
+                "reading the narration alone supports no one option"
+                if given in (0, None) else
+                f'the checker chose "{check["options"][given - 1]["text"]}"'
+                if 1 <= given <= len(check["options"]) else
+                f"the checker answered {given}, which is not one of the options"
             )
+        items.append({
+            "code": packages.version_code(check),
+            # `answer` is what record_ai_check compares with the stored key itself, so a question the
+            # checker answered differently cannot pass however this verdict reads.
+            "verdict": "ok" if not notes else "fix",
+            "answer": f"o{given}" if given and 1 <= given <= len(check["options"]) else None,
+            "notes": notes,
+        })
+    model = llm.model if isinstance(llm.model, str) and llm.model.strip() else "unknown model"
+    return json.dumps({"report": "ai-check-1", "checker": model[:100],
+                       "checked_on": clock.today().isoformat(), "items": items}).encode()
 
 
 def _messages(vo_script: str, feedback: str | None) -> list[dict]:

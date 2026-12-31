@@ -73,6 +73,27 @@ def _answer_key(picks=(1, 1, 1)):
     return json.dumps(list(picks))
 
 
+def _build(db, cut, llm):
+    """What the route does: build, import, record the answer check. Returns the AiCheckResult."""
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        data, report = FC.from_cut(db, cut.id)
+    packages.import_bundle(db, data, commit=False)
+    checked = packages.record_ai_check(db, report, commit=False)
+    db.commit()
+    return checked
+
+
+def _check_verdicts(db):
+    """role per CHECK package, in family order: "ai_check" passed, "ai_failed" did not, None neither."""
+    rows = sorted((r for r in db.query(models.LearningPackage).all() if r.type == "CHECK"),
+                  key=lambda r: r.content["prompt"])
+    out = []
+    for r in rows:
+        given = packages.approvals(db, r.code)
+        out.append("ai_failed" if "ai_failed" in given else ("ai_check" if "ai_check" in given else None))
+    return out
+
+
 def _good_reply(skills=("M01", "M01", "M01")):
     return json.dumps([
         {"skill": s, "prompt": f"Question {i}?", "options": [f"right {i}", f"wrong {i}a", f"wrong {i}b"],
@@ -176,7 +197,7 @@ def test_a_valid_reply_produces_an_importable_bundle_with_matching_content(db_se
     _, cut = _reel_and_cut(db_session, tmp_path)
     llm = FakeLLM([_good_reply(), _answer_key()])
     with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
-        data = FC.from_cut(db_session, cut.id)
+        data, _report = FC.from_cut(db_session, cut.id)
     added, present = packages.import_bundle(db_session, data)
     assert (added, present) == (4, 0)
 
@@ -208,7 +229,7 @@ def test_the_shared_skill_is_the_first_checks_skill_not_a_majority(db_session, t
     _, cut = _reel_and_cut(db_session, tmp_path)
     llm = FakeLLM([_good_reply(skills=("M01", "L02", "M04")), _answer_key()])
     with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
-        data = FC.from_cut(db_session, cut.id)
+        data, _report = FC.from_cut(db_session, cut.id)
     packages.import_bundle(db_session, data)
     rows = db_session.query(models.LearningPackage).all()
     assert all(r.skill == "M01" for r in rows)
@@ -249,7 +270,7 @@ def test_retry_uses_the_retrys_own_skill_not_the_stale_first_attempts(db_session
     _, cut = _reel_and_cut(db_session, tmp_path)
     llm = FakeLLM([_dup_options_reply(skill="M01"), _good_reply(skills=("L02", "L02", "L02")), _answer_key()])
     with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
-        data = FC.from_cut(db_session, cut.id)
+        data, _report = FC.from_cut(db_session, cut.id)
     packages.import_bundle(db_session, data)
     rows = db_session.query(models.LearningPackage).all()
     assert all(r.skill == "L02" for r in rows)
@@ -301,16 +322,69 @@ def test_empty_caption_is_rejected_before_any_llm_call(db_session, tmp_path):
 
 # --- the answer key, checked independently of the model that wrote it -------------------------
 
-def test_a_disagreeing_answer_key_refuses_the_lesson(db_session, tmp_path):
+def test_a_disagreeing_answer_key_cannot_be_released_on_the_ai_check(db_session, tmp_path):
     """The drafter produces the question AND its key in one breath, so nothing checked whether the
-    key was right. Asked again from the narration and the options alone, a different answer means the
-    lesson is not made — this is the one error neither approval reliably catches, because both
-    approvers are reading the key itself."""
+    key was right. Asked again from the narration and the options alone, a different answer records
+    `ai_failed` — and `release()` needs the parent plus an educator OR an `ai_check`, so that
+    question cannot reach a child on the AI's word. This is the one error neither approval reliably
+    catches, because both approvers are reading the key itself.
+
+    Recorded rather than raised (the shape `make_lesson.py` uses): the rest of the bundle stays
+    inspectable, and the parent is told which question did not pass."""
     _, cut = _reel_and_cut(db_session, tmp_path)
-    llm = FakeLLM([_good_reply(), _answer_key((1, 3, 1))])   # question 2 disagrees
-    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
-        with pytest.raises(packages.PackageError, match="Question 2 did not survive the answer check"):
-            FC.from_cut(db_session, cut.id)
+    checked = _build(db_session, cut, FakeLLM([_good_reply(), _answer_key((1, 3, 1))]))  # q2 disagrees
+
+    assert _check_verdicts(db_session) == ["ai_check", "ai_failed", "ai_check"]
+    assert len(checked.failed) == 1 and "chose" in " ".join(checked.failed)
+
+
+def test_a_question_that_did_not_pass_refuses_to_release(db_session, tmp_path):
+    """The verdict is only worth recording if it actually stops the release. Asserted through
+    `release()` itself, not by reading the approval rows back."""
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    _build(db_session, cut, FakeLLM([_good_reply(), _answer_key((1, 3, 1))]))
+
+    failed = next(r for r in db_session.query(models.LearningPackage).all()
+                  if r.type == "CHECK" and "ai_failed" in packages.approvals(db_session, r.code))
+    passed = next(r for r in db_session.query(models.LearningPackage).all()
+                  if r.type == "CHECK" and "ai_check" in packages.approvals(db_session, r.code))
+    for row in (failed, passed):
+        packages.record_preview(db_session, row.code)       # APP-3: the parent must read it first
+        packages.approve_as_parent(db_session, row.code, name="A. Parent", checked_by="A. Parent")
+
+    with pytest.raises(packages.PackageError):
+        packages.release(db_session, failed.code)
+    packages.release(db_session, passed.code)      # the one that passed still releases
+
+
+def test_a_narration_that_answers_nothing_does_not_pass_the_check(db_session, tmp_path):
+    """0 is the verifier's "the narration does not clearly support any option" reply. A question the
+    video does not answer is not a question to ask a child."""
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    checked = _build(db_session, cut, FakeLLM([_good_reply(), _answer_key((1, 1, 0))]))
+    assert _check_verdicts(db_session) == ["ai_check", "ai_check", "ai_failed"]
+    assert "no one option" in " ".join(checked.failed)
+
+
+@pytest.mark.parametrize("reply", ['"two"', "[1, 1]", "[1, 1, 1, 1]", "{}", "not json"])
+def test_an_unusable_answer_check_passes_nothing(db_session, tmp_path, reply):
+    """FAILS CLOSED. A checker that cannot be read is not a checker that agreed: every question is
+    recorded as failed, so none can be released without a person reading it. Building a lesson is
+    deliberate and retryable, so a later good check simply replaces this."""
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    checked = _build(db_session, cut, FakeLLM([_good_reply(), reply]))
+    assert _check_verdicts(db_session) == ["ai_failed"] * 3
+    assert len(checked.failed) == 3
+    # The note says WHY, so the parent is not left guessing whether the question itself is wrong.
+    assert all("the answer check" in note or "could not be checked" in note for note in checked.failed)
+
+
+def test_a_bool_where_an_answer_should_be_fails_only_its_own_question(db_session, tmp_path):
+    """`True == 1` in Python, so a bare bool would otherwise read as "option 1" and pass. The reply
+    itself is readable, so the other two questions are genuinely checked and keep their pass."""
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    _build(db_session, cut, FakeLLM([_good_reply(), "[true, 1, 1]"]))
+    assert _check_verdicts(db_session) == ["ai_failed", "ai_check", "ai_check"]
 
 
 def test_the_answer_check_is_not_told_which_option_is_marked(db_session, tmp_path):
@@ -332,41 +406,22 @@ def test_the_answer_check_is_not_told_which_option_is_marked(db_session, tmp_pat
     assert "1) right 0" in sent
 
 
-def test_a_narration_that_answers_nothing_refuses_the_lesson(db_session, tmp_path):
-    """0 is the verifier's "the narration does not clearly support any option" reply. A question the
-    video does not answer is not a question to ask a child."""
-    _, cut = _reel_and_cut(db_session, tmp_path)
-    llm = FakeLLM([_good_reply(), _answer_key((1, 1, 0))])
-    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
-        with pytest.raises(packages.PackageError, match="Question 3 did not survive"):
-            FC.from_cut(db_session, cut.id)
-
-
-@pytest.mark.parametrize("reply", ['"two"', "[1, 1]", "[1, 1, 1, 1]", "{}", "not json", "[true, 1, 1]"])
-def test_an_unusable_answer_check_refuses_the_lesson(db_session, tmp_path, reply):
-    """FAILS CLOSED, unlike the reel pipeline's quality floors: building a lesson is deliberate and
-    retryable, so refusing costs a retry rather than anything a child needed."""
-    _, cut = _reel_and_cut(db_session, tmp_path)
-    llm = FakeLLM([_good_reply(), reply])
-    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
-        with pytest.raises(packages.PackageError, match="answer"):
-            FC.from_cut(db_session, cut.id)
-
-
-def test_an_unreachable_answer_check_refuses_the_lesson(db_session, tmp_path):
+def test_an_unreachable_answer_check_fails_the_build(db_session, tmp_path):
+    """No reply at all is not a verdict: the build fails rather than importing three questions that
+    nothing could release. A reply we got but cannot read IS a verdict — see the test above."""
     _, cut = _reel_and_cut(db_session, tmp_path)
     llm = FakeLLM([_good_reply(), RuntimeError("provider down")])
     with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
         with pytest.raises(Exception) as caught:
             FC.from_cut(db_session, cut.id)
     assert not isinstance(caught.value, SystemExit)
+    assert not db_session.query(models.LearningPackage).all()
 
 
 def test_a_redrafted_set_is_verified_rather_than_trusted(db_session, tmp_path):
     """The check runs on whichever set survived validation, so a redraft does not skip it."""
     _, cut = _reel_and_cut(db_session, tmp_path)
     llm = FakeLLM([_dup_options_reply(), _good_reply(), _answer_key((2, 1, 1))])
-    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
-        with pytest.raises(packages.PackageError, match="Question 1 did not survive"):
-            FC.from_cut(db_session, cut.id)
+    _build(db_session, cut, llm)
+    assert _check_verdicts(db_session) == ["ai_failed", "ai_check", "ai_check"]
     assert len(llm.seen) == 3

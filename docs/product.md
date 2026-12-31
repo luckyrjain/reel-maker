@@ -211,15 +211,26 @@ not of "the lesson" in general. Already enforced by `release()`.
 **2. The answer key, re-derived independently.** The drafter is asked to produce a question *and* its
 key in one breath, so until now nothing had ever checked whether the key was right — and a wrong key
 is the one error neither approval reliably catches, because both approvers are reading the key
-itself. `from_cut()` now asks a second time: answer these questions from the narration and the
-options alone, with the marked answer withheld. A disagreement refuses the lesson, naming the
-question. It runs on whichever set survived validation, so a redraft is verified rather than trusted.
+itself. Both lesson paths now ask a second time: answer these questions from the narration and the
+options alone, with the marked answer withheld. `make_lesson.py` has done this for a typed topic from
+the start; `from_cut()` does it for a lesson built from an approved Cut. It runs on whichever set
+survived validation, so a redraft is verified rather than trusted.
 
-This **fails closed**, unlike the reel pipeline's quality floors: an unreachable or unparseable
-verifier refuses the lesson. Building a lesson is a deliberate, retryable action with no urgency, so
-refusing costs a retry rather than anything a child needed. The verifier may also answer `0` — "the
-narration does not clearly support any option" — which is likewise a refusal: a question the video
-does not answer is not a question to ask a child.
+The verdict is **recorded, not raised**. It becomes an `ai_check` or `ai_failed` approval of that
+exact version, and `release()` needs the parent plus an educator *or* an `ai_check` — so a question
+whose key did not survive cannot reach a child on the AI's word, while the rest of the lesson stays
+inspectable and the parent is told which question and why. An `ai_failed` also removes an earlier pass
+and undoes the parent's approval, so a later failure reopens something already approved.
+
+This **fails closed**, unlike the reel pipeline's quality floors: a disagreement, an answer outside
+the options, an unreadable reply, or the verifier's own `0` — "the narration does not clearly support
+any option" — all record a failure. A question the video does not answer is not a question to ask a
+child. A provider that cannot be reached at all is the one case that still fails the build outright:
+a reply we received but cannot trust is a verdict, no reply is not a verdict, and importing questions
+nothing could release would only leave them to be deleted and redone.
+
+This pass examines answer keys only. It says nothing about the lesson itself, so a lesson still needs
+a human reviewer; the AI check never substitutes for the parent, only ever for the educator.
 
 **3. Every claim traceable to the video's own narration.** The questions are drafted from `vo_script`
 under a prompt fence, and the reel that produced that narration cleared the `factual_accuracy` and
