@@ -200,6 +200,39 @@ kept.
 **Lessons are not deleted with the child.** They are content the parent made, shared between
 children, and not a record of anyone.
 
+### What must be true before a child sees a lesson
+
+**Decided 2026-12-31.** Three things are mandatory, and one tempting fourth is explicitly not
+promised.
+
+**1. Two human approvals of that exact version.** An educator's and a parent's, of the content hash,
+not of "the lesson" in general. Already enforced by `release()`.
+
+**2. The answer key, re-derived independently.** The drafter is asked to produce a question *and* its
+key in one breath, so until now nothing had ever checked whether the key was right — and a wrong key
+is the one error neither approval reliably catches, because both approvers are reading the key
+itself. `from_cut()` now asks a second time: answer these questions from the narration and the
+options alone, with the marked answer withheld. A disagreement refuses the lesson, naming the
+question. It runs on whichever set survived validation, so a redraft is verified rather than trusted.
+
+This **fails closed**, unlike the reel pipeline's quality floors: an unreachable or unparseable
+verifier refuses the lesson. Building a lesson is a deliberate, retryable action with no urgency, so
+refusing costs a retry rather than anything a child needed. The verifier may also answer `0` — "the
+narration does not clearly support any option" — which is likewise a refusal: a question the video
+does not answer is not a question to ask a child.
+
+**3. Every claim traceable to the video's own narration.** The questions are drafted from `vo_script`
+under a prompt fence, and the reel that produced that narration cleared the `factual_accuracy` and
+`hallucination_risk` floors.
+
+**Not promised: that the underlying facts are true.** Every gate above checks *internal consistency* —
+that the question matches the video, that the video matches the context it was written from. None of
+them consults an external reference, so a context that was wrong when the operator pasted it produces
+a video that is wrong, questions that faithfully test the wrong thing, and an answer key the verifier
+agrees with. The honest mitigation is the human one: the teacher's review pack shows the questions
+and their answers, and a parent who knows the subject is the last check. Closing it properly means a
+reference to check against, which is a different feature from anything here.
+
 ### Both products, one repository, one direction
 
 **Decided 2026-12-31.** As above. The learning platform needs the reel generator's components to
@@ -210,15 +243,8 @@ that a split remains a choice rather than a rewrite.
 
 ## Still to decide
 
-Carried from `docs/known-limitations.md`. Each is load-bearing for a decision someone will otherwise
-make casually, in a pull request, without noticing a line was crossed.
-
-**What level of educational-accuracy verification is mandatory before a child sees a lesson?** Today:
-a teacher approval and a parent approval of a specific version, neither of which checks a fact. An
-LLM drafts the check questions from the video's own narration, so if the narration is wrong the
-questions are confidently wrong in the same direction.
-
----
+Nothing outstanding. The questions this document was written to answer have been answered; the next
+one gets a section under **Decided** when it is.
 
 ## See also
 

@@ -125,6 +125,10 @@ def from_cut(db: Session, cut_id: int) -> bytes:
         for c in checks:
             packages.validate_content(c)  # raises PackageError again if still bad -- propagates
 
+    # Step 10b: the answer key, checked independently of the model that wrote it. Runs on whichever
+    # set of checks survived above, so a redraft is verified rather than trusted. See docs/product.md.
+    _verify_answer_key(db, cut, vo_script, checks, llm)
+
     # Step 11: build the zip in memory.
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
@@ -151,6 +155,62 @@ def _captions_vtt(cut) -> bytes | None:
     except OSError:
         return None
     return srt_to_vtt(srt).encode("utf-8") if srt.strip() else None
+
+
+def _answer_key_messages(vo_script: str, checks: list[dict]) -> list[dict]:
+    """Ask the model to ANSWER the drafted questions, without telling it the marked answer.
+
+    This is the only independent check available: the drafter is asked to produce a question and its
+    key in one breath, so nothing has ever checked whether the key is right. Asking a second time —
+    from the narration and the options alone, with `correct_option_id` withheld — is a genuine second
+    opinion rather than a model grading its own work.
+    """
+    numbered = []
+    for i, c in enumerate(checks, start=1):
+        options = " / ".join(f"{n}) {o['text']}" for n, o in enumerate(c["options"], start=1))
+        numbered.append(f"Q{i}: {c['prompt']}  Options: {options}")
+    system = (
+        "You answer comprehension questions using ONLY the narration given. "
+        "Reply with a JSON array of integers, one per question, each 1, 2 or 3 — the number of the "
+        "option the narration supports. If the narration does not clearly support any option, reply 0 "
+        "for that question. Do not explain."
+    )
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": f"Narration: {vo_script}\n\n" + "\n".join(numbered)},
+    ]
+
+
+def _verify_answer_key(db: Session, cut, vo_script: str, checks: list[dict], llm) -> None:
+    """Refuse the bundle unless the independently-derived answer matches the marked one.
+
+    FAILS CLOSED, unlike the reel pipeline's quality floors: an unreachable or unparseable verifier
+    refuses the lesson. Building a lesson is a deliberate, retryable action with no urgency, so
+    refusing costs a retry rather than anything a child needed — and a wrong answer key is the one
+    error neither approval reliably catches, because both approvers are reading the key itself.
+    """
+    def ask(meter):
+        return unwrap_json_list(meter.complete(_answer_key_messages(vo_script, checks), json_mode=True))
+
+    try:
+        answers = metered_llm.metered_call(db, cut.reel_id, "learning_answer_key", llm, ask)
+    except (ValueError, TypeError) as e:
+        raise packages.PackageError(
+            f"The answer key could not be checked, so the lesson was not made: {e}"
+        ) from e
+
+    if not isinstance(answers, list) or len(answers) != len(checks):
+        raise packages.PackageError(
+            "The answer key check came back in an unusable shape, so the lesson was not made."
+        )
+    for i, (given, check) in enumerate(zip(answers, checks), start=1):
+        marked = int(check["correct_option_id"][1:])        # "o2" -> 2
+        if isinstance(given, bool) or not isinstance(given, int) or given != marked:
+            raise packages.PackageError(
+                f"Question {i} did not survive the answer check: it is marked {marked} but reading "
+                f"the narration alone gives {given!r}. The lesson was not made — the video may not "
+                f"answer the question clearly enough to ask it."
+            )
 
 
 def _messages(vo_script: str, feedback: str | None) -> list[dict]:

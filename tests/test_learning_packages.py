@@ -399,13 +399,13 @@ def test_a_bad_upload_and_unknown_ids_are_clean_errors(client):
 def test_make_a_lesson_from_cut_succeeds_and_shows_on_the_list_page(client, db_session, tmp_path):
     from unittest.mock import patch
 
-    from test_from_cut import FakeLLM, _good_reply, _reel_and_cut
+    from test_from_cut import FakeLLM, _answer_key, _good_reply, _reel_and_cut
 
     _, cut = _reel_and_cut(db_session, tmp_path)
     cuts_page = client.get(URL).text
     assert f"#{cut.id}" in cuts_page
 
-    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=FakeLLM([_good_reply()])):
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=FakeLLM([_good_reply(), _answer_key()])):
         r = client.post(f"{URL}/from-cut/{cut.id}")
     assert r.status_code == 200 and "Imported 4" in r.text
 

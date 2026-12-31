@@ -133,21 +133,12 @@ clicking Approve is the only thing standing between a low-scoring guide and a pl
 
 ## Open questions
 
-`docs/product.md` now exists and carries the answers; the two that are settled are recorded there as
-decisions. These are the four still open, listed here because the answers decide which items above
-are defects and which are accepted trade-offs:
+None outstanding. `docs/product.md` carries the answers as decisions, including the two that changed
+a mechanism rather than only a document: nothing publishes unapproved (`Cut.approved_at`), and a
+lesson's answer key is re-derived independently before a child can see it.
 
-1. What level of educational-accuracy verification is mandatory before a child sees a lesson?
-   (Today: two human approvals, neither of which checks a fact. The floors now refuse a guide whose
-   claims are not traceable to its source; they cannot catch a source that was wrong to begin with.)
-
-**Answered:** *Will anything ever publish or reach a child without a person approving it?* — **No**,
-and it is now enforced rather than assumed (see the invariant above). This is why ARCH-01 and ARCH-03
-stay accepted trade-offs: a person stands between the system and the outcome in both. *What are the retention and deletion guarantees for a child's
-learning record?* — **Kept while in use; deletion is the mechanism, and it is verifiable.** The
-24-month prune I recommended was dropped after reading `evidence.py`: it solves no storage problem
-(~1,500 rows) and conflicts with EV-1. *Which safety and quality failures are non-waivable?* — **Factual accuracy and groundedness**, as per-dimension floors rather
-than weights (see ARCH-01 below). *Is the product a reel generator, a children's learning platform, or
-both?* — **Both**, with the learning platform
-using the reel generator's components to make the videos a child watches, and the dependency
-direction enforced by `tests/test_product_boundary.py` so a split stays possible.
+What the answers did **not** make true, recorded here because the distinction matters: every
+educational-accuracy gate in this system checks *internal consistency* — that a question matches its
+video, that a video matches the context it was written from. None consults an external reference, so
+a context that was wrong when it was pasted produces a wrong video, faithful questions about the wrong
+thing, and an answer key the verifier agrees with. The human approvals are the mitigation.

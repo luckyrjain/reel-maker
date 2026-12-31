@@ -66,6 +66,13 @@ def _reel_and_cut(db_session, tmp_path, *, status=CutStatus.approved, video_path
     return reel, cut
 
 
+def _answer_key(picks=(1, 1, 1)):
+    """The independent answer-key check's reply: the option number per question, 1-based.
+
+    `_good_reply` marks correct_index 0, i.e. option 1, so (1, 1, 1) is the agreeing answer."""
+    return json.dumps(list(picks))
+
+
 def _good_reply(skills=("M01", "M01", "M01")):
     return json.dumps([
         {"skill": s, "prompt": f"Question {i}?", "options": [f"right {i}", f"wrong {i}a", f"wrong {i}b"],
@@ -167,7 +174,7 @@ def test_budget_already_exhausted_is_rejected_before_any_file_read(db_session, t
 
 def test_a_valid_reply_produces_an_importable_bundle_with_matching_content(db_session, tmp_path):
     _, cut = _reel_and_cut(db_session, tmp_path)
-    llm = FakeLLM([_good_reply()])
+    llm = FakeLLM([_good_reply(), _answer_key()])
     with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
         data = FC.from_cut(db_session, cut.id)
     added, present = packages.import_bundle(db_session, data)
@@ -199,7 +206,7 @@ def test_a_valid_reply_produces_an_importable_bundle_with_matching_content(db_se
 
 def test_the_shared_skill_is_the_first_checks_skill_not_a_majority(db_session, tmp_path):
     _, cut = _reel_and_cut(db_session, tmp_path)
-    llm = FakeLLM([_good_reply(skills=("M01", "L02", "M04"))])
+    llm = FakeLLM([_good_reply(skills=("M01", "L02", "M04")), _answer_key()])
     with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
         data = FC.from_cut(db_session, cut.id)
     packages.import_bundle(db_session, data)
@@ -211,7 +218,7 @@ def test_the_shared_skill_is_the_first_checks_skill_not_a_majority(db_session, t
 
 def test_an_unoffered_skill_on_the_first_attempt_is_rejected_clearly(db_session, tmp_path):
     _, cut = _reel_and_cut(db_session, tmp_path)
-    llm = FakeLLM([_good_reply(skills=("G01", "M01", "M01"))])
+    llm = FakeLLM([_good_reply(skills=("G01", "M01", "M01")), _answer_key()])
     with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
         with pytest.raises(packages.PackageError) as exc_info:
             FC.from_cut(db_session, cut.id)
@@ -223,10 +230,10 @@ def test_an_unoffered_skill_on_the_first_attempt_is_rejected_clearly(db_session,
 
 def test_duplicate_option_text_triggers_exactly_one_retry(db_session, tmp_path):
     _, cut = _reel_and_cut(db_session, tmp_path)
-    llm = FakeLLM([_dup_options_reply(), _good_reply()])
+    llm = FakeLLM([_dup_options_reply(), _good_reply(), _answer_key()])
     with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
         FC.from_cut(db_session, cut.id)
-    assert len(llm.seen) == 2
+    assert len(llm.seen) == 3, "two drafting calls, then the independent answer-key check"
 
 
 def test_duplicate_option_text_on_the_retry_too_raises_and_does_not_retry_again(db_session, tmp_path):
@@ -240,7 +247,7 @@ def test_duplicate_option_text_on_the_retry_too_raises_and_does_not_retry_again(
 
 def test_retry_uses_the_retrys_own_skill_not_the_stale_first_attempts(db_session, tmp_path):
     _, cut = _reel_and_cut(db_session, tmp_path)
-    llm = FakeLLM([_dup_options_reply(skill="M01"), _good_reply(skills=("L02", "L02", "L02"))])
+    llm = FakeLLM([_dup_options_reply(skill="M01"), _good_reply(skills=("L02", "L02", "L02")), _answer_key()])
     with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
         data = FC.from_cut(db_session, cut.id)
     packages.import_bundle(db_session, data)
@@ -290,3 +297,76 @@ def test_empty_caption_is_rejected_before_any_llm_call(db_session, tmp_path):
         with pytest.raises(packages.PackageError, match="no caption"):
             FC.from_cut(db_session, cut.id)
     assert len(llm.seen) == 0
+
+
+# --- the answer key, checked independently of the model that wrote it -------------------------
+
+def test_a_disagreeing_answer_key_refuses_the_lesson(db_session, tmp_path):
+    """The drafter produces the question AND its key in one breath, so nothing checked whether the
+    key was right. Asked again from the narration and the options alone, a different answer means the
+    lesson is not made — this is the one error neither approval reliably catches, because both
+    approvers are reading the key itself."""
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    llm = FakeLLM([_good_reply(), _answer_key((1, 3, 1))])   # question 2 disagrees
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        with pytest.raises(packages.PackageError, match="Question 2 did not survive the answer check"):
+            FC.from_cut(db_session, cut.id)
+
+
+def test_the_answer_check_is_not_told_which_option_is_marked(db_session, tmp_path):
+    """Otherwise it is the model grading its own work, which proves nothing."""
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    llm = FakeLLM([_good_reply(), _answer_key()])
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        FC.from_cut(db_session, cut.id)
+
+    check_messages, _ = llm.seen[-1]
+    sent = " ".join(m["content"] for m in check_messages).lower()
+    # Not just the field NAMES: the marked option's VALUE must not leak either, in any spelling.
+    # (A first version of this test only checked for "correct_option_id", and a mutation that
+    # appended `marked=o1` to each question sailed past it.)
+    for leak in ("correct", "marked", "o1", "o2", "o3", "index"):
+        assert leak not in sent, f"the answer check was told {leak!r}: it is grading its own work"
+    assert "narration:" in sent and "q1:" in sent, "it must see the narration and the questions"
+    # The options are offered by position, in order, so the answer is a position and not a hint.
+    assert "1) right 0" in sent
+
+
+def test_a_narration_that_answers_nothing_refuses_the_lesson(db_session, tmp_path):
+    """0 is the verifier's "the narration does not clearly support any option" reply. A question the
+    video does not answer is not a question to ask a child."""
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    llm = FakeLLM([_good_reply(), _answer_key((1, 1, 0))])
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        with pytest.raises(packages.PackageError, match="Question 3 did not survive"):
+            FC.from_cut(db_session, cut.id)
+
+
+@pytest.mark.parametrize("reply", ['"two"', "[1, 1]", "[1, 1, 1, 1]", "{}", "not json", "[true, 1, 1]"])
+def test_an_unusable_answer_check_refuses_the_lesson(db_session, tmp_path, reply):
+    """FAILS CLOSED, unlike the reel pipeline's quality floors: building a lesson is deliberate and
+    retryable, so refusing costs a retry rather than anything a child needed."""
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    llm = FakeLLM([_good_reply(), reply])
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        with pytest.raises(packages.PackageError, match="answer"):
+            FC.from_cut(db_session, cut.id)
+
+
+def test_an_unreachable_answer_check_refuses_the_lesson(db_session, tmp_path):
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    llm = FakeLLM([_good_reply(), RuntimeError("provider down")])
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        with pytest.raises(Exception) as caught:
+            FC.from_cut(db_session, cut.id)
+    assert not isinstance(caught.value, SystemExit)
+
+
+def test_a_redrafted_set_is_verified_rather_than_trusted(db_session, tmp_path):
+    """The check runs on whichever set survived validation, so a redraft does not skip it."""
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    llm = FakeLLM([_dup_options_reply(), _good_reply(), _answer_key((2, 1, 1))])
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        with pytest.raises(packages.PackageError, match="Question 1 did not survive"):
+            FC.from_cut(db_session, cut.id)
+    assert len(llm.seen) == 3
