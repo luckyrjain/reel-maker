@@ -112,11 +112,11 @@ def _stubs_to_platform_guide(
     beats = []
     for s in stubs:
         vd = visuals.get(s.index, "")
-        if _is_degenerate_visual(vd):
+        if _is_degenerate_visual(vd) and not s.visual:
             vd = _fallback_visual(s, niche)
         # If this beat has a known player, ensure their name leads the visual direction.
         # The evaluator and asset sourcer both rely on finding the name in visual_direction.
-        if s.player and vd:
+        if s.player and vd and not s.visual:
             name_parts = s.player.lower().split()
             if not any(p in vd.lower() for p in name_parts):
                 words = (s.player + " " + vd).split()
@@ -227,8 +227,10 @@ def _fallback_caption_hashtags(reel_niche: str | None) -> tuple[str, list[str]]:
 
 
 def _generate_from_structured_script(
-    reel, cuts, llm, db, target_lengths: dict, stubs: list[BeatStub], context: str
+    reel, cuts, llm, db, target_lengths: dict, stubs: list[BeatStub], context: str,
+    own_script: bool = False,
 ) -> MasterGuide:
+    """`own_script`: the person said "I wrote a script", so no sentence or beat is added to it."""
     enrichment_llm = get_enrichment_provider()
     niche = structured_path_niche(reel.niche)
 
@@ -238,10 +240,11 @@ def _generate_from_structured_script(
         m.detail["shallow_beats"] = shallow_before
         m.detail["enriched_beats"] = shallow_before - sum(1 for s in stubs if _is_shallow_beat(s, niche))
 
-    metered_call(db, reel.id, "enrich", enrichment_llm, enrich)
+    if not own_script:
+        metered_call(db, reel.id, "enrich", enrichment_llm, enrich)
 
     conflict_visual: dict[int, str] = {}
-    if not _has_conflict_beat(stubs):
+    if not own_script and not _has_conflict_beat(stubs):
         result = metered_call(db, reel.id, "enrich_conflict", enrichment_llm,
                               lambda m: _make_conflict_stub(context, m, index=len(stubs) - 1))
         if result:
@@ -297,6 +300,9 @@ def _generate_from_structured_script(
     for idx, cv in conflict_visual.items():
         if not visuals.get(idx):
             visuals[idx] = cv
+
+    # What the script itself says to show ("[Visual: …]") comes before any suggestion.
+    visuals.update({s.index: s.visual for s in stubs if s.visual})
 
     caption, hashtags = metered_call(
         db, reel.id, "caption_hashtags", enrichment_llm,
@@ -444,6 +450,7 @@ class _GenerationContext:
     axis_multipliers: dict[str, float] | None
     quality_threshold: int
     llm: Any
+    own_script: bool = False   # "I wrote a script": use the person's words, add nothing, never replace them
 
 
 class GuideResult(NamedTuple):
@@ -470,7 +477,7 @@ def _try_structured_path(ctx: _GenerationContext, stubs: list[BeatStub]) -> Guid
     try:
         guide = _generate_from_structured_script(
             ctx.reel, ctx.cuts, ctx.llm, ctx.db, ctx.target_lengths, stubs,
-            context=ctx.effective_context,
+            context=ctx.effective_context, own_script=ctx.own_script,
         )
         clean_guide(guide, ctx.voiceover_mode)
         rule_s, rule_i = score_guide(ctx.effective_context, guide, ctx.max_target, ctx.axis_multipliers)
@@ -481,8 +488,9 @@ def _try_structured_path(ctx: _GenerationContext, stubs: list[BeatStub]) -> Guid
         # Record path only after structured path succeeds
         ctx.job.meta = {**(ctx.job.meta or {}), "path": "structured", "stub_count": len(stubs) if stubs else 0}
         ctx.db.commit()
-        # Fall through to standard path if quality is too low
-        if score < ctx.quality_threshold:
+        # Fall through to the standard path if quality is too low, but never for a script that the
+        # person asked to have used: for that one the score is only advice.
+        if score < ctx.quality_threshold and not ctx.own_script:
             ctx.job.meta = {**(ctx.job.meta or {}), "structured_score": score, "structured_fallback": True}
             return GuideResult(None, score, issues, None)
         return GuideResult(guide, score, issues, None)
@@ -682,17 +690,24 @@ def generate_guide(self, db, job, reel):
     llm = get_llm_provider()
     quality_threshold = QUALITY_THRESHOLD if is_nvidia_generation() else QUALITY_THRESHOLD_LOCAL
 
+    forced_path = (job.meta or {}).get("generation_path", "auto")
+    own_script = forced_path == "structured"   # "I wrote a script"
+
     ctx = _GenerationContext(
         db=db, job=job, reel=reel, cuts=cuts, platforms=platforms,
         target_lengths=target_lengths, max_target=max_target, voiceover_mode=voiceover_mode,
         effective_context=effective_context, active_notes=active_notes,
         axis_multipliers=settings.evaluator_axis_weight_multipliers or None,
-        quality_threshold=quality_threshold, llm=llm,
+        quality_threshold=quality_threshold, llm=llm, own_script=own_script,
     )
 
     # ── Structured-script fast path ──────────────────────────────────────
-    forced_path = (job.meta or {}).get("generation_path", "auto")
-    stubs = script_parser.parse(effective_context)
+    if own_script:
+        stubs = script_parser.parse(reel.context, own_script=True)
+        if stubs is None:
+            raise ValueError("Your script is too short for a reel: write at least three sentences.")
+    else:
+        stubs = script_parser.parse(effective_context)
     # resolve_generation_path() (shared with the pre-generation cost
     # estimate, which has no stubs to check) decides via is_structured()
     # alone. is_structured() is a cheaper header-count check that parse()
@@ -710,6 +725,8 @@ def generate_guide(self, db, job, reel):
     result = _try_structured_path(ctx, stubs) if use_structured else GuideResult(None, 0, [], None)
 
     # ── Standard LLM path (unstructured context or fallback) ─────────────
+    if result.guide is None and own_script:
+        raise result.exc or ValueError("Your script could not be turned into a reel.")
     if result.guide is None:
         result = _run_standard_path_attempts(ctx, stubs)
 

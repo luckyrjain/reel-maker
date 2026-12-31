@@ -12,12 +12,30 @@ WORDS_PER_SEC = 2.3   # comfortable English speech rate
 MIN_BEAT_S = 3.0      # shorter floor so 2-word beats aren't padded with silence
 MAX_BEAT_S = 30.0
 
-# ALL-CAPS label on its own line, optional leading #
-_SECTION_RE = re.compile(r"(?m)^(?:#+\s*)?([A-Z][A-Z ]{2,})\s*$")
+# A label on its own line: in capitals ("CONFLICT / WEAKNESS", "STEP 1:", "**HOOK**", "# DEFENSE"), or
+# one of the usual section names in any case ("Hook", "Call to action:").
+_NAMED = r"(?:hook|intro|introduction|conflict|weakness|call to action|cta|ending|outro|conclusion|(?:step|part|scene|section|beat|point) \d{1,2})"
+_CAPS = r"(?=[A-Z][^A-Za-z\n]*[A-Z])[A-Z][A-Z0-9 /&'’\-]{2,}"
+_SECTION_RE = re.compile(rf"^(?:#+\s*)?[*_]{{0,2}}({_CAPS}|(?i:{_NAMED})(?:: *{_CAPS})?)\s*(?:\([^()\n]*\)\s*)?:?[*_]{{0,2}}:?\s*$")
+_NAMED_RE = re.compile(rf"(?i:{_NAMED})\b")
+# "Hook: Did you know …": a usual section name with its words on the same line.
+_INLINE_SECTION_RE = re.compile(rf"^[*_]{{0,2}}((?i:{_NAMED}))[*_]{{0,2}}\s*:[*_]{{0,2}}\s+(\S.*)$")
 
-# "PlayerName: rest of text"  — matches anywhere in a string (not just line-start)
+# "[Visual: a red kite over a field]" says what to show. It is never spoken. Other notes in the same
+# form ("[Music: calm]", "[SFX: whoosh]") are not spoken either.
+_NOTE_RE = re.compile(r"\[\s*([A-Za-z][A-Za-z \-]{1,20}?)\s*:\s*([^\]\n]*)\]?")
+_VISUAL_NOTES = {"visual", "visuals", "video", "footage", "shot", "scene", "b-roll", "broll", "image", "photo"}
+
+# "PlayerName: rest of text", at the start of a line or of a sentence only: in "My advice for New York:
+# do not rent" the words before the colon are speech.
 _PLAYER_COLON_RE = re.compile(
-    r"(?<![A-Za-z])([A-Z][a-z]+(?: [A-Z][a-z]+)+):\s*"
+    r"(?m)(?:(?<=[.!?] )|^[ \t]*)([A-Z][a-z]+(?: [A-Z][a-z]+)+):\s*"
+)
+
+# What may stand before a colon without being speech: a label in capitals, a section name, or a person's
+# name. "Here is the truth: …" is speech, and stays.
+_LABEL_PREFIX_RE = re.compile(
+    rf"^(?:(?:{_CAPS}|(?i:{_NAMED})|[A-Z][a-z]+(?: [A-Z][a-z]+)+):\s+)+"
 )
 
 
@@ -29,8 +47,14 @@ def calc_duration(text: str) -> float:
 
 def _clean_vo(text: str) -> str:
     """Strip leading player-name or section-label prefixes from spoken text."""
-    text = re.sub(r"^(?:[A-Z][A-Za-z\s]{2,}:\s+)+", "", text.strip())
-    return text.strip()
+    return _LABEL_PREFIX_RE.sub("", text.strip()).strip()
+
+
+def _take_notes(text: str) -> tuple[str, str]:
+    """(the text without its notes in square brackets, the first thing to show or "")."""
+    shown = [m.group(2).strip() for m in _NOTE_RE.finditer(text) if m.group(1).lower() in _VISUAL_NOTES]
+    spoken = re.sub(r"[ \t]+\n|\n{2,}", "\n", _NOTE_RE.sub("", text)).strip()
+    return spoken, next((s for s in shown if s), "")
 
 
 _MAX_LINE_CHARS = 28  # ~fontsize-60 safe width at 1080px
@@ -141,24 +165,38 @@ def _split_sections(context: str) -> list[tuple[str, str]]:
     """
     parts: list[tuple[str, str]] = []
     current_label = ""
+    waiting = ""   # the label before current_label, if nothing stood under it
     current_lines: list[str] = []
 
     for line in context.splitlines():
         m = _SECTION_RE.match(line.strip())
+        inline = None if m and ":" not in m.group(0).rstrip(":*_ ") else _INLINE_SECTION_RE.match(line.strip())
+        if inline and m and not re.search(r"\d", inline.group(1)):
+            m = None   # "CTA: BUY NOW": the words after the name are speech; in "STEP 1: SAVE" they are a title
+        elif inline and m:
+            inline = None
+        m = m or inline
         if m:
-            if current_lines:
-                body = "\n".join(current_lines).strip()
+            body = "\n".join(current_lines).strip()
+            if not body and waiting and not _NAMED_RE.match(current_label):
+                # A label, then a second line in capitals, then the next label: "HOOK / MONEY IS A HABIT".
+                # The second line is what is said, not one more label.
+                body = current_label
+                parts.append((waiting, body))
+            else:
                 if body:
                     parts.append((current_label, body))
+                waiting = "" if body else current_label
             current_label = m.group(1).strip()
-            current_lines = []
+            current_lines = [inline.group(2)] if inline else []
         else:
             current_lines.append(line)
 
-    if current_lines:
-        body = "\n".join(current_lines).strip()
-        if body:
-            parts.append((current_label, body))
+    body = "\n".join(current_lines).strip()
+    if not body and waiting and not _NAMED_RE.match(current_label):
+        body, current_label = current_label, waiting
+    if body:
+        parts.append((current_label, body))
 
     return parts
 
@@ -172,6 +210,7 @@ class BeatStub:
     vo_script: str
     duration_s: float
     on_screen_text: list[str] = field(default_factory=list)
+    visual: str = ""         # what the script itself says to show
 
 
 def _section_to_beats(label: str, body: str, start_index: int) -> list[BeatStub]:
@@ -182,23 +221,19 @@ def _section_to_beats(label: str, body: str, start_index: int) -> list[BeatStub]
     entries = _split_by_player_entries(body)
     if not entries:
         # Whole body is one general beat
-        vo = _clean_vo(body)
-        if vo:
-            beats.append(BeatStub(
-                index=idx, beat_type="body", section=label, player="",
-                vo_script=vo, duration_s=calc_duration(vo),
-                on_screen_text=derive_on_screen(vo),
-            ))
         return beats
 
     for player, text in entries:
-        vo = _clean_vo(text)
+        spoken, visual = _take_notes(text)
+        vo = _clean_vo(spoken)
         if not vo:
+            if beats and visual and not beats[-1].visual:
+                beats[-1].visual = visual
             continue
         beats.append(BeatStub(
             index=idx, beat_type="body", section=label, player=player,
             vo_script=vo, duration_s=calc_duration(vo),
-            on_screen_text=derive_on_screen(vo),
+            on_screen_text=derive_on_screen(vo), visual=visual,
         ))
         idx += 1
 
@@ -215,16 +250,43 @@ def is_structured(context: str) -> bool:
     return len([s for s in _split_sections(context) if s[0]]) >= 3
 
 
-def parse(context: str) -> list[BeatStub] | None:
+def _without_headers(context: str) -> list[tuple[str, str]]:
+    """A script without three labels, in parts: its paragraphs, or else its sentences in groups."""
+    text = "\n\n".join(body for _label, body in _split_sections(context))
+    parts = [p.strip() for p in re.split(r"\n\s*\n", text) if _take_notes(p)[0]]
+    if len(parts) < 3:
+        parts, words = [], 0
+        for sentence in re.split(r"(?<=[.!?।])\s+|\n+", text):
+            if not sentence.strip():
+                continue
+            # the first sentence is the hook; after it, a new part about every 25 words
+            if not parts or len(parts) == 1 or words >= 25:
+                parts.append(sentence.strip())
+                words = 0
+            else:
+                parts[-1] += "\n" + sentence.strip()
+            words += len(sentence.split())
+        if len(parts) == 2:   # a short script: the last sentence is the closing line
+            head, _, last = parts[1].rpartition("\n")
+            parts = [parts[0], head, last] if head else parts
+    return [("", p) for p in parts]
+
+
+def parse(context: str, own_script: bool = False) -> list[BeatStub] | None:
     """
     Return a list of BeatStubs if context is a structured labelled script,
     otherwise return None.
 
-    Requires at least 3 distinct section headers to be treated as structured.
+    Requires at least 3 distinct section headers to be treated as structured. With `own_script` (the
+    person said "I wrote a script") a text without them is split by its paragraphs or sentences, so that
+    their words are used; None then means that it is too short for a reel.
     """
-    if not is_structured(context):
+    if is_structured(context):
+        sections = _split_sections(context)
+    elif own_script:
+        sections = _without_headers(context)
+    else:
         return None
-    sections = _split_sections(context)
 
     beats: list[BeatStub] = []
 
@@ -237,7 +299,7 @@ def parse(context: str) -> list[BeatStub] | None:
             section_beats[0].beat_type = "hook"
         beats.extend(section_beats)
 
-    if not beats:
+    if not beats or (own_script and len(beats) < 3):
         return None
 
     # Last beat → cta

@@ -66,7 +66,8 @@ def enrich_context(self, db, job, reel):
     heartbeat(db, job, 30)
 
     # ── Step 2: Enrich if below threshold (skip for structured scripts) ────
-    is_structured = _is_structured_script(reel.context)
+    # "I wrote a script" means that its words are used as they are, with or without section labels.
+    is_structured = _is_structured_script(reel.context) or (job.meta or {}).get("generation_path") == "structured"
     if score < ENRICH_THRESHOLD and not is_structured:
         heartbeat(db, job, 40)
         def enrich(m):

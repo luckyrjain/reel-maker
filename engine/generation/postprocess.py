@@ -9,11 +9,7 @@ Fixes two recurring LLM mistakes that cannot be caught by Pydantic validation:
 import re
 
 from engine.generation.guide_schema import MasterGuide
-from engine.generation.script_parser import derive_on_screen
-
-# Matches patterns like  "GOALKEEPER: ", "MIDFIELD: ", "Cristian Romero: "
-# at the START of a vo_script line — these are structural labels, not speech.
-_LABEL_PREFIX = re.compile(r"^(?:[A-Z][A-Za-z\s]{2,}:\s+)+")
+from engine.generation.script_parser import _clean_vo, derive_on_screen
 
 # A line that is ONLY an all-caps section label, e.g. "DEFENSE", "ENDING"
 _SECTION_LABEL_ONLY = re.compile(r"^[A-Z][A-Z\s]{2,}$")
@@ -21,7 +17,7 @@ _SECTION_LABEL_ONLY = re.compile(r"^[A-Z][A-Z\s]{2,}$")
 
 def _strip_label_prefix(text: str) -> str:
     """Remove leading structural labels from a vo_script string."""
-    return _LABEL_PREFIX.sub("", text).strip()
+    return _clean_vo(text)
 
 
 def clean_guide(guide: MasterGuide, voiceover_mode: str) -> MasterGuide:
