@@ -7,10 +7,11 @@ For the parent running it. The rules behind it are in [the build spec](specs/202
 1. Update the app:
    ```
    git pull
-   docker compose build
-   docker compose run --rm api alembic upgrade head
-   docker compose up -d
+   docker compose --profile learning build
+   docker compose --profile learning run --rm api alembic upgrade head
+   docker compose --profile learning up -d
    ```
+   `--profile learning` matters: without it the child's app is not started. On Linux, first run `mkdir -p data && sudo chown 1000 data`, because the app may write only there. The app starts again by itself after the computer restarts, as long as Docker does.
 2. Open `http://localhost:8000/api/learning/packages` and import the six `_with_video.zip` files. If you imported older bundles, items marked **older version** have been replaced: open those, and only those, and revoke them ("Another reason"). Check first that the one you keep is the lesson with the video. Revoking cannot be undone, and a question that did not change is shared by both bundles.
 3. Get the content checked, in the way that fits:
    - **For your own child:** choose `ai-check-report.json` under "Import an AI check report". Items with a note need a closer look from you. An item marked "AI: not passed" cannot be released without a teacher (a family topic: without someone who knows it). An AI can miss what a person would see, so do not skip the next step.
@@ -24,11 +25,11 @@ For the parent running it. The rules behind it are in [the build spec](specs/202
 
 ### Making your own lessons
 
-Open **Lessons** (`http://localhost:8000/api/learning/lessons`), type a topic and press **Make the lesson**, or press **Make** beside one of the suggestions lower on the page. This needs an AI model: set `NVIDIA_API_KEY` in `.env`, or run Ollama with the model named there. After some minutes one page shows the video, the questions and what the AI check found. Watch and listen to all of it, then press **Approve and release** once, or write what should be different. An AI wrote it and an AI checked it, so facts can be wrong. For a family topic someone who knows it looks at the page too. An imported lesson can be approved on such a page as well.
+Open **Lessons** (`http://localhost:8000/api/learning/lessons`), type a topic and press **Make the lesson**, or press **Make** beside one of the suggestions lower on the page. This needs an AI model: set `NVIDIA_API_KEY` in `.env`, or run Ollama on this computer with the model named there (on Linux, Ollama has to listen on all addresses: `OLLAMA_HOST=0.0.0.0`). After some minutes one page shows the video, the questions and what the AI check found. Watch and listen to all of it, then press **Approve and release** once, or write what should be different. An AI wrote it and an AI checked it, so facts can be wrong. For a family topic someone who knows it looks at the page too. An imported lesson can be approved on such a page as well.
 
 ### Letting the lessons come by themselves
 
-On the same page, choose how many lessons should wait for you and press **Start**. The app then plans chapters for every subject, makes them one after the other, and goes on to a deeper level when your child has understood one. Press **Look at the next lesson**, watch it, approve it, and go on to the next. Nothing reaches your child without your approval. Try two or three lessons first, to see whether the AI model writes well enough. If many wait for you, choose a smaller number: a lesson approved without watching is a lesson nobody has checked. The computer and the worker and beat containers have to run.
+On the same page, choose how many lessons should wait for you and press **Start**. The app then plans chapters for every subject, makes them one after the other, and goes on to a deeper level when your child has understood one. When your child has used up the questions of a lesson, it makes new ones, and they wait for you like a lesson. Press **Look at the next lesson**, watch it, approve it, and go on to the next. Nothing reaches your child without your approval. Try two or three lessons first, to see whether the AI model writes well enough. If many wait for you, choose a smaller number: a lesson approved without watching is a lesson nobody has checked. The computer and the worker and beat containers have to run.
 
 ## 2. Check by hand (once)
 

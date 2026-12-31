@@ -163,6 +163,7 @@ def _lessons_page(request: Request, db: Session, *, message: str = "", error: st
     made = {row.skill: row for row in db.query(LearningLesson).order_by(LearningLesson.id)}  # the last one of each
     subjects = [{"skill": s, "name": names.get(s) or made[s].topic, "lesson": made.get(s),
                  "stuck": s in made and make_lesson.is_stuck(made[s]),
+                 "stopped": any(p.skill == s for p in live) and not any(p.skill == s and p.type == "LESSON" for p in live),
                  "waiting": sum(p.skill == s and p.status != "released" for p in live),
                  "in_use": sum(p.skill == s and p.status == "released" for p in live)}
                 for s in sorted({p.skill for p in live} | {s for s, row in made.items() if row.status != "ready"}, key=packages.skill_order)]
@@ -201,8 +202,10 @@ def _lesson_page(request: Request, db: Session, skill: str, *, error: str = "", 
         "ask_who_checked": any(packages.needs_someone_who_knows(db, p) for p in waiting),
         "in_use": len(waiting) < len(rows), "note": note, "waits_long": busy and lesson.status == "queued" and (
             clock.now() - clock.aware(lesson.updated_at) > timedelta(minutes=2)),
-        "can_change": lesson is not None and not busy and not make_lesson.is_stuck(lesson) and len(waiting) == len(rows) and bool(rows),
-        "place": courses.of_skill(db, skill), "ages": courses.LEVELS, "removed": not rows and lesson.status == "ready", "can_skip": (bool(rows) or lesson.status != "ready") and not busy and len(waiting) == len(rows),
+        "can_change": lesson is not None and not busy and not make_lesson.is_stuck(lesson) and len(waiting) == len(rows)
+        and make_lesson.has_text(db, skill) and lesson.version < make_lesson.MAX_VERSIONS,
+        "can_more": make_lesson.can_have_more(db, skill), "lesson_stopped": bool(rows) and all(p.type != "LESSON" for p in rows), "reasons": packages.REVOKE_REASONS,
+        "place": courses.of_skill(db, skill), "ages": courses.LEVELS, "removed": not rows and lesson.status == "ready", "can_skip": (bool(waiting) or (not rows and lesson.status != "ready")) and not busy,
         "next": next((s for s in studio.waiting(db) if s != skill), None), "left": sum(s != skill for s in studio.waiting(db)),
         "message": message, "error": error}, status_code=status_code)
 
@@ -269,6 +272,17 @@ def switch_course(course_id: int, on: bool = Form(False), db: Session = Depends(
     return RedirectResponse(_LESSONS, status_code=303)
 
 
+@router.post("/courses/{course_id}/next", response_class=HTMLResponse)
+def make_course_next(course_id: int, request: Request, db: Session = Depends(get_db)):
+    course = db.get(LearningCourse, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found")
+    course.wanted_at, course.active, course.next_try = clock.now(), True, None
+    db.commit()
+    run = studio.settings_row(db)
+    return _lessons_page(request, db, message=f"\"{course.name}\" comes next." + ("" if run and run.on else " Press Start above, and its chapters are planned and made."))
+
+
 @router.get("/lessons/{skill}", response_class=HTMLResponse)
 def show_lesson(request: Request, skill: str = Depends(_skill), db: Session = Depends(get_db)):
     return _lesson_page(request, db, skill)
@@ -302,6 +316,23 @@ def retry_lesson(request: Request, skill: str = Depends(_skill), db: Session = D
         return page
     _start(db, lesson)
     return RedirectResponse(f"{_LESSONS}/{skill}", status_code=303)
+
+
+@router.post("/lessons/{skill}/more", response_class=HTMLResponse)
+def more_questions(request: Request, skill: str = Depends(_skill), db: Session = Depends(get_db)):
+    """MAKE-9"""
+    lesson, page = _on_lesson(request, db, skill, lambda: make_lesson.request_more(db, skill))
+    if page:
+        return page
+    _start(db, lesson)
+    return RedirectResponse(f"{_LESSONS}/{skill}", status_code=303)
+
+
+@router.post("/lessons/{skill}/stop", response_class=HTMLResponse)
+def stop_lesson(request: Request, skill: str = Depends(_skill), reason: str = Form(""), db: Session = Depends(get_db)):
+    """MAKE-10"""
+    _, page = _on_lesson(request, db, skill, lambda: packages.stop_lesson(db, skill, reason))
+    return page or RedirectResponse(f"{_LESSONS}/{skill}", status_code=303)
 
 
 @router.post("/lessons/{skill}/skip", response_class=HTMLResponse)

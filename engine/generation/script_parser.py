@@ -12,13 +12,36 @@ WORDS_PER_SEC = 2.3   # comfortable English speech rate
 MIN_BEAT_S = 3.0      # shorter floor so 2-word beats aren't padded with silence
 MAX_BEAT_S = 30.0
 
-# ALL-CAPS label on its own line, optional leading #
-_SECTION_RE = re.compile(r"(?m)^(?:#+\s*)?([A-Z][A-Z ]{2,})\s*$")
+# ── what is a label, a note or a name ─────────────────────────────────────────
+# The rule for every doubt: what might be speech is spoken. A lost sentence is worse than a label read out.
 
-# "PlayerName: rest of text"  — matches anywhere in a string (not just line-start)
-_PLAYER_COLON_RE = re.compile(
-    r"(?<![A-Za-z])([A-Z][a-z]+(?: [A-Z][a-z]+)+):\s*"
-)
+_NUMBERED = r"(?:step|part|scene|section|beat|point) \d{1,2}"
+_NAMED = rf"(?:hook|intro|introduction|body|main|main point|conflict|weakness|call to action|cta|ending|end|outro|conclusion|closing|{_NUMBERED})"
+_SECONDS = r"\(?\d{1,3}(?: ?[-–] ?\d{1,3})? ?(?:s|secs?|seconds)\)?"
+# "Hook", "HOOK:", "Hook (0-3s): Did you know …", "HOOK - 3 seconds"
+_NAMED_LINE_RE = re.compile(rf"(?i)^({_NAMED})(?: \([^()]*\))?(?: ?[-–:]? ?{_SECONDS})? ?(?:: ?(.*))?$")
+_CAPS_RE = re.compile(r"^[A-Z][A-Z0-9 /&'’\-]{2,}$")
+_PLAIN_CAPS_RE = re.compile(r"^[A-Z][A-Z ]{2,}$")
+
+# "[Visual: a red kite over a field]" says what to show. It is never spoken. Other notes in the same form
+# ("[Music: calm]", "[SFX: whoosh]") are not spoken either. A note may run over lines and hold brackets.
+_NOTE_RE = re.compile(
+    r"\[ ?([A-Za-z][A-Za-z \-]{0,20}?) ?:((?:[^\[\]]|\[[^\[\]]{0,80}\]){0,500})\]"
+    r"|\[ ?([A-Za-z][A-Za-z \-]{0,20}?) ?:([^\]\n]*)$"
+    r"|\( ?((?i:visuals?|b-?roll|sfx)) ?:([^()\n]*)\)"
+    r"|^(?: ?[-*•] )? ?((?i:visuals?|b-?roll|sfx)) ?:(.*)$", re.M)
+_VISUAL_NOTES = {"visual", "visuals", "video", "footage", "shot", "scene", "b-roll", "broll", "image", "photo"}
+_MARK_RE = re.compile("\ufdd0(\\d+)\ufdd1")   # stands for a note while the script is taken apart
+_SPEAKER_RE = re.compile(r"(?im)^(?: ?[-*•] )? ?(?:vo|voice ?over|narrator) ?: ?")
+
+_NAME = r"[A-Z][a-zà-ÿ]+(?:(?: (?:de|da|di|dos|del|van|der|den|von|el|al))* [A-Z][a-zà-ÿ]+)+"
+# "PlayerName: rest of text", at the start of a line or of a sentence only: in "My advice for New York:
+# do not rent" the words before the colon are speech.
+_PLAYER_COLON_RE = re.compile(rf"(?m)(?:(?<=[.!?] )|^ ?)({_NAME}): ?")
+# What may stand before a colon without being speech, outside a script that is used word for word: a label
+# in capitals, a section name or part of a team, or a person's name. "Here is the truth: …" is speech.
+_POSITIONS = r"(?:goalkeepers?|defen[cs]e|defenders?|midfield|midfielders?|attack|attackers?|forwards?|strikers?|bench)"
+_LABEL_PREFIX_RE = re.compile(rf"^(?:(?:[A-Z][A-Z0-9 /&'’\-]{{2,40}}|(?i:{_NAMED}|{_POSITIONS})|{_NAME}): )+")
 
 
 def calc_duration(text: str) -> float:
@@ -29,8 +52,7 @@ def calc_duration(text: str) -> float:
 
 def _clean_vo(text: str) -> str:
     """Strip leading player-name or section-label prefixes from spoken text."""
-    text = re.sub(r"^(?:[A-Z][A-Za-z\s]{2,}:\s+)+", "", text.strip())
-    return text.strip()
+    return _LABEL_PREFIX_RE.sub("", text.strip()).strip()
 
 
 _MAX_LINE_CHARS = 28  # ~fontsize-60 safe width at 1080px
@@ -65,102 +87,102 @@ def derive_on_screen(vo: str, max_items: int = 3) -> list[str]:
     return result
 
 
-def _split_by_player_entries(body: str) -> list[tuple[str, str]]:
+def _split_by_player_entries(body: str, own_script: bool = False) -> list[tuple[str, str]]:
     """
-    Split a body string on 'PlayerName: ...' patterns wherever they appear.
-    Returns [(player_name, text), ...].
-    Empty player_name means general commentary.
-
-    Example input:
-      "Cristian Romero: Romero defends like every duel is personal.
-       Lisandro Martinez: Lisandro is proof... This isn't glamorous."
-
-    Output:
-      [("Cristian Romero", "Romero defends like every duel is personal."),
-       ("Lisandro Martinez", "Lisandro is proof..."),
-       ("", "This isn't glamorous.")]
+    Split a body on 'PlayerName: ...' at the start of a line or a sentence: [(player_name, text), ...],
+    in the order of the script. An empty player_name means general commentary. In a script that is used
+    word for word the name stays in the text, because it may be speech ("Mutual Funds: risky").
     """
     entries: list[tuple[str, str]] = []
-    pos = 0
-    prev_player = ""
-
+    pos, player = 0, ""
     for m in _PLAYER_COLON_RE.finditer(body):
-        # Text before this match belongs to the previous player (or is intro)
-        chunk = body[pos:m.start()].strip()
-        if chunk:
-            entries.append((prev_player, chunk))
-        prev_player = m.group(1)
-        pos = m.end()
-
-    # Remaining text
-    remaining = body[pos:].strip()
-    if remaining:
-        # Check if remaining contains a clear "general commentary" portion
-        # (sentences that don't start with a name) — split off from player text
-        sentences = re.split(r"(?<=[.!?])\s+", remaining)
-        player_lines = []
-        general_lines = []
-        for sent in sentences:
-            # If sentence starts with a previously-seen player name or looks generic, it's general
-            if _PLAYER_COLON_RE.match(sent):
-                player_lines.append(sent)
-            else:
-                general_lines.append(sent)
-
-        if player_lines:
-            # These are sub-entries within the last player block
-            for sub in player_lines:
-                m2 = _PLAYER_COLON_RE.match(sub)
-                if m2:
-                    entries.append((prev_player, ""))
-                    prev_player = m2.group(1)
-                    entries.append((prev_player, sub[m2.end():].strip()))
-                    prev_player = ""
-                else:
-                    general_lines.insert(0, sub)
-
-        player_text = " ".join(player_lines).strip() if player_lines else remaining if not general_lines else ""
-        general_text = " ".join(general_lines).strip()
-
-        if not player_lines and remaining:
-            entries.append((prev_player, remaining))
-        else:
-            if player_text:
-                entries.append((prev_player, player_text))
-            if general_text:
-                entries.append(("", general_text))
-
-    # Remove empty text entries
-    return [(p, t) for p, t in entries if t.strip()]
+        entries.append((player, body[pos:m.start()]))
+        player, pos = m.group(1), m.start() if own_script else m.end()
+    entries.append((player, body[pos:]))
+    return [(p, t.strip()) for p, t in entries if t.strip()]
 
 
-def _split_sections(context: str) -> list[tuple[str, str]]:
-    """
-    Return [(label, body_text), ...] including a synthetic '' label for any
-    intro text that appears before the first section header.
-    """
-    parts: list[tuple[str, str]] = []
-    current_label = ""
-    current_lines: list[str] = []
+@dataclass
+class _Section:
+    label: str
+    lines: list[str]
+    kind: str = ""        # "named", "caps", or "" for text before the first label
+    title: str = ""       # "STEP 1: SAVE FIRST"
+    inline: bool = False  # its words began on the line of the label
 
-    for line in context.splitlines():
-        m = _SECTION_RE.match(line.strip())
-        if m:
-            if current_lines:
-                body = "\n".join(current_lines).strip()
-                if body:
-                    parts.append((current_label, body))
-            current_label = m.group(1).strip()
-            current_lines = []
-        else:
-            current_lines.append(line)
+    def spoken(self) -> str:
+        return _MARK_RE.sub("", "\n".join(self.lines)).strip()
 
-    if current_lines:
-        body = "\n".join(current_lines).strip()
-        if body:
-            parts.append((current_label, body))
 
-    return parts
+def _label(line: str, after_blank: bool) -> tuple[str, str, str | None] | None:
+    """(kind, label, words on the same line) if this line is a label."""
+    marked = line.startswith("#") or re.fullmatch(r"\*\*.+\*\*:?", line) is not None
+    text = line.lstrip("#").replace("**", "").replace("__", "").strip(" *_")
+    if text.startswith("[") and text.endswith("]"):
+        marked, text = True, text[1:-1].strip()
+    m = _NAMED_LINE_RE.match(re.sub(r"^\d{1,2}[.)] ?", "", text))
+    if m:
+        return "named", m.group(1), (m.group(2) or "").strip() or None
+    core = re.sub(r" ?\([^()]*\)$", "", text.rstrip(": ")).strip()
+    if not _CAPS_RE.match(core) or len(re.findall("[A-Z]", core)) < 2:
+        return None
+    # "DON'T PANIC" and "SAVE 500 A MONTH" are speech; "CONFLICT / WEAKNESS" is not.
+    sure = marked or core != text or (not re.search(r"\d", core) and ("/" in core or (" & " in core and after_blank)))
+    return ("caps", core, None) if sure or _PLAIN_CAPS_RE.match(core) else None
+
+
+def _split_sections(text: str, own_script: bool = False, only_named: bool = False) -> list[_Section]:
+    """The parts of a prepared script (see _prepare). With `only_named`, a line in capitals is speech."""
+    sections = [_Section("", [])]
+    after_blank = True
+    for line in text.split("\n"):
+        line = line.strip()
+        here = sections[-1]
+        marks, bare = "".join(m.group(0) for m in _MARK_RE.finditer(line)), _MARK_RE.sub("", line).strip()
+        found = _label(bare, after_blank) if bare else None
+        if found and found[0] == "caps":
+            # Right under "HOOK" comes what is said, not one more label.
+            under = here.kind == "named" and not here.title and not here.spoken() and not after_blank
+            if only_named or under:
+                found = None
+        after_blank = not line
+        if not found:
+            here.lines.append(line.replace("**", "").replace("__", ""))
+            continue
+        kind, name, words = found
+        new = _Section(name, [], kind)
+        numbered = re.fullmatch(rf"(?i){_NUMBERED}", name)
+        if marks and not words:   # "HOOK [Visual: a wallet]"
+            new.lines = [marks]
+        if words and numbered and _CAPS_RE.match(words):
+            new.title = words
+        elif words:
+            new.inline = True
+            new.lines = [(f"{name}: {words}" if numbered and own_script else words) + marks]
+        sections.append(new)
+    for some in sections:
+        if not some.spoken():
+            # a title or a line in capitals with nothing under it is what is said
+            # (outside a script used word for word, "ARGENTINA SQUAD REVIEW" over the first label is a heading)
+            alone = some.title or (some.label if some.kind == "caps" and own_script else "")
+            some.lines = [alone, *some.lines] if alone else some.lines
+            some.inline = True
+    return [x for x in sections if x.spoken() or _MARK_RE.search("\n".join(x.lines))]
+
+
+def _prepare(context: str) -> tuple[str, list[str]]:
+    """The script with even spacing and a mark in place of each note, and what each note says to show."""
+    # "**HOOK**" keeps its marks, because they show that it is a label; "**Visual:** a jar" does not.
+    context = re.sub(r"\*\*([A-Za-z][A-Za-z \-]{0,20})(?::\*\*|\*\* ?:)", r"\1:", context)
+    text = re.sub(r"[ \t\u00a0]+", " ", re.sub(r"\r\n?", "\n", context).replace("\ufdd0", "").replace("\ufdd1", ""))
+    notes: list[str] = []
+
+    def take(m: re.Match) -> str:
+        name = next(g for g in m.group(1, 3, 5, 7) if g).strip().lower()
+        said = next((g for g in m.group(2, 4, 6, 8) if g), "")
+        notes.append(" ".join(said.split()) if name in _VISUAL_NOTES else "")
+        return f"\ufdd0{len(notes) - 1}\ufdd1"
+    return _SPEAKER_RE.sub("", _NOTE_RE.sub(take, text)), notes
 
 
 @dataclass
@@ -172,79 +194,111 @@ class BeatStub:
     vo_script: str
     duration_s: float
     on_screen_text: list[str] = field(default_factory=list)
+    visual: str = ""         # what the script itself says to show
 
 
-def _section_to_beats(label: str, body: str, start_index: int) -> list[BeatStub]:
-    """Parse one section body into BeatStubs — one per player + one for general lines."""
-    beats: list[BeatStub] = []
-    idx = start_index
-
-    entries = _split_by_player_entries(body)
-    if not entries:
-        # Whole body is one general beat
-        vo = _clean_vo(body)
-        if vo:
-            beats.append(BeatStub(
-                index=idx, beat_type="body", section=label, player="",
-                vo_script=vo, duration_s=calc_duration(vo),
-                on_screen_text=derive_on_screen(vo),
-            ))
-        return beats
-
-    for player, text in entries:
-        vo = _clean_vo(text)
-        if not vo:
-            continue
-        beats.append(BeatStub(
-            index=idx, beat_type="body", section=label, player=player,
-            vo_script=vo, duration_s=calc_duration(vo),
-            on_screen_text=derive_on_screen(vo),
-        ))
-        idx += 1
-
-    return beats
+def _labelled(sections: list[_Section]) -> bool:
+    return sum(1 for x in sections if x.kind and not x.inline) >= 3
 
 
 def is_structured(context: str) -> bool:
     """True when context has ≥3 labelled sections — the same test parse() applies.
 
+    A label counts only when it has a line of its own and words under it: notes like "Intro: explain
+    what this is" are a topic for the AI, not a script.
+
     Single source of truth: callers that only need the yes/no answer (the
     enrichment guard) must use this rather than their own header regex, or the
     two can disagree about the same input.
     """
-    return len([s for s in _split_sections(context) if s[0]]) >= 3
+    return _labelled(_split_sections(_prepare(context)[0]))
 
 
-def parse(context: str) -> list[BeatStub] | None:
+def _sentences(text: str) -> list[str]:
+    found: list[str] = []
+    for part in re.split(r"(?<=[.!?।]) |\n+", text):
+        said, before = _MARK_RE.sub("", part).strip(), _MARK_RE.sub("", found[-1]).strip() if found else ""
+        if not part.strip():
+            continue
+        # A note is no sentence, and neither is "Dr." or the "1." of a list.
+        if found and (not said or not before or re.search(r"(?:^|\W)(?:Dr|Mr|Mrs|Ms|Rs|St|vs)\.$|^\d{1,2}\.$", before)):
+            found[-1] += (" " if said and before else "") + part.strip()
+        else:
+            found.append(part.strip())
+    return found
+
+
+def _by_paragraph(sections: list[_Section]) -> list[tuple[str, str]]:
+    """A script without three labels, in parts: its paragraphs, or else its sentences in groups."""
+    parts: list[tuple[str, str]] = []
+    for section in sections:
+        for paragraph in re.split(r"\n\n+", "\n".join(section.lines)):
+            if _MARK_RE.sub("", paragraph).strip():
+                parts.append((section.label, paragraph.strip()))
+            elif paragraph.strip():   # only a note: it belongs to the words before it, or else after it
+                if parts:
+                    parts[-1] = (parts[-1][0], parts[-1][1] + "\n" + paragraph.strip())
+                else:
+                    parts.append(("", paragraph.strip()))
+    if sum(1 for _l, p in parts if _MARK_RE.sub("", p).strip()) >= 3:
+        return parts
+    groups, words = [], 0
+    for sentence in _sentences("\n".join(p for _l, p in parts)):
+        # the first sentence is the hook; after it, a new part about every 25 words
+        if len(groups) < 2 or words >= 25:
+            groups.append(sentence)
+            words = 0
+        else:
+            groups[-1] += "\n" + sentence
+        words += len(sentence.split())
+    if len(groups) == 2 and "\n" in groups[1]:   # a short script: the last sentence is the closing line
+        groups[1:] = groups[1].rsplit("\n", 1)
+    return [("", g) for g in groups]
+
+
+def parse(context: str, own_script: bool = False) -> list[BeatStub] | None:
     """
     Return a list of BeatStubs if context is a structured labelled script,
     otherwise return None.
 
-    Requires at least 3 distinct section headers to be treated as structured.
+    Requires at least 3 distinct section headers to be treated as structured. With `own_script` (the
+    person said "I wrote a script") every word is kept, and a text without three labels is split by its
+    paragraphs or sentences; None then means that it is too short for a reel.
     """
-    if not is_structured(context):
+    text, notes = _prepare(context)
+    sections = _split_sections(text, own_script)
+    if _labelled(sections):
+        parts = [(x.label, "\n".join(x.lines)) for x in sections]
+    elif own_script:
+        parts = _by_paragraph(_split_sections(text, own_script, only_named=True))
+    else:
         return None
-    sections = _split_sections(context)
 
     beats: list[BeatStub] = []
+    waiting = ""   # something to show that came before any words
+    for label, body in parts:
+        for player, entry in _split_by_player_entries(body, own_script):
+            shown = [notes[int(n)] for n in _MARK_RE.findall(entry) if int(n) < len(notes)]
+            visual = next((x for x in shown if x), "")
+            vo = re.sub(r" *\n[ \n]*", "\n", re.sub(" {2,}", " ", _MARK_RE.sub("", entry))).strip()
+            vo = vo if own_script else _clean_vo(vo)
+            if not vo:
+                if beats and not beats[-1].visual:
+                    beats[-1].visual = visual
+                elif not beats:
+                    waiting = waiting or visual
+                continue
+            beats.append(BeatStub(
+                index=len(beats), beat_type="body" if beats else "hook", section=label, player=player,
+                vo_script=vo, duration_s=calc_duration(vo),
+                on_screen_text=derive_on_screen(vo), visual=visual or waiting,
+            ))
+            waiting = ""
 
-    for s_idx, (label, body) in enumerate(sections):
-        section_beats = _section_to_beats(label, body, len(beats))
-        if not section_beats:
-            continue
-        # First beat of the first section (or intro block) → hook
-        if not beats and section_beats:
-            section_beats[0].beat_type = "hook"
-        beats.extend(section_beats)
-
-    if not beats:
+    if not beats or (own_script and len(beats) < 3):
         return None
 
     # Last beat → cta
     beats[-1].beat_type = "cta"
-
-    # Re-number sequentially
-    for i, b in enumerate(beats):
-        b.index = i
 
     return beats

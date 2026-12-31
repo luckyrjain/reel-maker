@@ -112,6 +112,12 @@ def families(content: dict) -> set[str]:
     return {scene["family"] for scene in content["scenes"] if "family" in scene}
 
 
+def _is_printable(value) -> bool:
+    if isinstance(value, str):
+        return printable(value) == value
+    return all(map(_is_printable, [*value, *value.values()] if isinstance(value, dict) else value if isinstance(value, list) else ()))
+
+
 def validate_content(content) -> None:
     """PKG-1 and PKG-6: the schema, then the rules a schema cannot express."""
     kind = content.get("type") if isinstance(content, dict) else None
@@ -121,6 +127,8 @@ def validate_content(content) -> None:
     if error:
         where = "/".join(str(p) for p in error.absolute_path) or "package"
         raise PackageError(f"{where}: {error.message[:200]}")
+    if not _is_printable(content):  # PostgreSQL could store a NUL in JSON, but never read it again
+        raise PackageError("a text has control characters or halves of characters in it")
     seen = content.get("topic", "x").replace("\u200c", "").replace("\u200d", "")  # joiners that some scripts need
     if not seen.strip() or not seen.isprintable():
         raise PackageError("topic may use only letters, signs and ordinary spaces")
@@ -209,7 +217,7 @@ def _read_bundle(data: bytes) -> tuple[list[tuple[str, dict]], dict[str, bytes]]
                     raise PackageError(f"unexpected file {entry.filename[:80]}")
     except PackageError:
         raise
-    except (zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, NotImplementedError,
+    except (zipfile.BadZipFile, ValueError, NotImplementedError,  # ValueError: no UTF-8, no JSON, a number with thousands of digits
             RuntimeError, RecursionError, EOFError, OSError, zipfile.zlib.error) as e:
         raise PackageError("this is not a readable content bundle") from e
     if not contents:
@@ -516,6 +524,33 @@ def missing_questions(roles: list[str]) -> str:
     return ", ".join(f"{n - roles.count(role)} more {role}" for role, n in NEEDED.items() if roles.count(role) < n)
 
 
+def can_wait_for_parent(db: Session, rows: list[LearningPackage]) -> bool:
+    """Whether the parent could release something of these now. What a check did not pass does not count."""
+    mine = {"parent", "elder"}  # who an elder is, the parent writes on the same page
+    return any(p.status in ("draft", "approved") and may_be_released(p.skill, {*approvals(db, p.code), *(
+        mine if is_family_topic(p.skill) else {"parent"})}) for p in rows)
+
+
+def stop_lesson(db: Session, skill: str, reason: str) -> None:
+    """Everything of one lesson at once: a wrong video makes its questions useless too. New questions that are being made for it,
+    or that failed, end with it."""
+    newest = db.query(LearningLesson).filter(LearningLesson.skill == skill).order_by(LearningLesson.id.desc())
+    row = newest.first()
+    while row is not None:  # locked before the items are listed: a worker that is saving new ones finishes first
+        db.query(LearningLesson).filter(LearningLesson.id == row.id).with_for_update().populate_existing().one_or_none()
+        if (last := newest.first()) is row:
+            break
+        row = last
+    rows = in_order(db, skill=skill, live=True)
+    if not any(p.status == "released" for p in rows):
+        raise PackageError("this lesson is not in use")
+    if row is not None and row.more and row.status != "ready":
+        row.status, row.step, row.error, row.run = "ready", "Removed", None, row.run + 1  # its worker can write nothing any more
+    for code in sorted(p.code for p in rows):
+        revoke(db, code, reason=reason, commit=False)
+    db.commit()
+
+
 def approve_and_release(db: Session, skill: str, *, shown: str, name: str, checked_by: str = "") -> list[str]:
     """MAKE-6. One decision about one page, all or nothing: `shown` is the pack code of exactly what was on it. Items that
     may not be released are left out if a child can do without them; otherwise nothing changes. Returns what was left out."""
@@ -524,6 +559,8 @@ def approve_and_release(db: Session, skill: str, *, shown: str, name: str, check
     rows = of_skill(db, skill)
     if shown != pack_code([p.code for p in rows]) or any(p.status != "released" and p.previewed_at is None for p in rows):
         raise PackageError("this lesson has changed since you opened the page: please look at it again")
+    if not any(p.type == "LESSON" for p in rows) and db.query(LearningLesson.id).filter(LearningLesson.skill == skill).first():
+        raise PackageError("the lesson itself was stopped, so its questions are of no use: stop or remove the rest too")
     out, left = [], []
     for p in rows:
         mine = {"parent", "elder"} if is_family_topic(skill) else {"parent"}

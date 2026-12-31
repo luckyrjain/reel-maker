@@ -1,3 +1,4 @@
+import math
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
@@ -161,8 +162,9 @@ async def update_cut(cut_id: int, request: Request, db: Session = Depends(get_db
     cut = db.get(models.Cut, cut_id, with_for_update=True)   # see trigger_render
     if not cut:
         raise HTTPException(status_code=404, detail="Cut not found")
-    if cut.status.value != "in_review":
-        raise HTTPException(status_code=409, detail="Can only edit cuts with status 'in_review'")
+    # Also before the first render and after a failed one: a beat that cannot be rendered must be repairable.
+    if cut.status.value not in ("draft", "in_review", "failed") or cut.platform_post_id:
+        raise HTTPException(status_code=409, detail="Can only edit cuts with status 'draft', 'in_review' or 'failed'")
 
     if form.get("caption", "").strip():
         cut.caption = form["caption"].strip()
@@ -185,7 +187,9 @@ async def update_cut(cut_id: int, request: Request, db: Session = Depends(get_db
                 except ValueError:
                     pass
                 else:
-                    guide_changed |= set_beat_field(beats, i, "duration_s", new_duration)
+                    if math.isfinite(new_duration):   # a length outside Beat's limits would fail every render
+                        new_duration = min(max(new_duration, 1.0), 30.0)
+                        guide_changed |= set_beat_field(beats, i, "duration_s", new_duration)
             if form.get(f"beat_{i}_visual_direction", "").strip():
                 guide_changed |= set_beat_field(
                     beats, i, "visual_direction", form[f"beat_{i}_visual_direction"]

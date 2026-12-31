@@ -23,12 +23,15 @@
     <p role="status" class="warn">{{ lesson.step }}… This page shows the lesson when it is done. It takes some minutes, up to an hour with a slow AI model. You can close this page and come back.</p>
     {% if waits_long %}<p class="bad">Nothing has started yet. Check that all containers run: docker compose up -d</p>{% endif %}
     {% if error %}<p><a href="/api/learning/lessons/{{ skill }}">Follow the lesson</a></p>{% endif %}
-    {% elif not in_use and (stuck or (lesson and lesson.status == "failed")) %}
-    <div class="bad"><p>{{ "This was stopped half way: the computer or the worker was switched off." if stuck else lesson.error }}</p>
+    {% elif lesson and in_use == lesson.more|default(false, true) and (stuck or lesson.status == "failed") %}
+    <div class="bad"><p>{% if in_use %}New questions for this lesson could not be made. {% endif %}{{ "This was stopped half way: the computer or the worker was switched off." if stuck else lesson.error }}</p>
         <form method="post" action="/api/learning/lessons/{{ skill }}/retry" style="margin-top:10px;"><button type="submit">Try again</button></form></div>
     {% endif %}
 
-    {% if removed %}<p>This lesson was removed.</p>{% endif %}
+    {% if lesson and lesson.brief %}<details style="margin-bottom:16px;"><summary>What this lesson was asked to teach</summary><p style="white-space:pre-line;">{{ lesson.brief }}</p></details>{% endif %}
+    {% if removed %}<p>This lesson was removed. No child sees it.{% if can_change %} You can have it made again below, with what should be different.{% endif %}</p>{% endif %}
+    {% if lesson_stopped and not busy %}<p class="bad">The lesson itself is not in use any more, only questions about it. Stop the whole lesson below. Then you can have a corrected one made.</p>{% endif %}
+    {% if in_use and waiting and not busy %}<p class="warn">This lesson is in use. New questions for it wait for you: they are marked "Nobody uses this yet".</p>{% endif %}
     {% if not busy %}
     {% for p, given in items %}
     {% if p.type == "CHECK" %}<h2 style="font-size:1rem;margin:18px 0 6px;">{{ {"ACQUIRE": "Practice", "TRANSFER": "Using it in a new way", "DELAYED": "Remembering it later"}[p.role] }}</h2>{% endif %}
@@ -37,10 +40,11 @@
     {% if given.ai_check and given.ai_check.reply %}<p role="note" class="warn">The AI check asks you to look at this: {{ given.ai_check.reply }}</p>{% endif %}
     {% if not given.ai_check and not given.ai_failed and not given.educator and not given.elder %}<p role="note" class="warn">Nobody has checked this yet.</p>{% endif %}
     {% if p.status == "released" %}<p class="form-hint">In use. <a href="/api/learning/packages/{{ p.code }}">Stop using it</a></p>
+    {% elif in_use %}<p class="form-hint"><strong>Nobody uses this yet.</strong> <a href="/api/learning/packages/{{ p.code }}">Open this item alone</a></p>
     {% elif given.ai_failed %}<p class="form-hint"><a href="/api/learning/packages/{{ p.code }}">Open this item alone</a>, for example to remove it</p>{% endif %}
     {% endfor %}
 
-    {% if waiting %}
+    {% if waiting and not (lesson and lesson_stopped) %}
     <form method="post" action="/api/learning/lessons/{{ skill }}/approve" style="margin:24px 0;">
         <h2 style="font-size:1.1rem;">Is it right?</h2>
         <input type="hidden" name="shown" value="{{ shown }}">
@@ -54,19 +58,34 @@
     {% endif %}
     {% if can_change %}
     <form method="post" action="/api/learning/lessons/{{ skill }}/change" style="margin-bottom:24px;">
-        <h2 style="font-size:1.1rem;">Or change it</h2>
+        <h2 style="font-size:1.1rem;">{{ "Make it again" if removed else "Or change it" }}</h2>
         <label>What should be different? <textarea name="note" rows="3" maxlength="2000" required placeholder="Make the second question easier. Say that…">{{ note }}</textarea></label>
         <p class="form-hint">Your note goes to the AI service. Do not write anything about your child.</p>
         <button type="submit">Make it again with this change</button>
     </form>
     {% endif %}
     {% if can_skip %}
-    <form method="post" action="/api/learning/lessons/{{ skill }}/skip" style="margin-bottom:24px;">
-        <h2 style="font-size:1.1rem;">Or leave it out</h2>
-        <p class="form-hint">It is removed and not made again.{% if place %} The course goes on without it.{% endif %}</p>
-        <button type="submit" class="secondary">I do not want this lesson</button>
+    <details style="margin-bottom:24px;"><summary>{{ "I do not want these new questions" if in_use else "I do not want this lesson" }}</summary>
+    <form method="post" action="/api/learning/lessons/{{ skill }}/skip" style="margin-top:10px;">
+        <p class="form-hint">{% if in_use %}Only what nobody uses yet is removed. The lesson stays in use.{% else %}It is removed.{% if place %} The course goes on without it.{% endif %} You can still have it made again from this page.{% endif %}</p>
+        <button type="submit" class="secondary">Remove {{ "these questions" if in_use else "this lesson" }}</button>
+    </form></details>
+    {% endif %}
+    {% if can_more %}
+    <form method="post" action="/api/learning/lessons/{{ skill }}/more" style="margin-bottom:24px;">
+        <h2 style="font-size:1.1rem;">More questions</h2>
+        <p class="form-hint">Makes about ten new questions about this lesson, for you to approve. For school lessons this happens by itself when a child has used them up.</p>
+        <button type="submit" class="secondary">Make more questions</button>
     </form>
     {% endif %}
+    {% endif %}
+    {% if in_use %}
+    <details style="margin-bottom:24px;"><summary>Stop using this whole lesson</summary>
+    <form method="post" action="/api/learning/lessons/{{ skill }}/stop" style="margin-top:10px;">
+        <label>Why? <select name="reason" required><option value="">Choose</option>{% for key, text in reasons.items() %}<option value="{{ key }}">{{ text }}</option>{% endfor %}</select></label>
+        <p class="form-hint">The video and all its questions are taken away at once. If the content is wrong, answers to it no longer count. Afterwards you can have a corrected lesson made from this page.</p>
+        <button type="submit" class="secondary">Stop using it</button>
+    </form></details>
     {% endif %}
 </main>
 </body>

@@ -3,7 +3,8 @@
    whole card can be swapped in-place without a full page reload. #}
 
 {% set st = cut.status.value %}
-{% set editable = st == "in_review" %}
+{% set reviewing = st == "in_review" %}
+{% set editable = cut.guide and not cut.platform_post_id and st in ("draft", "in_review", "failed") %}
 {% set active_job = active_job|default(none) %}
 {% set failed_job = failed_job|default(none) %}
 
@@ -24,7 +25,7 @@
 
   {% if editable %}
 
-  {% if cut.hook_variants %}
+  {% if reviewing and cut.hook_variants %}
   <div class="hook-variants" style="margin-bottom:4px;">
     <span class="field-label" style="display:block;margin-bottom:4px;">Hook alternates</span>
     <div style="display:flex;flex-direction:column;gap:4px;">
@@ -78,7 +79,7 @@
           <td><span class="beat-type beat-{{ beat.type }}">{{ beat.type }}</span></td>
           <td>
             <input name="beat_{{ loop.index0 }}_duration_s"
-                   type="number" step="0.5" min="1" max="30"
+                   type="number" step="any" min="1" max="30"
                    class="field-input field-sm" style="width:60px;"
                    value="{{ beat.duration_s }}">
           </td>
@@ -171,7 +172,7 @@
     {% if cut.black_frame_beat_indices %}
     <p class="error" style="margin-top:6px;">
       ⚠ Beat{{ "s" if cut.black_frame_beat_indices | length > 1 else "" }}
-      {{ cut.black_frame_beat_indices | map("string") | join(", ") }}
+      {% for i in cut.black_frame_beat_indices %}{{ i + 1 }}{{ ", " if not loop.last }}{% endfor %}
       rendered with no footage found (black frame) — Wikipedia, Pexels, and the
       HuggingFace fallbacks all came up empty. Check API keys/quota, or edit that
       beat's visual direction and re-render.
@@ -184,7 +185,7 @@
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
       {% for candidate in cut.thumbnail_candidates %}
         {% set chosen = candidate == cut.thumbnail_path %}
-        {% if editable %}
+        {% if reviewing %}
         <button type="button" class="btn-thumbnail{{ ' chosen' if chosen else '' }}"
             hx-post="/api/cuts/{{ cut.id }}/thumbnail"
             hx-vals='{"index": {{ loop.index0 }} }'

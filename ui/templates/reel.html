@@ -27,6 +27,12 @@
     <p class="error" style="margin-top:6px;">{{ failed_reel_job.error }}</p>
     {% endif %}
 
+    {% set last_guide = (jobs or []) | selectattr("type.value", "equalto", "generate") | list | last %}
+    {% if last_guide and last_guide.meta and last_guide.meta.structured_fallback %}
+    <p class="form-hint">Your script scored {{ last_guide.meta.structured_score }}, so the AI wrote a new one from it.
+        To keep your own words, make the reel again and choose “I wrote a script”.</p>
+    {% endif %}
+
     {% if stage_events %}
     <section class="pipeline-panel">
         <h3>Pipeline</h3>

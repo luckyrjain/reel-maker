@@ -146,7 +146,10 @@ def test_the_model_gets_the_topic_and_the_notes_and_nothing_about_a_child(db_ses
 def test_narration_says_every_option_and_reads_sums_as_words(db_session, model, studio):
     model(draft(questions=[question(1, prompt="What is 3 + 4?", options=["7", "8", "6"], correct=1)] + draft()["questions"][1:]))
     made(db_session)
-    assert "What is 3 plus 4? 7. Or: 8. Or: 6." in studio
+    asked = next(p.content for p in live(db_session) if p.content.get("prompt") == "What is 3 + 4?")
+    a, b, c = (o["text"] for o in asked["options"])  # the voice reads them in the order in which they are stored and shown
+    assert f"What is 3 plus 4? {a}. Or: {b}. Or: {c}." in studio and {a, b, c} == {"6", "7", "8"}
+    assert next(o["text"] for o in asked["options"] if o["option_id"] == asked["correct_option_id"]) == "7"
 
 
 # --- MAKE-1: numbers and names ----------------------------------------------------------------------------
@@ -301,7 +304,7 @@ def test_the_best_of_three_drafts_is_kept(monkeypatch):
     drafts = [draft(remember=f"Draft {n}.") for n in (1, 2, 3)]
     answers = {n: 1 for n in range(1, 9)}
     found = [M.Findings(["a", "b"], {}, answers), M.Findings(["a"], {}, answers), M.Findings(questions={n: ["x"] for n in range(1, 9)})]
-    monkeypatch.setattr(M, "check", lambda llm, d, level: found.pop(0))
+    monkeypatch.setattr(M, "check", lambda llm, d, level, about: found.pop(0))
     kept, _ = M.write(Model(*drafts), LearningLesson(skill="S01", topic="Kites", version=0))
     assert kept["remember"] == "Draft 2."
 
@@ -589,7 +592,7 @@ def test_a_lesson_is_not_changed_for_ever(db_session, model):
     made(db_session)
     for n in range(1, M.MAX_VERSIONS + 1):
         M.run(db_session, M.change(db_session, "S01", "Again").id)
-        assert live(db_session)[1].family == f"S01-F{n}1"
+        assert f"S01-F{n * M.PER_VERSION + 1:02}" in [p.family for p in live(db_session)]
     with pytest.raises(P.PackageError, match="changed many times"):
         M.change(db_session, "S01", "Again")
 
@@ -670,7 +673,7 @@ def test_errors_are_told_in_plain_words(error, words):
 
 def test_the_task_runs_where_a_worker_listens(monkeypatch, db_session, model):
     from worker.celery_app import celery_app
-    assert celery_app.conf.task_routes[learning_lesson.make_lesson.name] == {"queue": "generation"}
+    assert celery_app.conf.task_routes[learning_lesson.make_lesson.name] == {"queue": "learning"}
     assert learning_lesson.make_lesson.soft_time_limit < learning_lesson.make_lesson.time_limit < M.STALE.total_seconds()
     row = M.request(db_session, topic="Kites", kind="S")
     monkeypatch.setattr(learning_lesson, "SessionLocal", lambda: db_session)
