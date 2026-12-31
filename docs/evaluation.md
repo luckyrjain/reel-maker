@@ -372,7 +372,7 @@ The LLM judge (5 semantic dimensions × 20 pts) is called when `rule_score ≥ 5
 Two of those five are **floors, not weights** — `factual_accuracy` and `hallucination_risk`, 12/20
 each (`engine/generation/llm_judge.py::FLOORS`). Below a floor a guide is refused whatever its total,
 because every other signal here is weighted and an engaging-but-wrong script could otherwise outscore
-a dull-but-correct one.
+a dull-but-correct one. See `docs/product.md`.
 
 | Outcome of an attempt | What happens |
 |---|---|

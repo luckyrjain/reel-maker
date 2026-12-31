@@ -5,31 +5,41 @@
 <p class="kind">{{ activity.name }}</p>
 {% if notice %}<p class="notice" role="alert">{{ notice }}</p>{% endif %}
 {% if activity.outcome %}
-<h2>{{ activity.prompt }}</h2>
+<p class="recap">{{ activity.prompt }}</p>
 {{ m.media(activity.media) }}
-<section class="card" role="status">
-    <h1>{% if activity.correct %}Yes, that is right.{% elif activity.outcome == "skip" %}Here is the answer.{% else %}Not this time.{% endif %}</h1>
-    <p>The answer is <strong>{{ activity.answer }}</strong></p>
+{# The outcome card carries its own colour and mark: a child who reads slowly must be able to see how
+   it went before they have decoded the sentence. Blue, never red, for a wrong answer. #}
+<section class="card outcome {{ 'outcome--right' if activity.correct else ('outcome--shown' if activity.outcome == 'skip' else 'outcome--try') }}">
+    <h1>
+        <span class="mark" aria-hidden="true">{{ "✓" if activity.correct else "★" }}</span>
+        {% if activity.correct %}Yes! You got it.{% elif activity.outcome == "skip" %}Here is the answer.{% else %}Good try.{% endif %}
+    </h1>
+    <p>{% if activity.correct %}You picked{% else %}The answer is{% endif %} <strong>{{ activity.answer }}</strong></p>
     <p>{{ activity.explanation }}</p>
 </section>
-<p><a class="button" href="/home">Carry on</a></p>
+<p><a class="button" href="/home">Next thing</a></p>
 {% else %}
 <h1 class="scene" id="prompt">{{ activity.prompt }}</h1>
 {{ m.media(activity.media) }}
-{% if activity.hint %}<p class="card" role="status"><strong>Hint:</strong> {{ activity.hint }}</p>{% endif %}
+{% if activity.hint %}<p class="hint"><strong>Hint:</strong> {{ activity.hint }}</p>{% endif %}
 <form method="post" action="/activities/{{ activity.code }}/answer">
     <input type="hidden" name="key" value="{{ key }}">
-    <div class="options" role="radiogroup" aria-labelledby="prompt">
+    <div class="options" role="radiogroup" aria-labelledby="prompt" aria-required="true">
         {% for o in activity.options %}
-        <label><input type="radio" name="choice" value="{{ loop.index }}" required> <span>{{ o.text }}{{ m.media(o.media) }}</span></label>
+        <label><input type="radio" name="choice" value="{{ loop.index }}" required> <span>{{ o.text }}{{ m.pictures(o.media) }}</span></label>
+        {{ m.players(o.media) }}
         {% endfor %}
     </div>
     <button type="submit">Check my answer</button>
 </form>
 <div class="actions">
-    {% if not activity.hint %}<form method="post" action="/activities/{{ activity.code }}/hint"><button type="submit" class="quiet">Give me a hint</button></form>{% endif %}
-    <form method="post" action="/activities/{{ activity.code }}/skip"><button type="submit" class="quiet">I don't know</button></form>
-    <a href="/home">Stop</a>
+    {% if not activity.hint %}<form method="post" action="/activities/{{ activity.code }}/hint"><button type="submit" class="quiet">Help me</button></form>{% endif %}
+    <a href="/home">Stop for now</a>
 </div>
+{# Giving up ends the question for good, so it sits well away from the hint and says what it does.
+   "I don't know" next to "Help me" invited a tap from a child who was only unsure. #}
+<form method="post" action="/activities/{{ activity.code }}/skip" class="give-up">
+    <button type="submit" class="quiet">Show me the answer</button>
+</form>
 {% endif %}
 {% endblock %}

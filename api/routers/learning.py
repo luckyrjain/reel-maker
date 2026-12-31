@@ -3,13 +3,13 @@
 Thin HTTP glue over engine/learning/packages.py, children.py, play.py and backup.py. Nothing here serves a child: the child app is a
 separate process (docs/specs/2026-12-learning-p0-build-spec.md, section 2).
 """
+from urllib.parse import quote
 import base64
 import re
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,8 +22,9 @@ from engine.learning import from_cut as from_cut_module
 from engine.learning import courses, make_lesson, studio, suggestions
 from worker.tasks.learning_lesson import make_lesson as make_lesson_task
 
+from api.templating import templates
+
 router = APIRouter(prefix="/learning")
-templates = Jinja2Templates(directory="ui/templates")
 templates.env.filters["short_code"] = packages.short_code
 
 _LIST = "/api/learning/packages"
@@ -450,13 +451,42 @@ def preview_media(sha256: str, request: Request):
 # --- children and devices ----------------------------------------------------------------
 
 def _children_page(request: Request, db: Session, *, error: str = "", code_for: int | None = None, code: str = "",
-                   status_code: int = 200):
+                   status_code: int = 200, deleted: str = "", key: str = ""):
     rows = db.query(LearningChild).order_by(LearningChild.id).all()
     return templates.TemplateResponse(request, "learning_children.html", {
         "children": [(c, children.devices(db, c.id), children.band_needs_confirming(c)) for c in rows],
         "error": error, "code_for": code_for, "code": code,
+        "deleted": _deletion_receipt(deleted, key),
         "backup_late": bool(rows) and (backup.is_late() or any(c.key_saved_at is None for c in rows)),
     }, status_code=status_code, headers={"Cache-Control": "no-store"})  # the page can hold a pairing code
+
+
+#: Table name -> what a parent would call the thing, for the deletion receipt.
+_RECEIPT_NAMES = {
+    "kls_event": "answers and lessons recorded",
+    "kls_shown": "activities offered",
+    "kls_device": "connected devices",
+    "kls_pairing_code": "pairing codes",
+    "kls_approval": "approvals",
+}
+
+
+def _deletion_receipt(summary: str, key: str) -> list[str] | None:
+    """Turn the query-string receipt back into lines a parent can check. Anything unrecognised is
+    shown as-is rather than dropped: a receipt that quietly omits a row is worse than an ugly one."""
+    if not summary:
+        return None
+    lines = []
+    for part in summary.split(","):
+        name, _, count = part.partition("=")
+        if name == "backup_files":
+            lines.append(f"{count} backup file(s) in this app's own backup folder, deleted")
+        else:
+            lines.append(f"{count} {_RECEIPT_NAMES.get(name, name)}")
+    if key and key != "none":
+        lines.append(f"the backup key {key}, destroyed — any copy of a backup you saved elsewhere "
+                     f"can no longer be opened by anyone, including you")
+    return lines
 
 
 def _change_children(request: Request, db: Session, action):
@@ -472,8 +502,8 @@ def _change_children(request: Request, db: Session, action):
 
 
 @router.get("/children", response_class=HTMLResponse)
-def list_children(request: Request, db: Session = Depends(get_db)):
-    return _children_page(request, db)
+def list_children(request: Request, deleted: str = "", key: str = "", db: Session = Depends(get_db)):
+    return _children_page(request, db, deleted=deleted, key=key)
 
 
 @router.post("/children", response_class=HTMLResponse)
@@ -583,14 +613,21 @@ def confirm_delete_child(child_id: int, request: Request, db: Session = Depends(
 def delete_child(child_id: int, request: Request, alias: str = Form(""), spare_removed: bool = Form(False),
                  db: Session = Depends(get_db)):
     try:
-        backup.delete_child(db, child_id, alias=alias, spare_removed=spare_removed)
+        receipt = backup.delete_child(db, child_id, alias=alias, spare_removed=spare_removed)
     except LookupError:
         raise HTTPException(status_code=404, detail="Not found")
     except (children.ChildError, backup.BackupError, IntegrityError) as e:
         db.rollback()
         message = "This changed at the same moment: try again." if isinstance(e, IntegrityError) else str(e)
         return _delete_page(request, db, child_id, error=message, status_code=409)
-    return RedirectResponse("/api/learning/children", status_code=303)
+    # The receipt goes in the query string, NOT the child's nickname: this is the one page whose URL
+    # must not put their name into browser history. Row counts and the destroyed key code are not
+    # identifying on their own.
+    summary = ",".join(f"{k}={v}" for k, v in sorted(receipt.items()) if k != "key_code")
+    return RedirectResponse(
+        f"/api/learning/children?deleted={quote(summary)}&key={quote(str(receipt['key_code']))}",
+        status_code=303,
+    )
 
 
 def _backups_page(request: Request, db: Session, *, error: str = "", status_code: int = 200):

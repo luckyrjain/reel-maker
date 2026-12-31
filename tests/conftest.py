@@ -130,25 +130,34 @@ def _permissive_image_check(request, monkeypatch):
 # which has already cost one wrong diagnosis. A suite that is red for a reason nobody can act on
 # stops being read.
 #
-# Skipping the five affected FILES was the obvious fix and is the wrong one: 262 of their tests pass
-# without any font, and discarding those silently is worse than the noise it removes. So the skip is
-# raised at the point of USE — only a test that actually tries to draw is skipped, and there is no
-# module list to fall out of date. `pytest.skip` raises `Skipped`, which derives from
-# `BaseException`: `make_lesson.run`'s `except BaseException` stamps the lesson row and then
-# re-raises, and the router's `except Exception` does not catch it, so it reaches pytest intact.
-#: The only modules where a lesson is built by POSTing to a route, so the drawing happens inside a
-#: request. Used solely to choose WHEN to skip (before the request instead of at the point of use),
-#: never to skip a whole file: 262 tests in these modules need no font at all and keep running.
-_ROUTE_DRIVEN = ("test_learning_make.py", "test_learning_suggestions.py", "test_learning_studio.py")
+# Only a test that ACTUALLY TRIED TO DRAW is skipped. Three cheaper designs were tried first and
+# each over-skipped, every time by a margin only measurable by diffing the pass list before and
+# after — not by reading the code:
+#
+#   - skipping the five affected FILES cost 262 tests that need no font at all;
+#   - calling `pytest.skip` from the patched font functions cost 20 more: `Skipped` raised inside a
+#     request unwinds through TestClient's anyio portal and leaves it unusable ("This portal is not
+#     running" at teardown, which CI reports as a failure), so route-driven tests had to be skipped
+#     before the request — i.e. whether or not they drew;
+#   - patching `_drawing` as well cost the three tests that assert a value is NOT drawable, which it
+#     answers without any font.
+#
+# So the patched functions raise the real `FontMissing`, exactly as production does, and record that
+# they were reached. The failure becomes a skip at REPORT time, which is outside the request and so
+# harmless to the portal. The flag is what makes this work where the exception does not survive:
+# `make_lesson.run` stamps the lesson row and the router turns it into a page, so by the time the
+# test fails there is no exception left to inspect — but the flag was set at the moment of use.
+_FONT_WAS_NEEDED: list[str] = []
 
 
 @pytest.fixture(autouse=True)
-def _skip_when_a_test_needs_the_lesson_fonts(request, monkeypatch):
+def _note_when_a_test_needs_the_lesson_fonts(monkeypatch):
     from engine.learning import lesson_video
 
+    _FONT_WAS_NEEDED.clear()
     if lesson_video.fonts_available():
         return
-    # A skip that can hide 189 tests must not be able to hide them WHERE THEY ARE MEANT TO RUN. CI
+    # A skip that can hide ~165 tests must not be able to hide them WHERE THEY ARE MEANT TO RUN. CI
     # and the container install the fonts, so their absence there is a broken image, not a
     # developer's laptop — fail loudly rather than going green on nothing.
     if os.environ.get("CI"):
@@ -156,21 +165,31 @@ def _skip_when_a_test_needs_the_lesson_fonts(request, monkeypatch):
             f"the lesson fonts are missing from {lesson_video._FONTS} in CI — the image or the "
             "install step is broken. These tests must not be skipped here."
         )
-    why = (f"this test draws a lesson, and the fonts are not in {lesson_video._FONTS} "
-           "(Andika/DejaVu + the CBDT build of NotoColorEmoji). Run it in the container, or set "
-           "LEARNING_FONTS_DIR to a directory holding them.")
 
-    def _skip(*_args, **_kwargs):
-        pytest.skip(why)
+    def _missing(*_args, **_kwargs):
+        _FONT_WAS_NEEDED.append("yes")
+        raise lesson_video.FontMissing(
+            f"the lesson fonts are not in {lesson_video._FONTS} (Andika/DejaVu + the CBDT build of "
+            "NotoColorEmoji). Run this in the container, or set LEARNING_FONTS_DIR."
+        )
 
-    # A test that drives a ROUTE gets skipped here, before the request. Raising `Skipped` from
-    # inside a handler unwinds through TestClient's anyio portal and leaves it unusable, so the test
-    # skips and then its teardown errors with "This portal is not running" — which CI reports as a
-    # failure anyway. `request.fixturenames` is how we tell: only these modules build a lesson
-    # through the operator's own pages, and only there is a route the drawing path.
-    if "client" in request.fixturenames and request.path.name in _ROUTE_DRIVEN:
-        pytest.skip(why)
+    # NOT `_drawing`: it answers None for anything that is not a single emoji BEFORE touching a
+    # font, and falls through to `_emoji_font` when it does need one.
+    monkeypatch.setattr(lesson_video, "_font", _missing)
+    monkeypatch.setattr(lesson_video, "_emoji_font", _missing)
 
-    monkeypatch.setattr(lesson_video, "_font", _skip)
-    monkeypatch.setattr(lesson_video, "_emoji_font", _skip)
-    monkeypatch.setattr(lesson_video, "_drawing", _skip)
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Turn a failure the missing fonts caused into a skip, once the test itself is over."""
+    outcome = yield
+    report = outcome.get_result()
+    # "setup" as well as "call": several of these build their lesson in a FIXTURE, so the font is
+    # reached before the test body runs and the result is an error rather than a failure.
+    if report.when in ("setup", "call") and report.failed and _FONT_WAS_NEEDED:
+        report.outcome = "skipped"
+        report.longrepr = (
+            str(item.fspath), (item.location[1] or 0) + 1,
+            "this test draws a lesson, and the lesson fonts are not installed "
+            "(set LEARNING_FONTS_DIR, or run it in the container)",
+        )

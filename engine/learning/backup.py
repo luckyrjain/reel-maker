@@ -251,26 +251,43 @@ def back_up_if_due(db: Session) -> Path | None:
 
 # --- delete and export ---------------------------------------------------------------------
 
-def delete_child(db: Session, child_id: int, *, alias: str, spare_removed: bool) -> None:
-    """BAK-3. The rows and the key go together: if the key cannot be removed, the rows stay."""
+def delete_child(db: Session, child_id: int, *, alias: str, spare_removed: bool) -> dict[str, int | str]:
+    """BAK-3. The rows and the key go together: if the key cannot be removed, the rows stay.
+
+    Returns a RECEIPT of what went: a row count per table, the number of backup files removed, and
+    the code of the key that was destroyed. A deletion nobody can check is a promise rather than a
+    guarantee, and this is the one operation where the parent should be able to see that the thing
+    they asked for actually happened.
+    """
     child = get_child(db, child_id, lock=True)
     if alias.strip().casefold() != child.alias.casefold():
         raise ChildError("Type the child's nickname to confirm.")
     if not spare_removed:
         raise ChildError("First remove the spare copies of the key, then tick the box.")
+    receipt: dict[str, int | str] = {"key_code": child.key_code or "none"}
+    # Counted before the delete, in the same transaction and under the same row lock, so the number
+    # reported is the number that went rather than a second guess at it.
+    for table in _CHILD_TABLES:
+        receipt[table.name] = db.scalar(
+            select(func.count()).select_from(table).where(table.c.child_id == child_id)
+        ) or 0
     # Pairing codes first: a device being paired right now holds its code, and must be waited for
     # before the devices are deleted.
     for table in sorted(reversed(_CHILD_TABLES), key=lambda t: t.name != LearningPairingCode.__tablename__):
         db.execute(delete(table).where(table.c.child_id == child_id))
     stem, (backups, keys) = _stem(child), _folders()
     db.execute(delete(LearningChild).where(LearningChild.id == child_id))
+    removed = 0
     try:
         for path in backups.glob(f"*/{stem}.enc"):  # unreadable without the key, but no reason to keep them
             path.unlink()
+            removed += 1
         (keys / f"{stem}.key").unlink(missing_ok=True)
     except OSError as e:
         raise ChildError("The key or a backup file could not be removed, so the child was not deleted.") from e
     db.commit()
+    receipt["backup_files"] = removed
+    return receipt
 
 
 def export_child(db: Session, child_id: int) -> dict:

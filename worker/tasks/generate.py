@@ -85,7 +85,7 @@ def _combined_score(
     Calls the LLM judge when the rule score is strong enough. `floor_failures` is the non-waivable
     part: every other signal here is a WEIGHT, so a guide that invents facts can make the loss up on
     shareability. A dimension below its floor (engine/generation/llm_judge.py::FLOORS) means the
-    guide is refused outright, whatever the total — see docs/evaluation.md.
+    guide is refused outright, whatever the total — see docs/product.md.
     """
     if rule < _JUDGE_RULE_MIN:
         return rule, rule_issues, []     # the judge never ran, so no floor was measured
@@ -637,7 +637,7 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
 
     # Every attempt refused by a floor: fail with the reason, rather than shipping the least-bad of
     # three guides that were each refused. This is the one failure mode best-of-N must not paper
-    # over — see docs/evaluation.md ("the non-waivable floors").
+    # over — see docs/product.md ("Factual accuracy and groundedness are floors, not weights").
     if guide is None and all_floor_failures:
         detail = "; ".join(
             f"attempt {n}: {', '.join(reasons)}" for n, reasons in all_floor_failures

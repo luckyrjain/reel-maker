@@ -3,28 +3,45 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Reel — {{ reel.context[:60] }}</title>
-    <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
+    <title>Reel #{{ reel.id }}{% if reel.niche %} · {{ reel.niche }}{% endif %}</title>
+    {# Vendored, not from a CDN: this is a local-first tool, so an offline machine or an unpkg
+       outage used to kill every htmx interaction on the page silently. #}
+    <script src="/static/htmx.min.js"></script>
     <script src="/static/htmx-errors.js"></script>
     <link rel="stylesheet" href="/static/main.css">
 </head>
 <body>
-<main>
-    <div class="page-nav">
-        <a href="/" class="back" style="margin-bottom:0;">← New reel</a>
-        <a href="/api/reels">All reels</a>
-        <a href="/api/credentials">Connected accounts</a>
-    </div>
+<main class="main-wide">
+    {% include "fragments/nav.html" %}
+    <p class="crumbs"><a href="/api/reels">&larr; All reels</a></p>
 
-    <h1>{{ reel.context[:80] }}{% if reel.context|length > 80 %}…{% endif %}</h1>
+    <h1>Reel #{{ reel.id }} <span class="reel-count">{{ reel.niche|safe_text or "no niche" }}</span></h1>
     <div class="meta">
-        <span class="badge badge-{{ reel.status.value }}">{{ reel.status.value }}</span>
-        <span>niche: {{ reel.niche or "—" }}</span>
+        <span class="badge badge-{{ reel.status.value }}">{{ reel.status.value|status_label }}</span>
+        <span>{{ reel.voiceover_mode|voiceover_label }}</span>
         <span>·</span>
-        <span>{{ reel.voiceover_mode }}</span>
+        <span>{{ reel.created_at.strftime("%Y-%m-%d %H:%M") }} UTC</span>
     </div>
-    {% if reel.status.value == "failed" and failed_reel_job and failed_reel_job.error %}
+    <p class="form-hint" style="margin-bottom:24px;">{{ reel.context[:200]|safe_text }}{% if reel.context|length > 200 %}…{% endif %}</p>
+    {% if reel.status.value == "failed" %}
+    {% if failed_reel_job and failed_reel_job.error %}
     <p class="error" style="margin-top:6px;">{{ failed_reel_job.error }}</p>
+    {% endif %}
+    {# Without this the only way back from a transient failure was re-pasting the whole context. #}
+    <div id="reel-job" role="status" aria-live="polite" style="margin:10px 0 24px;">
+        <button class="btn-render"
+            hx-post="/api/reels/{{ reel.id }}/regenerate"
+            hx-target="#reel-job"
+            hx-swap="innerHTML">Write the script again</button>
+    </div>
+    {% endif %}
+
+    {% if reel_job %}
+    {# Live progress for a reel still being prepared, instead of a page that never changes. #}
+    <div role="status" aria-live="polite" style="margin-bottom:24px;">
+        {% set job = reel_job %}
+        {% include "fragments/pipeline_status.html" %}
+    </div>
     {% endif %}
 
     {% set last_guide = (jobs or []) | selectattr("type.value", "equalto", "generate") | list | last %}
@@ -35,7 +52,7 @@
 
     {% if stage_events %}
     <section class="pipeline-panel">
-        <h3>Pipeline</h3>
+        <h2>Pipeline</h2>
         <div class="pipeline-stats">
             <div class="stat-box">
                 <span class="stat-value">${{ "%.4f"|format(total_cost) }}</span>
@@ -43,21 +60,21 @@
             </div>
             <div class="stat-box">
                 <span class="stat-value">{{ "%.1f"|format(total_latency_ms / 1000) }}s</span>
-                <span class="stat-label">total LLM time</span>
+                <span class="stat-label">total pipeline time</span>
             </div>
             <div class="stat-box">
-                <span class="stat-value">{{ quality_score if quality_score is not none else "—" }}</span>
+                <span class="stat-value">{{ (quality_score ~ "/100") if quality_score is not none else "—" }}</span>
                 <span class="stat-label">quality score</span>
             </div>
         </div>
         <table class="stage-table">
             <thead>
-                <tr><th>Stage</th><th>Calls</th><th>Time</th><th>Cost</th><th>Failures</th></tr>
+                <tr><th scope="col">Step</th><th scope="col">Calls</th><th scope="col">Time</th><th scope="col">Cost</th><th scope="col">Failures</th></tr>
             </thead>
             <tbody>
                 {% for stage, s in stage_summary.items() %}
                 <tr>
-                    <td class="mono">{{ stage }}</td>
+                    <td class="code-ref">{{ stage }}</td>
                     <td>{{ s.count }}</td>
                     <td>{{ "%.1f"|format(s.latency_ms / 1000) }}s</td>
                     <td>${{ "%.4f"|format(s.cost_usd) }}</td>
@@ -73,6 +90,7 @@
         {% for cut in cuts %}
         {% set active_job = active_jobs.get(cut.id) %}
         {% set failed_job = failed_jobs.get(cut.id) %}
+        {% set sibling_count = cuts|length - 1 %}
         {% include "fragments/cut_card.html" %}
         {% endfor %}
     </div>

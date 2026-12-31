@@ -618,7 +618,7 @@ def test_failed_unposted_cut_has_both_buttons(client):
     html = client.get(f"/api/reels/{reel_id}").text
     assert f'hx-post="/api/cuts/{cut_id}/render"' in html
     assert f'hx-post="/api/cuts/{cut_id}/publish"' in html
-    assert "ships the last successfully" in html
+    assert "sends the last video that" in html
 
 
 @pytest.mark.parametrize("minutes, reaped", [(239.5, False), (240.5, True)])

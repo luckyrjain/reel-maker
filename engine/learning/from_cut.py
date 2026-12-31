@@ -131,7 +131,7 @@ def from_cut(db: Session, cut_id: int) -> tuple[bytes, bytes]:
             packages.validate_content(c)  # raises PackageError again if still bad -- propagates
 
     # Step 10b: the answer key, checked independently of the model that wrote it. Runs on whichever
-    # set of checks survived above, so a redraft is verified rather than trusted.
+    # set of checks survived above, so a redraft is verified rather than trusted. See docs/product.md.
     report = _answer_check_report(db, cut, vo_script, checks, llm)
 
     # Step 11: build the zip in memory.

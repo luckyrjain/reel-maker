@@ -369,7 +369,7 @@ def test_the_browser_accepts_the_lengths_that_the_app_makes(client, db_session):
 def test_the_black_beats_are_counted_like_the_table(client, db_session):
     cut = _cut(db_session, models.CutStatus.in_review, black_frame_beat_indices=[0, 2])
     page = " ".join(client.get(f"/api/reels/{cut.reel_id}").text.split())
-    assert "Beats 1, 3 rendered with no footage" in page
+    assert "Scenes 1, 3 played as a black screen" in page
 
 
 def test_the_page_says_when_the_ai_replaced_a_script(client, db_session):

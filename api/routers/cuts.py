@@ -1,9 +1,9 @@
+import copy
 import math
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from api import models
@@ -11,11 +11,11 @@ from api.db import get_db
 from api.enqueue import enqueue_job
 from api.state import CUT_TRANSITIONS, transition
 from engine.generation.guide_edit import replace_beat_vo, set_beat_field
+from api.templating import templates
 from worker.tasks.publish import publish_cut
 from worker.tasks.render import render_cut
 
 router = APIRouter()
-templates = Jinja2Templates(directory="ui/templates")
 
 
 def active_job_for_cut(db: Session, cut: models.Cut) -> models.Job | None:
@@ -87,6 +87,15 @@ def latest_failed_job_for_cut(db: Session, cut: models.Cut) -> models.Job | None
     )
 
 
+def _sibling_count(db: Session, cut: models.Cut) -> int:
+    """How many OTHER cuts this reel has, so the card can say the script is per-platform."""
+    return (
+        db.query(models.Cut)
+        .filter(models.Cut.reel_id == cut.reel_id, models.Cut.id != cut.id)
+        .count()
+    )
+
+
 def _cut_card(request: Request, cut: models.Cut, db: Session) -> HTMLResponse:
     return templates.TemplateResponse(
         request, "fragments/cut_card.html",
@@ -94,8 +103,24 @@ def _cut_card(request: Request, cut: models.Cut, db: Session) -> HTMLResponse:
             "cut": cut,
             "active_job": active_job_for_cut(db, cut),
             "failed_job": latest_failed_job_for_cut(db, cut),
+            "sibling_count": _sibling_count(db, cut),
         },
     )
+
+
+@router.get("/cuts/{cut_id}/card", response_class=HTMLResponse)
+def cut_card(cut_id: int, request: Request, db: Session = Depends(get_db)):
+    """The whole card, for a fragment that has outgrown the hole it was swapped into.
+
+    render_status.html swaps itself into `#render-section-{id}`, so when a render finishes the card
+    AROUND it is still the pre-render DOM: the badge says draft, the beats are read-only, and the
+    caption field, hashtag field, hook-variant buttons and thumbnail picker — the entire point of the
+    review stage — never appear until someone thinks to reload the page by hand.
+    """
+    cut = db.get(models.Cut, cut_id)
+    if not cut:
+        raise HTTPException(status_code=404, detail="Cut not found")
+    return _cut_card(request, cut, db)
 
 
 @router.post("/cuts/{cut_id}/render", response_class=HTMLResponse)
@@ -178,10 +203,14 @@ async def update_cut(cut_id: int, request: Request, db: Session = Depends(get_db
     # nobody approved. Harmless in `draft`/`in_review`, where it is already None.
     cut.approved_at = None
 
-    if form.get("caption", "").strip():
+    # Membership, not truthiness: `if form.get("caption", "").strip()` treated an emptied textarea as
+    # "not submitted", so deleting a bad caption returned a 200 and a card showing the old caption
+    # back — indistinguishable from the app overwriting the edit. vo_script and on_screen_text below
+    # have always tested membership, so two identical-looking fields behaved differently.
+    if "caption" in form:
         cut.caption = form["caption"].strip()
 
-    if form.get("hashtags_raw", "").strip():
+    if "hashtags_raw" in form:
         cut.hashtags = [
             t.strip().lstrip("#")
             for t in form["hashtags_raw"].split(",")
@@ -202,7 +231,10 @@ async def update_cut(cut_id: int, request: Request, db: Session = Depends(get_db
                     if math.isfinite(new_duration):   # a length outside Beat's limits would fail every render
                         new_duration = min(max(new_duration, 1.0), 30.0)
                         guide_changed |= set_beat_field(beats, i, "duration_s", new_duration)
-            if form.get(f"beat_{i}_visual_direction", "").strip():
+            # Membership, not truthiness: visual_direction drives the footage search, and a wrong one
+            # could not be blanked at all. (duration_s keeps its numeric guard above — an empty number
+            # input is not a meaningful duration, and set_beat_field would have nothing to write.)
+            if f"beat_{i}_visual_direction" in form:
                 guide_changed |= set_beat_field(
                     beats, i, "visual_direction", form[f"beat_{i}_visual_direction"]
                 )
@@ -244,6 +276,85 @@ def approve_cut(cut_id: int, request: Request, db: Session = Depends(get_db)):
         )
     transition(cut, "approved", CUT_TRANSITIONS)
     cut.approved_at = datetime.now(timezone.utc)   # the only writer — see Cut.approved_at
+    db.commit()
+    return _cut_card(request, cut, db)
+
+
+@router.post("/cuts/{cut_id}/copy-guide", response_class=HTMLResponse)
+def copy_guide_to_siblings(cut_id: int, request: Request, db: Session = Depends(get_db)):
+    """Copy this cut's guide, caption and hashtags onto the reel's other cuts.
+
+    A default reel has one cut per platform and their guides start byte-identical, so fixing one
+    voiceover typo meant making the same edit two or three times by hand — and an operator who fixed
+    only the first shipped platforms that disagree with each other.
+
+    Only overwrites a sibling that is still editable (`draft` or `in_review`); an approved, publishing
+    or published cut is left alone rather than being silently rewritten underneath the operator. The
+    copy is a plain value copy, so each sibling's own `rendered_guide_fingerprint` still decides
+    whether its video went stale — see `engine/publish/gate.py`.
+    """
+    cut = db.get(models.Cut, cut_id)
+    if not cut:
+        raise HTTPException(status_code=404, detail="Cut not found")
+    if cut.status.value != "in_review":
+        raise HTTPException(
+            status_code=409, detail=f"Can only copy from a cut in review, not '{cut.status.value}'"
+        )
+    if not cut.guide:
+        raise HTTPException(status_code=409, detail="This cut has no script to copy")
+
+    siblings = (
+        db.query(models.Cut)
+        .filter(models.Cut.reel_id == cut.reel_id, models.Cut.id != cut.id)
+        # Sorted, like packages.record_ai_check's codes: this is the only site here that locks more
+        # than one row, so three concurrent copy-guide requests on one reel could otherwise form a
+        # lock cycle and Postgres would abort one with an unhandled 500.
+        .order_by(models.Cut.id)
+        .with_for_update()
+        .all()
+    )
+    for other in siblings:
+        if other.status.value not in ("draft", "in_review"):
+            continue
+        # Hygiene, not a fix for a live bug: `dict()` is shallow, so every sibling shared the source
+        # cut's own `beats` list for the rest of the session. Nothing mutates a sibling's guide after
+        # this point in the request and the next request re-reads the JSON from the database, so the
+        # sharing was never observable — which is also why no test can pin this. It costs one word
+        # and removes the trap for whoever adds a post-copy mutation.
+        guide = copy.deepcopy(cut.guide)
+        guide["platform"] = other.platform.value   # the one field that is genuinely per-platform
+        other.guide = guide
+        other.caption = cut.caption
+        # Same reasoning: an empty list was assigned by reference to every sibling. `is not None`
+        # also says what was meant — copy a list, pass None through — in the same characters.
+        other.hashtags = list(cut.hashtags) if cut.hashtags is not None else None
+    db.commit()
+    return _cut_card(request, cut, db)
+
+
+@router.post("/cuts/{cut_id}/unapprove", response_class=HTMLResponse)
+def unapprove_cut(cut_id: int, request: Request, db: Session = Depends(get_db)):
+    """Back to `in_review`, so an approved cut can be edited again.
+
+    Approving used to be a one-way door — `CUT_TRANSITIONS` had no edge back and nothing tried — so a
+    caption typo noticed one click too late left the operator publishing a cut they knew was wrong or
+    abandoning it. Refused once `platform_post_id` is set: past that, editing does not correct the
+    post that is live, it produces a different video from it.
+    """
+    cut = db.get(models.Cut, cut_id, with_for_update=True)   # see trigger_render
+    if not cut:
+        raise HTTPException(status_code=404, detail="Cut not found")
+    if cut.status.value != "approved":
+        raise HTTPException(
+            status_code=409, detail=f"Cannot go back to review from status '{cut.status.value}'"
+        )
+    if cut.platform_post_id:
+        raise HTTPException(
+            status_code=409,
+            detail="This is already posted — editing it here would not change the live post",
+        )
+    transition(cut, "in_review", CUT_TRANSITIONS)
+    cut.approved_at = None
     db.commit()
     return _cut_card(request, cut, db)
 

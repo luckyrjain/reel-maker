@@ -1,5 +1,6 @@
 """Child app, pairing, player and scoring: P0-04 to P0-10 and P0-17 to P0-23 of
 docs/specs/2026-12-learning-p0-build-spec.md. Content is invented (see test_learning_packages.py)."""
+import hashlib
 import re
 import subprocess
 import sys
@@ -20,7 +21,9 @@ from engine.learning import children as C
 from engine.learning import clock as K
 from engine.learning import packages as P
 from engine.learning import play
-from test_learning_packages import SVG, _media_dir, add, check, image, lesson, released, video  # noqa: F401
+from test_learning_packages import (  # noqa: F401
+    SVG, _media_dir, add, approve, bundle, check, image, lesson, released, video,
+)
 
 KEY = "k" * 22
 ORDER = ["o3", "o1", "o2"]  # the correct one, o2, is on screen third
@@ -205,7 +208,8 @@ def test_one_child_cannot_reach_another_childs_activity(asha, device, db_session
         assert r.status_code == 404, action
     sha = image()["sha256"]
     assert asha.get(f"/media/{sha}").content == SVG and ravi.get(f"/media/{sha}").status_code == 404
-    assert "Wheels" in asha.get("/journal").text and "Nothing yet" in ravi.get("/journal").text
+    assert "Wheels" in asha.get("/journal").text
+    assert "Your list starts after your first go." in ravi.get("/journal").text
     assert not answers(db_session)
 
 
@@ -368,7 +372,7 @@ def test_one_lesson_per_sitting_and_two_new_questions_per_skill_per_day(device, 
         learn(client)
         for _ in range(2):
             client.post(f"/activities/{start(client)}/skip")
-        assert "That is all for now" in client.get("/home").text
+        assert "All done for today" in client.get("/home").text
         clock.tick(minutes=30)
     assert offered(client) is None
     clock.tick(days=1)
@@ -407,7 +411,7 @@ def test_a_question_left_open_can_still_be_answered_and_a_left_lesson_comes_back
     question = start(client)
     clock.tick(hours=2)
     assert client.post(f"/activities/{question}/answer", data={"choice": 3, "key": KEY}).status_code == 303
-    assert "that is right" in client.get(f"/activities/{question}").text
+    assert "You got it" in client.get(f"/activities/{question}").text
 
 
 def test_only_the_offered_activity_opens_and_later_stages_wait_for_b5(device, db_session):
@@ -504,6 +508,89 @@ def test_the_parent_adds_a_child_pairs_and_disconnects_a_device(device, db_sessi
 MP4_BYTES = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00" + b"x" * 10
 
 
+def test_a_lesson_video_with_captions_renders_a_track(device, db_session):
+    """The narration is baked into the video, so without a <track> a deaf or hard-of-hearing child
+    gets no lesson content at all. It must sit INSIDE the <video>, not beside it."""
+    vtt = b"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello.\n"
+    v = video(data=MP4_BYTES)
+    captions = {"kind": "captions", "sha256": hashlib.sha256(vtt).hexdigest(),
+                "alt": "what the video says, as text", "rights": "Test"}
+    content = lesson("M01-F91", scenes=[
+        {"scene_id": "s1", "kind": "teach", "text": "Watch this.", "narration": "Watch this.",
+         "media": [v, captions]},
+        {"scene_id": "s2", "kind": "teach", "text": "All done.", "narration": "All done.", "media": []},
+    ])
+    P.import_bundle(db_session, bundle(content, media=(MP4_BYTES, vtt)))
+    code = P.version_code(content)
+    approve(db_session, code)
+    P.release(db_session, code)
+
+    tablet = device("Priya")
+    assert tablet.post(f"/activities/{code}/open").status_code == 303
+    page = tablet.get(f"/activities/{code}").text
+    assert f'src="/media/{captions["sha256"]}"' in page
+    assert 'kind="captions"' in page
+    video_tag = page.split("<video", 1)[1].split("</video>", 1)[0]
+    assert "<track" in video_tag, "the track must be inside the video element"
+    assert tablet.get(f"/media/{captions['sha256']}").headers["content-type"].startswith("text/vtt")
+
+
+def test_a_whole_sitting_writes_nothing_about_the_child_to_the_logs(asha, caplog):
+    """Retention has to mean the database, not the database plus whatever the logs kept.
+
+    A test rather than a habit: nothing today logs an answer, and this is what notices when something
+    starts to. The child's alias, what they picked, and whether they were right are all checked."""
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    code = asha.code
+    asha.post(f"/activities/{code}/hint")
+    asha.post(f"/activities/{code}/answer", data={"choice": 1, "key": KEY})
+    asha.get("/home")
+    asha.get("/journal")
+
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    for leaked in ("Asha", "correct", "o1", "o2", "o3"):
+        assert leaked not in logged, f"{leaked!r} reached the logs:\n{logged}"
+
+
+def test_media_answers_a_byte_range_so_a_video_can_play_and_seek(asha, db_session):
+    """A lesson IS a video: Safari asks for one range up front and gives up on a 200 carrying the
+    whole file, so without this a multi-MB lesson will not play or seek at all.
+
+    Through the route, so it tests whatever is serving it (api/learning_media.py) rather than a
+    helper of its own — the parent screens serve the same bytes through the same function."""
+    sha = hashlib.sha256(SVG).hexdigest()
+    whole = asha.get(f"/media/{sha}")
+    assert whole.status_code == 200
+    assert whole.headers["accept-ranges"] == "bytes"
+    assert whole.content == SVG
+
+    part = asha.get(f"/media/{sha}", headers={"Range": "bytes=2-5"})
+    assert part.status_code == 206
+    assert part.content == SVG[2:6]
+    assert part.headers["content-range"] == f"bytes 2-5/{len(SVG)}"
+
+    open_ended = asha.get(f"/media/{sha}", headers={"Range": "bytes=3-"})
+    assert open_ended.status_code == 206 and open_ended.content == SVG[3:]
+
+    suffix = asha.get(f"/media/{sha}", headers={"Range": "bytes=-4"})
+    assert suffix.status_code == 206 and suffix.content == SVG[-4:]
+
+    # A header no media element would send, or one we cannot honour as asked, is answered WHOLE
+    # rather than refused: losing a lesson to a header the child did not type is worse than an
+    # over-generous answer. A range that merely runs past the end is clamped, not refused.
+    for odd in ("bytes=5-2", "items=0-1", "bytes=0-1,4-5", "bytes=x-y", "nonsense"):
+        assert asha.get(f"/media/{sha}", headers={"Range": odd}).status_code == 200, odd
+    far = asha.get(f"/media/{sha}", headers={"Range": f"bytes=0-{len(SVG) + 99}"})
+    assert far.status_code == 206 and far.content == SVG
+
+    # A start past the end is the one case that IS refused, which is what 416 is for: answering it
+    # with the whole file would have a player believe it received the part it asked for.
+    past = asha.get(f"/media/{sha}", headers={"Range": "bytes=9999-"})
+    assert past.status_code == 416 and past.headers["content-range"] == f"bytes */{len(SVG)}"
+
+
 def test_a_video_lesson_scene_renders_a_video_tag(device, db_session):
     from test_learning_packages import approve, bundle
     v = video(data=MP4_BYTES)
@@ -521,7 +608,9 @@ def test_a_video_lesson_scene_renders_a_video_tag(device, db_session):
     assert tablet.post(f"/activities/{code}/open").status_code == 303
     page = tablet.get(f"/activities/{code}").text
     assert f'<video controls playsinline preload="metadata" src="/media/{v["sha256"]}"' in page
-    assert f'aria-label="{v["alt"]}"' in page
+    assert f'aria-label="Watch: {v["alt"]}"' in page
+    # A video that will not play must say so in words rather than showing a black box.
+    assert "This video will not play on this tablet" in page
     part = tablet.get(f"/media/{v['sha256']}", headers={"Range": "bytes=0-1"})
     assert part.status_code == 206 and part.content == MP4_BYTES[:2]
     assert part.headers["content-range"] == f"bytes 0-1/{len(MP4_BYTES)}"

@@ -439,7 +439,7 @@ def test_the_child_sees_what_is_next_and_never_how_it_went(device, db_session):
     do(client, db_session)
     do(client, db_session, correct=False)
     text = client.get("/journal").text
-    assert "Next" in text and "Count to 20" in text
+    assert "Coming up next" in text and "Counting to 20" in text
     assert not re.search(r"correct|wrong|evidence|practice\b|\d+ of \d+|%", text, re.I)
 
 

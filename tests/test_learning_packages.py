@@ -417,6 +417,27 @@ def test_make_a_lesson_from_cut_succeeds_and_shows_on_the_list_page(client, db_s
     assert all("ai_check" in P.approvals(db_session, p.code) for p in checks)
 
 
+def test_make_a_lesson_from_cut_records_a_failed_answer_check_and_says_so(client, db_session, tmp_path):
+    """A question whose key the independent check disagrees with must come out of this route marked
+    `ai_failed` — so `release()` needs a person — and the parent must be told which one, on the page
+    they are already looking at. A mutation that dropped `record_ai_check()` from the route passed
+    every test in tests/test_from_cut.py, because those call it themselves."""
+    from unittest.mock import patch
+
+    from test_from_cut import CutStatus, FakeLLM, _answer_key, _good_reply, _reel_and_cut
+
+    _, cut = _reel_and_cut(db_session, tmp_path, status=CutStatus.approved)
+    with patch("engine.learning.from_cut.get_enrichment_provider",
+               return_value=FakeLLM([_good_reply(), _answer_key((1, 3, 1))])):   # question 2 disagrees
+        r = client.post(f"{URL}/from-cut/{cut.id}")
+
+    assert r.status_code == 200 and "Imported 4" in r.text
+    assert "Not passed" in r.text and "chose" in r.text
+    roles = [P.approvals(db_session, p.code) for p in P.in_order(db_session) if p.type == "CHECK"]
+    assert sum("ai_failed" in given for given in roles) == 1
+    assert sum("ai_check" in given for given in roles) == 2
+
+
 def test_make_a_lesson_from_cut_on_a_draft_cut_is_a_clean_error(client, db_session, tmp_path):
     from test_from_cut import CutStatus, _reel_and_cut
 
@@ -858,26 +879,6 @@ def test_a_report_that_lost_a_race_is_a_clean_error(client, monkeypatch):
     monkeypatch.setattr(P, "record_ai_check", lost)
     r = client.post("/api/learning/ai-checks", files={"report": ("r.json", b"{}")})
     assert r.status_code == 422 and "another tab" in r.text
-
-def test_make_a_lesson_from_cut_records_a_failed_answer_check_and_says_so(client, db_session, tmp_path):
-    """A question whose key the independent check disagrees with must come out of this route marked
-    `ai_failed` — so `release()` needs a person — and the parent must be told which one, on the page
-    they are already looking at. A mutation that dropped `record_ai_check()` from the route passed
-    every test in tests/test_from_cut.py, because those call it themselves."""
-    from unittest.mock import patch
-
-    from test_from_cut import CutStatus, FakeLLM, _answer_key, _good_reply, _reel_and_cut
-
-    _, cut = _reel_and_cut(db_session, tmp_path, status=CutStatus.approved)
-    with patch("engine.learning.from_cut.get_enrichment_provider",
-               return_value=FakeLLM([_good_reply(), _answer_key((1, 3, 1))])):   # question 2 disagrees
-        r = client.post(f"{URL}/from-cut/{cut.id}")
-
-    assert r.status_code == 200 and "Imported 4" in r.text
-    assert "Not passed" in r.text and "chose" in r.text
-    roles = [P.approvals(db_session, p.code) for p in P.in_order(db_session) if p.type == "CHECK"]
-    assert sum("ai_failed" in given for given in roles) == 1
-    assert sum("ai_check" in given for given in roles) == 2
 
 def test_ai_check_report_round_trips_through_the_reader_that_owns_it(db_session):
     """The envelope had two independent hand-built writers (make_lesson.py and from_cut.py) against

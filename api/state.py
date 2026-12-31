@@ -10,7 +10,11 @@ CUT_TRANSITIONS: dict[str, set[str]] = {
     "draft": {"rendering"},
     "rendering": {"in_review", "failed"},
     "in_review": {"rendering", "approved"},
-    "approved": {"publishing", "scheduled"},
+    # "approved" -> "in_review" is the undo. Approving used to be a one-way door: there was no edge
+    # back and no endpoint that tried, so a typo found one click too late could only be published or
+    # abandoned. `unapprove_cut` refuses once anything has been posted — at that point the edit is
+    # not a correction, it is a different video from the one that is live.
+    "approved": {"publishing", "scheduled", "in_review"},
     "scheduled": {"publishing"},
     "publishing": {"published", "failed"},
     # "failed" can mean a render failed (needs a full re-render, back to "draft")

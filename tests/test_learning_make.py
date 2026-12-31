@@ -373,12 +373,20 @@ def test_a_change_makes_a_new_version_and_removes_the_old_one(client, db_session
     monkeypatch.setattr(learning_lesson.make_lesson, "delay", lambda lesson_id: None)
     assert client.post(f"{URL}/S01/change", data={"note": "Easier please"}).status_code == 303
     page = client.get(f"{URL}/S01").text
-    assert "Waiting to start" in page and "Approve and release" not in page and "refresh" in page
+    # The busy page used to carry a 5-second <meta http-equiv="refresh">, which is WCAG 2.2.1
+    # failure F41: no way to stop it, on a page that runs for minutes to an hour, throwing away
+    # focus and restarting a screen reader from the top each time. It now offers the SAME manual
+    # control the 409 branch below already offered — asserted here in the same shape.
+    assert "Waiting to start" in page and "Approve and release" not in page
+    assert "http-equiv" not in page and f'href="{URL}/S01"' in page
     r = client.post(f"{URL}/S01/approve", data={"shown": P.pack_code(sorted(old)), "name": "A. Parent"})
     assert r.status_code == 409 and "new version is being made" in r.text
     r = client.post(f"{URL}/S01/change", data={"note": "Again"})
+    # The property that mattered here — a refused form is not re-submitted, the operator is given a
+    # link to the GET page instead — is the line above. The companion assertion that the BUSY page
+    # carried `content="5;url=..."` is gone with the meta tag itself: both pages now offer the same
+    # manual link (asserted at the top), so there is no auto-reload left on either to contrast.
     assert r.status_code == 409 and "http-equiv" not in r.text and f'href="{URL}/S01"' in r.text
-    assert f'content="5;url={URL}/S01"' in page  # a refused form must not be reloaded as a page
     assert {p.code for p in live(db_session)} == old
     fake = model()  # the same words again: still a new version, with codes of its own
     M.run(db_session, M.latest(db_session, "S01").id)

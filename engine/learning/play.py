@@ -25,6 +25,19 @@ SKILL_NAMES = {
     "M01": "Count to 20", "M03": "Add within 100, without carrying",
     "M04": "Subtract within 100, without borrowing",
 }
+# What the CHILD is shown. SKILL_NAMES above says what was tested, for the parent's screens and the
+# teacher's review pack; those words ("within 100, without carrying") are the curriculum's, and a
+# six-year-old cannot read them. Same keys, always.
+CHILD_SKILL_NAMES = {
+    "G01": "Wheels and ramps", "L02": "Words and pictures", "L04": "Putting a story in order",
+    "M01": "Counting to 20", "M03": "Adding big numbers", "M04": "Taking away big numbers",
+}
+# "Same keys, always" was a comment and nothing else. `name_of` indexes these with [], so a seventh
+# skill added above and forgotten here raises KeyError while rendering the CHILD's home page -- the
+# one app with no operator watching it and no JavaScript to fall back on. One line, checked at import.
+if CHILD_SKILL_NAMES.keys() != SKILL_NAMES.keys():   # a raise, not an assert: python -O strips those
+    raise RuntimeError(f"every skill needs a word a child can read, missing: "
+                       f"{sorted(SKILL_NAMES.keys() ^ CHILD_SKILL_NAMES.keys())}")
 ROLE_NAMES = {"ACQUIRE": "practice", "TRANSFER": "using it in a new way", "DELAYED": "remembering it later"}
 SITTING_GAP = timedelta(minutes=30)
 MAX_LESSONS, MAX_CHECKS = 1, 3       # per sitting (SES-2)
@@ -33,9 +46,20 @@ MAX_IN_PROGRESS = 3                  # no new lesson while this many still have 
 OUTCOMES = ("answer", "skip")
 
 
-def name_of(package: LearningPackage) -> str:
-    """What the subject is called. A family topic brings its own name (TOP-1)."""
-    return package.content.get("topic") or SKILL_NAMES[package.skill]
+def name_of(package: LearningPackage, names: dict[str, str] = SKILL_NAMES) -> str:
+    """What the subject is called. A family topic brings its own name (TOP-1).
+
+    `names` is which wording to fall back on for a fixed skill: SKILL_NAMES says what was TESTED, for
+    the parent's screens and the export, and CHILD_SKILL_NAMES is what a child is shown, because
+    "Add within 100, without carrying" is the curriculum's phrasing. A family topic names itself
+    either way.
+    """
+    return package.content.get("topic") or names[package.skill]
+
+
+def child_name_of(package: LearningPackage) -> str:
+    """`name_of` in the child's own words — what the child app registers as its filter."""
+    return name_of(package, CHILD_SKILL_NAMES)
 
 
 def skill_names(db: Session) -> dict[str, str]:
@@ -257,11 +281,11 @@ def view(db: Session, child: LearningChild, code: str) -> dict:
         raise LookupError("activity is not open")  # looking again later goes through open()
     content = package.content
     if package.type == "LESSON":
-        return {"code": code, "type": "LESSON", "name": name_of(package),
+        return {"code": code, "type": "LESSON", "name": child_name_of(package),
                 "scenes": [{k: s[k] for k in ("text", "media")} for s in content["scenes"]]}
     mine = {e.type: e for e in events if e.shown_id == row.id}
     by_id = {o["option_id"]: o for o in content["options"]}
-    page = {"code": code, "type": "CHECK", "name": name_of(package), "prompt": content["prompt"],
+    page = {"code": code, "type": "CHECK", "name": child_name_of(package), "prompt": content["prompt"],
             "media": content["media"],
             "options": [{k: by_id[i][k] for k in ("text", "media")} for i in row.option_order]}
     outcome = mine.get("answer") or mine.get("skip")
@@ -290,7 +314,7 @@ def themes(db: Session) -> list[str]:
 
 def journal(db: Session, child: LearningChild) -> list[tuple[date, list[str]]]:
     """DASH-D: what was practised on which day. Never how it went."""
-    called = {p.code: name_of(p) for p in db.query(LearningPackage).join(
+    called = {p.code: child_name_of(p) for p in db.query(LearningPackage).join(
         LearningShown, LearningShown.package_code == LearningPackage.code).filter(LearningShown.child_id == child.id)}
     days: dict[date, list[str]] = {}
     for event in reversed(_events(db, child.id)):
@@ -299,6 +323,12 @@ def journal(db: Session, child: LearningChild) -> list[tuple[date, list[str]]]:
         if name not in names:
             names.append(name)
     return list(days.items())
+
+
+def practised_today(db: Session, child: LearningChild) -> bool:
+    """Whether this child has already done something today, so "nothing to offer" can say which it is:
+    finished for today, or nothing released yet. Reads the same events the journal does."""
+    return any(day == clock.today() for day, _ in journal(db, child))
 
 
 def answers(db: Session, child: LearningChild) -> dict[str, list[dict]]:

@@ -7,29 +7,29 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ package.code|short_code }} — Learning content</title>
     <link rel="stylesheet" href="/static/main.css">
-    <style>.item{background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:12px 16px;margin-bottom:14px}.item p{margin:6px 0}</style>
 </head>
 <body>
-<main>
-    <div class="page-nav"><a href="/api/learning/packages" class="back" style="margin-bottom:0;">← Learning content</a></div>
+<main class="page-prose">
+    {% include "fragments/nav.html" %}
+    <p class="crumbs"><a href="/api/learning/packages">&larr; Learning content</a></p>
     <h1>{{ package.content.topic or package.skill }} {{ "lesson" if package.type == "LESSON" else "question" }}</h1>
-    {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ error }}</p>{% endif %}
+    {% if error %}<p role="alert" class="notice notice--bad">{{ error }}</p>{% endif %}
     <p>Status: <strong>{{ package.status }}</strong>{% if package.revoked_reason %} ({{ reasons[package.revoked_reason] }}){% endif %}</p>
     <p class="mono" style="overflow-wrap:anywhere;margin-bottom:16px;">{% if package.content.topic %}Topic number: {{ package.skill }}<br>{% endif %}Version code: {{ package.code }}</p>
-    {% if not has_audio %}<p role="note" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin-bottom:16px;">This has no recorded narration. Adding it later makes a new version that needs every approval again.</p>{% endif %}
+    {% if not has_audio %}<p role="note" class="notice notice--warn">This has no recorded narration. Adding it later makes a new version that needs every approval again.</p>{% endif %}
 
     {{ show.content(package.content, src) }}
 
-    <h2 style="font-size:1.1rem;">Approvals</h2>
+    <h2>Approvals</h2>
     <ul style="padding-left:20px;margin-bottom:16px;">
         {% for role, title in (("ai_check", "AI check, not a teacher"), ("educator", "Teacher"), ("elder", "Knows this topic"), ("parent", "Parent")) if role != "elder" or package.skill[0] == "T" %}
         <li>{{ title }}: {% if role in approvals %}{{ approvals[role].name }}{% if approvals[role].qualification %} ({{ approvals[role].qualification }}){% endif %}, {{ approvals[role].approved_on }}{% else %}not yet{% endif %}</li>
         {% endfor %}
     </ul>
 
-    {% if approvals.ai_check and approvals.ai_check.reply %}<p role="note" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin-bottom:16px;">The AI check asks you to look at this: {{ approvals.ai_check.reply }}</p>{% endif %}
-    {% if approvals.ai_failed %}<p role="note" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ "An earlier AI check, on " ~ approvals.ai_failed.approved_on ~ ", did not pass this" if "ai_check" in approvals else "The AI check did not pass this" }}: {{ approvals.ai_failed.reply }}</p>{% endif %}
-    {% if older %}<p role="note" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin-bottom:16px;">This is an older version: a later one was imported, and only one can be released. Revoke this one once you no longer need it.</p>{% endif %}
+    {% if approvals.ai_check and approvals.ai_check.reply %}<p role="note" class="notice notice--warn">The AI check asks you to look at this: {{ approvals.ai_check.reply }}</p>{% endif %}
+    {% if approvals.ai_failed %}<p role="note" class="notice notice--bad">{{ "An earlier AI check, on " ~ approvals.ai_failed.approved_on ~ ", did not pass this" if "ai_check" in approvals else "The AI check did not pass this" }}: {{ approvals.ai_failed.reply }}</p>{% endif %}
+    {% if older %}<p role="note" class="notice notice--warn">This is an older version: a later one was imported, and only one can be released. Revoke this one once you no longer need it.</p>{% endif %}
     {% if package.status == "draft" and "parent" not in approvals %}
     <form method="post" action="/api/learning/packages/{{ package.code }}/approvals" style="margin-bottom:20px;">
         <label>Your name <input name="name" maxlength="200" value="{{ parent_name }}" required></label>
@@ -46,7 +46,8 @@
     <form method="post" action="/api/learning/packages/{{ package.code }}/revoke">
         <label>Reason to revoke, which cannot be undone
             <select name="reason" required><option value="">Choose…</option>{% for key, text in reasons.items() %}<option value="{{ key }}">{{ text }}</option>{% endfor %}</select></label>
-        <button type="submit" style="background:#b91c1c;">Revoke</button>
+        <button type="submit" class="btn-danger"
+                onclick="return confirm('Withdraw this version? It cannot be undone, and children stop being served it straight away.')">Revoke</button>
     </form>
     {% endif %}
 </main>
