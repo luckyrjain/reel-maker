@@ -288,6 +288,7 @@ def test_another_length_never_costs_a_beat_its_clips(db_session, cut, shots_now,
     pairs = resolve_or_reuse(db_session, cut, 0, "a city", 4.0, footage, hf_video=paid, hf=paid,
                              shots=shots_now, first_only=first_only)
     assert [a.source_ref for a, _ in pairs] == ["1", "2", "3"]
+    assert _resolve(db_session, cut, 0, footage, None) == ["1", "2", "3"]  # a caller that does not say how many
     paid.generate.assert_not_called()
     footage.at_most, footage.cut_short = 40, False
     assert _resolve(db_session, cut, 0, footage, 4) == ["1", "2", "3", "4"]

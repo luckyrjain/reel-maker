@@ -999,7 +999,7 @@ def resolve_or_reuse(
         still_right = (all(p.resolved_from == fingerprint for p in pinned)
                        or all(asset.source != "pexels" for asset, _ in results))
         db.commit()   # the asset reads above opened a transaction; end it before the caller's TTS
-        if results and (still_right or first_only or len(results) >= shots):
+        if results and (still_right or first_only or len(results) >= (shots or 1)):
             return results
         if results:
             return results + _add_clips(
