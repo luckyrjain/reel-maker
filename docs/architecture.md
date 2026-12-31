@@ -72,7 +72,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 4. When done, shows the `<video>` player, a thumbnail-candidate picker, a hook-variant picker, the "Download captions (.srt)" link (when `subtitle_path` is set), and **Approve** / **Re-render** buttons
 
 **Review & edit flow:**
-1. Cut is `in_review` — the cut card renders as an editable form
+1. Cut is `in_review` (or `draft`/`failed`, so that a beat that cannot be rendered can be repaired) — the cut card renders as an editable form
 2. Operator edits beat fields (duration, visual direction, VO script, on-screen text), caption, hashtags, picks a thumbnail candidate, or swaps in a hook variant
 3. `PATCH /api/cuts/{id}` updates `cut.guide`/`caption`/`hashtags` — writes a beat field only when its normalized value actually changed (`engine/generation/guide_edit.py::set_beat_field()`), so an untouched resubmit never spuriously dirties `cut.guide`/its fingerprint
 4. Re-render: `resolve_or_reuse()` only re-resolves beats whose `visual_direction` fingerprint changed; others reuse pinned assets
@@ -286,7 +286,7 @@ generate_guide:
 The form's "Generation path" dropdown sends `generation_path=auto|structured|standard`. The router stores this in the enrich job's `meta["generation_path"]`; `enrich_context` copies it into the generate job's meta. The task reads it:
 
 - `standard` — forces standard LLM path even if context has ≥3 headers
-- `structured` — forces structured path even if headers are missing
+- `structured` ("I wrote a script") — uses the operator's words as they are: a text without headers is split by paragraphs or sentences, no sentence or beat is added, and the score is only advice (never a fallback to the standard path)
 - `auto` (default) — detects from context via `script_parser.parse()`
 
 `job.meta["path"]` records which path was actually taken; `job.meta["stub_count"]` records the number of beats parsed.

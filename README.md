@@ -163,7 +163,7 @@ are in [the build spec](docs/specs/2026-12-learning-p0-build-spec.md).
 5. Pick a **voice** (voiceover mode only) from a curated list of edge-tts neural voices (British/American/Australian/Irish/Indian, male/female) — or leave it on `Default` (`EDGE_VOICE` in `.env`, else `en-GB-RyanNeural`). This only applies when `TTS_PROVIDER=edge`; Kokoro always uses its own default voice.
 6. Pick a **text color** for on-screen captions from a curated list (white/yellow/cyan/red/orange/black) — or leave it on `Default` (white).
 7. Choose a **target length**: 30s, 45s, 60s, 75s, or 90s.
-8. Choose a **generation path**: `Auto-detect`, `I wrote a script` (fast structured path, ~90 s), or `Generate from topic` (full LLM, 2–5 min).
+8. Choose a **generation path**: `Auto-detect`, `I wrote a script` (your words are used exactly as you wrote them, ~90 s; `[Visual: …]` lines say what to show and are not spoken), or `Generate from topic` (full LLM, 2–5 min).
 9. Click **Generate guide**.
 
 The input is first scored for engagement potential (0–100) and enriched by an LLM if it scores below 60 — skipped automatically when you supply a structured script, since enrichment would drift off topic.

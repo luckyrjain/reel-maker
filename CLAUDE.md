@@ -40,7 +40,7 @@ cp .env.example .env              # fill in PEXELS_API_KEY + NVIDIA_API_KEY at m
 docker compose up -d postgres redis  # postgres:5432 + redis:6379 (loopback only)
 .venv/bin/alembic upgrade head    # run migrations (0001–0003)
 
-# Daily dev — five terminals (Ollama only needed if not using NVIDIA NIM)
+# Daily dev — six terminals (lessons only for the kids app, Ollama only needed if not using NVIDIA NIM)
 .venv/bin/uvicorn api.main:app --reload                                                      # API at :8000 (needs APP_PASSWORD in .env, see api/auth.py)
 DATABASE_URL=... .venv/bin/celery -A worker.celery_app worker -Q generation -c 4 -l info    # LLM tasks (I/O-bound)
 DATABASE_URL=... .venv/bin/celery -A worker.celery_app worker -Q rendering --concurrency=1 -l info  # render tasks (CPU-bound)
@@ -78,6 +78,8 @@ The pipeline: context entry → guide generation (LLM or script parser + enrichm
    - `_enrich_with_insight()` appends one tactical insight sentence to every shallow player beat, batched via the enrichment LLM. **Topic fence**: "Do not introduce matches, tournaments, scorelines, or players not mentioned in the beat text."
    - `_make_conflict_stub()` injects a conflict/weakness beat before the CTA if no body beat contains tension language. **Topic fence**: constrained to players/events in the original context only.
    - LLM is then asked for `visual_direction` descriptions only — `build_visuals_messages()` system prompt anchors the LLM to per-beat VO content; it must not infer visuals from the global context.
+
+   With `generation_path == "structured"` ("I wrote a script", `_GenerationContext.own_script`) the operator's words are used as they are: no context enrichment, no added sentence or conflict beat, no fallback to the standard path (the score is only advice), and a text without labels is split by paragraphs or sentences. Only auto-detected scripts can be replaced; the reel page then says so.
 
 2. **Standard LLM path** (2–5 min) — full `MasterGuide` JSON generated from `prompt.py`. Up to 3 retries with **closed-loop feedback**: failed-guide issues from `score_guide()` + `judge_guide()` are appended as a second user message in the next attempt so the LLM knows what to fix. Best-of-3 is accepted if no attempt clears the 80/100 threshold.
 
@@ -544,6 +546,11 @@ engine/
                       create-reel form, cost sourced from this operator's own StageEvent history
     prompt.py         build_messages(prior_feedback=) + build_visuals_messages() — visuals system prompt anchors LLM to per-beat VO only
     script_parser.py  BeatStub + parse() + is_structured() — structured-script extractor;
+                      "[Visual: …]" becomes that beat's visual_direction and is never spoken (other
+                      "[Music: …]" notes are dropped); labels may be "CONFLICT / WEAKNESS", "STEP 1:",
+                      "**HOOK**" or a usual name in any case; words before a colon are speech unless they
+                      are a label in capitals, a usual section name or a full name. parse(own_script=True),
+                      for "I wrote a script", also splits a text without labels, and None then means too short;
                       derive_on_screen(vo, max_items=3) is the single, canonical VO→on-screen-
                       text word-wrap implementation (strips label prefixes via _clean_vo() first)
                       — postprocess.py and engine/generation/guide_edit.py both import this one,

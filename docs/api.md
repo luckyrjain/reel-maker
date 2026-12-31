@@ -20,7 +20,7 @@ Create a reel (+ one `Cut` per selected platform) and enqueue **context enrichme
 | `niche` | string | no | `null` | Content category. Tag characters are removed as for `context` |
 | `voiceover_mode` | string | no | `voiceover` | `voiceover` \| `music_only` \| `silent`; any other value is silently dropped to `voiceover` (same policy as `tts_voice`) |
 | `target_length_s` | float | no | `45.0` | Target video length in seconds (30/45/60/75/90) |
-| `generation_path` | string | no | `auto` | `auto` \| `structured` \| `standard` — see guide generation paths in `docs/architecture.md` |
+| `generation_path` | string | no | `auto` | `auto` \| `structured` ("I wrote a script": its words are used as they are, nothing is added or replaced) \| `standard` — see guide generation paths in `docs/architecture.md` |
 | `platforms` | list of strings (repeated form field) | no | `["youtube_shorts", "instagram_reels"]` | One `Cut` is created per valid value in `CutPlatform` (`youtube_shorts`, `instagram_reels`, `tiktok`). Unrecognized values are silently dropped rather than causing a 422; if nothing valid remains, the default two-platform set is used. |
 | `tts_voice` | string | no | `null` | Must be one of `engine/render/tts.py::CURATED_EDGE_VOICES`; any other value (including a stale/typo'd one) is silently dropped to `null` (`EDGE_VOICE`, else the provider default) rather than a 422 |
 | `text_color` | string | no | `null` | Must be one of `engine/render/compositor.py::CURATED_TEXT_COLORS`; same silent-drop policy as `tts_voice` — this one is also a security-relevant validation, not just UX (see `docs/architecture.md`) |
@@ -147,7 +147,7 @@ HTMX polling endpoint for render progress.
 
 ### `PATCH /api/cuts/{cut_id}`
 
-Edit a cut's guide beats, caption, and hashtags. Only allowed when the cut is `in_review`. Accepts `multipart/form-data`.
+Edit a cut's guide beats, caption, and hashtags. Allowed while the cut is `draft`, `in_review` or `failed` and was never posted, so that a beat that cannot be rendered can be repaired. A beat's length is kept between 1 and 30 s. Accepts `multipart/form-data`.
 
 | Field | Type | Description |
 |---|---|---|
@@ -164,7 +164,7 @@ Edit a cut's guide beats, caption, and hashtags. Only allowed when the cut is `i
 
 **Errors:**
 - `404` — cut not found
-- `409` — cut is not in `in_review` status
+- `409` — cut is not `draft`, `in_review` or `failed`, or it was already posted
 
 ---
 
