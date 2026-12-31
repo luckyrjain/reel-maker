@@ -18,7 +18,7 @@ from jsonschema import Draft202012Validator
 from sqlalchemy.orm import Session
 
 from api.config import settings
-from api.models import LearningApproval, LearningLesson, LearningPackage
+from api.models import LearningApproval, LearningChapter, LearningLesson, LearningPackage
 from api.state import PACKAGE_TRANSITIONS, transition
 from engine.learning import clock
 
@@ -78,6 +78,14 @@ def is_family_topic(skill: str) -> bool:
 def skill_order(skill: str) -> tuple[str, int]:
     """S11 before S100."""
     return skill[0], int(skill[1:])
+
+
+def topic_names(db: Session, *, live: bool = False) -> dict[str, str]:
+    """The names that came with own topics, also of revoked ones unless `live`: a number keeps its name (TOP-2)."""
+    rows = db.query(LearningPackage.skill, LearningPackage.content["topic"].as_string()).distinct()
+    if live:
+        rows = rows.filter(LearningPackage.status != "revoked")
+    return {skill: name for skill, name in rows if name is not None}
 
 
 def pack_code(codes: list[str]) -> str:
@@ -221,6 +229,7 @@ def _names_being_made(db: Session, topics: dict, wanted: dict) -> None:
             if row.status != "failed":
                 topics[row.skill] = row.topic
             else:
+                db.query(LearningChapter).filter(LearningChapter.skill == row.skill).update({"skill": None})  # made again under a new number
                 db.delete(row)  # also under the same name: trying it again would replace what is imported here
 
 
@@ -497,7 +506,7 @@ def approve_as_parent(db: Session, code: str, *, name: str, checked_by: str = ""
 def of_skill(db: Session, skill: str) -> list[LearningPackage]:
     """What the page of one subject shows: everything not revoked, without versions that a later one
     replaced. What children use now is never hidden."""
-    rows = [p for p in in_order(db) if p.skill == skill and p.status != "revoked"]
+    rows = in_order(db, skill=skill, live=True)
     older = older_versions(rows)
     return [p for p in rows if p.status == "released" or p.code not in older]
 
@@ -536,9 +545,13 @@ def needs_someone_who_knows(db: Session, package: LearningPackage) -> bool:
     return is_family_topic(package.skill) and not set(FAMILY_REVIEWERS) & approvals(db, package.code).keys()
 
 
-def in_order(db: Session) -> list[LearningPackage]:
+def in_order(db: Session, *, skill: str | None = None, live: bool = False) -> list[LearningPackage]:
     """Skill by skill, the lesson first."""
     rows = db.query(LearningPackage).order_by(LearningPackage.type.desc(), LearningPackage.family, LearningPackage.created_at)
+    if skill:
+        rows = rows.filter(LearningPackage.skill == skill)
+    if live:
+        rows = rows.filter(LearningPackage.status != "revoked")
     return sorted(rows, key=lambda p: skill_order(p.skill))
 
 

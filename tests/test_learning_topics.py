@@ -47,7 +47,7 @@ def out(db, content):
     check("T07-F01", topic=""), check("T07-F01", topic=" Kites"), check("T07-F01", topic="k" * 61),
     check("T07-F01", topic="Kites\n"), check("T07-F01", topic="\u200b"), check("T07-F01", topic="\u200d"),
     check("T07-F01", topic="K\u202eites"), check("T07-F01", topic=7),
-    lesson(skill="T07\n", topic="Kites", scenes=[lesson()["scenes"][0]]), check("T00-F01", topic="Kites"), check("T000-F01", topic="Kites"), check("T007-F01", topic="Kites"), check("T1000-F01", topic="Kites"), check("X01-F01", topic="Kites"),
+    lesson(skill="T07\n", topic="Kites", scenes=[lesson()["scenes"][0]]), check("T00-F01", topic="Kites"), check("T000-F01", topic="Kites"), check("T007-F01", topic="Kites"), check("T10000-F01", topic="Kites"), check("X01-F01", topic="Kites"),
     kite(family="T08-F01", skill="T07"),
 ])
 def test_a_wrong_code_or_name_is_refused(db_session, item):
@@ -260,7 +260,7 @@ def test_the_one_who_knows_may_also_be_the_teacher_and_may_be_called_ai(db_sessi
 
 
 @pytest.mark.parametrize("skill, name", [
-    ("T01", "\u092a\u0924\u0902\u0917 \u0915\u094d\u200d\u0937"), ("T10", "\u0645\u06cc\u200c\u062e"), ("T99", "Kites"), ("T100", "Kites"), ("T999", "Kites")])
+    ("T01", "\u092a\u0924\u0902\u0917 \u0915\u094d\u200d\u0937"), ("T10", "\u0645\u06cc\u200c\u062e"), ("T99", "Kites"), ("T100", "Kites"), ("T9999", "Kites")])
 def test_every_number_and_script_can_be_used(db_session, skill, name):
     add(db_session, check(f"{skill}-F01", topic=name))
     assert play.skill_names(db_session)[skill] == name

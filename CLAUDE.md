@@ -48,7 +48,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5593 tests across 100 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5675 tests across 101 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -374,7 +374,7 @@ engine/
                       media.kind also accepts "video" (docs/specs/2026-12-29-learning-from-cut-video-design.md) —
                       media_type() sniffs an MP4 ftyp box, every_part_has_audio() treats a video item's baked-in
                       narration as satisfying the audio requirement
-    (family topics)   Skill codes T01-T999 (spec TOP-1 to TOP-4): the topic's name travels in the package (`topic`), so
+    (family topics)   Skill codes T01-T9999 (spec TOP-1 to TOP-4): the topic's name travels in the package (`topic`), so
                       play.name_of(package) is the way to name a subject, never SKILL_NAMES[...]. Release needs the
                       parent plus an `elder` or educator; an AI check does not count. Never name a real one in this repo
     make_lesson.py    A lesson from a topic the parent types (spec MAKE-1 to MAKE-7): draft by LLM, shape and sums by code, a blind
@@ -383,9 +383,14 @@ engine/
                       through metered_call(), whose StageEvent and budget belong to a reel; it is bounded instead: 9 calls at most
                       for each run, and only the parent starts one. Never import it from packages.py, play.py or children.py
     suggestions.py    The fixed list of topics on the Lessons page, 157 in twelve areas (MAKE-8): written by hand, the fewest-made area first
+    courses.py        Courses, chapters, levels (COURSE-1 to COURSE-4): database only, loaded by the child's app through play.py.
+                      closed() decides which chapters wait for an earlier one
+    studio.py         Makes lessons without being asked (COURSE-1 to COURSE-7): next_step() is the one place that decides what comes
+                      next, work() does one step under the busy_until claim of the single kls_studio row. Beat task
+                      keep_lessons_coming. Never approves anything. Uses the AI model: the child's app must never load it
     lesson_video.py   Scenes -> MP4: Pillow slides, Noto Color Emoji drawings, things appear as the voice names them. The fonts are
                       installed by the Dockerfile and ci.yml
-    (own topics)      S01-S999 school topics (an AI check counts) and T01-T999 family topics: packages.is_own_topic()
+    (own topics)      S01-S9999 school topics (an AI check counts) and T01-T9999 family topics: packages.is_own_topic()
     from_cut.py       Builds a learning package bundle (one LESSON + 3 CHECKs) from an already-approved/published
                       Cut's own rendered video, with the check questions LLM-drafted from the Cut's vo_script
                       (docs/specs/2026-12-29-learning-from-cut-video-design.md). from_cut(db, cut_id) -> bytes feeds
@@ -955,6 +960,7 @@ migrations/
     0018_learning_next_pick.py  kls_child.next_code (the parent's pick of the next activity)
     0019_learning_backup_keys.py  kls_child.key_code + key_saved_at
     0020_learning_lessons.py  kls_lesson table
+    0021_learning_courses.py  kls_course, kls_chapter, kls_studio tables + kls_lesson.level
 
 tests/
   test_evaluator.py           47 tests (3 added in Phase 7w: clip-availability credits a short-particle name, throughline sees the player in an interrogative hook, and its callback is case-insensitive — each mutation-tested at its call site) — all 17 evaluator axes + helpers, multi-platform dedupe,

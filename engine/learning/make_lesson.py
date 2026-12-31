@@ -10,6 +10,7 @@ packages.py, play.py or children.py: the child's app must not be able to load it
 import hashlib
 import io
 import json
+import logging
 import re
 import zipfile
 from dataclasses import dataclass, field
@@ -22,11 +23,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from api.config import settings
-from api.models import LearningLesson, LearningPackage
+from api.models import LearningChapter, LearningLesson, LearningPackage
 from engine.generation.llm import get_enrichment_provider
 from engine.hidden_text import strip_tag_chars
-from engine.learning import clock, lesson_video, packages
+from engine.learning import clock, courses, lesson_video, packages
 from engine.learning.packages import PackageError
+
+log = logging.getLogger(__name__)
 
 VOICE, RATE = "en-IN-NeerjaNeural", "-10%"
 KINDS = {"S": "A school topic", "T": "A family topic: someone who knows it has to check it"}
@@ -79,7 +82,7 @@ def _line(value: str, name: str, limit: int, *, required: bool = True) -> str:
     return value
 
 
-def request(db: Session, *, topic: str, kind: str, brief: str = "") -> LearningLesson:
+def request(db: Session, *, topic: str, kind: str, brief: str = "", level: int = 1, chapter: LearningChapter | None = None) -> LearningLesson:
     """MAKE-1. Gives the topic a number of its own, which it keeps (TOP-2)."""
     topic = " ".join(_line(topic, "The topic", 60).split())
     if kind not in KINDS:
@@ -89,27 +92,29 @@ def request(db: Session, *, topic: str, kind: str, brief: str = "") -> LearningL
     brief = _line(brief, "What it should teach", 2000, required=False)
     for _ in range(5):
         try:
-            return _add(db, topic, kind, brief)
+            return _add(db, topic, kind, brief, level, chapter)
         except IntegrityError:
             db.rollback()  # another request took this number at the same moment
     raise PackageError("too much is happening at once: try again")
 
 
-def _add(db: Session, topic: str, kind: str, brief: str) -> LearningLesson:
-    names = {p.skill: p.content.get("topic") for p in db.query(LearningPackage) if packages.is_own_topic(p.skill)}
+def _add(db: Session, topic: str, kind: str, brief: str, level: int, chapter: LearningChapter | None) -> LearningLesson:
+    names = packages.topic_names(db)
     rows = db.query(LearningLesson).all()
     names |= {row.skill: row.topic for row in rows}
-    live = {p.skill for p in db.query(LearningPackage) if p.status != "revoked"} | {
+    live = set(packages.topic_names(db, live=True)) | {
         r.skill for r in rows if r.status in ("queued", "working")}
     same = next((skill for skill, name in names.items() if name.casefold() == topic.casefold() and skill in live), None)
     if same:
         raise PackageError(f"there is already a lesson called \"{names[same]}\" ({same}): open it below, or choose another name")
-    number = next((n for n in range(1, 1000) if f"{kind}{n:02}" not in names), None)
+    number = next((n for n in range(1, 10000) if f"{kind}{n:02}" not in names), None)
     if number is None:
-        raise PackageError("all 999 numbers for this kind of topic are used")
-    row = LearningLesson(skill=f"{kind}{number:02}", topic=topic, brief=brief, version=0, status="queued", step="Waiting to start",
-                         updated_at=clock.now())
+        raise PackageError("all 9999 numbers for this kind of topic are used")
+    row = LearningLesson(skill=f"{kind}{number:02}", topic=topic, brief=brief, level=level, version=0, status="queued",
+                         step="Waiting to start", updated_at=(now := clock.now()), created_at=now)
     db.add(row)
+    if chapter is not None:
+        chapter.skill = row.skill
     db.commit()
     return row
 
@@ -145,8 +150,8 @@ def change(db: Session, skill: str, note: str) -> LearningLesson:
     _not_in_use(db, skill)
     if newest.version >= MAX_VERSIONS:
         raise PackageError("this lesson was changed many times already: make a new one with another name")
-    row = LearningLesson(skill=skill, topic=last.topic, brief=last.brief, note=note, version=newest.version + 1, draft=last.draft,
-                         status="queued", step="Waiting to start", updated_at=clock.now())
+    row = LearningLesson(skill=skill, topic=last.topic, brief=last.brief, level=last.level, note=note, version=newest.version + 1, draft=last.draft,
+                         status="queued", step="Waiting to start", updated_at=(now := clock.now()), created_at=now)
     db.add(row)
     db.commit()
     return row
@@ -200,6 +205,13 @@ The explanation says why the right answer is right. No question may need a pictu
 _FAMILY = """This topic belongs to the family, for example its traditions. Be respectful and use only what is widely agreed within it.
 Leave out what differs between groups. Never show people, faces or holy persons: only things, animals, plants and places."""
 
+# What changes with the level. The first one is what the texts above and below say.
+_LEVELS = {2: """This lesson is for a child who already knows the basics. Go deeper: say why and how, not only what. Use the proper words
+and explain each once. Make 6 or 7 scenes. The TRANSFER and DELAYED questions need two steps of thinking.""",
+           3: """This lesson is for a child who knows this subject well. Explain causes, how things depend on each other, and one limit or
+exception that schoolbooks name. Use the proper words and explain each once. Make 6 or 7 scenes. Most questions need two or three steps
+of thinking."""}
+
 _SOLVER = """A child aged 7 to 9 is asked these questions after the lesson below. Work out each answer yourself, step by step.
 Answer with one JSON object: {"answers": [{"question": 1, "answer": 2, "problem": ""}, ...]}
 "answer" is the number of the one right option, or null if none or more than one is right. "problem" says in one sentence
@@ -210,6 +222,10 @@ wrong, a hint that gives the answer away, an explanation that does not fit, word
 disrespectful, and a slide that does not fit what is said. Report real mistakes only, not matters of taste.
 Answer with one JSON object: {"problems": [{"question": 3, "problem": "one sentence"}, {"question": null, "problem": "..."}]}
 Use null for the lesson itself. If all is well: {"problems": []}"""
+
+
+def _for(level: int, text: str) -> str:
+    return text.replace("aged 7 to 9", f"aged {courses.LEVELS[level]}")
 
 
 def _ask(llm, *messages: str) -> dict:
@@ -408,7 +424,7 @@ def _slide_text(show: dict) -> str:
     return " ".join([show.get("text", "")] + [i["text"] for i in show.get("items", [])])
 
 
-def check(llm, draft: dict) -> Findings:
+def check(llm, draft: dict, level: int = 1) -> Findings:
     """MAKE-3. The sums by code; the answers by an LLM that does not get the key; then the whole, with the key."""
     found, questions = Findings(), draft["questions"]
     for text in [_lesson_text(draft)] + [_slide_text(s["show"]) for s in draft["scenes"]]:
@@ -423,7 +439,7 @@ def check(llm, draft: dict) -> Findings:
             found.add(n, f"the key says {right}, which is not the answer to {asked[1]}.")
 
     blind = [{"question": n, "prompt": q["prompt"], "options": dict(enumerate(q["options"], 1))} for n, q in enumerate(questions, 1)]
-    reply = _ask(llm, _SOLVER, f"The lesson:\n{_lesson_text(draft)}", json.dumps(blind, ensure_ascii=False))
+    reply = _ask(llm, _for(level, _SOLVER), f"The lesson:\n{_lesson_text(draft)}", json.dumps(blind, ensure_ascii=False))
     for row in reply.get("answers") if isinstance(reply.get("answers"), list) else []:
         n = _number(row.get("question")) if isinstance(row, dict) else None
         if type(n) is int and 1 <= n <= len(questions) and n not in found.answers:
@@ -437,7 +453,7 @@ def check(llm, draft: dict) -> Findings:
             found.add(n, "the checker found no single right answer." if chosen is None else
                       f"the checker chose \"{q['options'][chosen - 1]}\", the key says \"{q['options'][q['correct'] - 1]}\".")
 
-    reply = _ask(llm, _REVIEWER, json.dumps(draft, ensure_ascii=False))
+    reply = _ask(llm, _for(level, _REVIEWER), json.dumps(draft, ensure_ascii=False))
     if not isinstance(reply.get("problems"), list):
         raise Rejected("The check gave no list of problems.")
     for row in reply["problems"]:
@@ -456,14 +472,16 @@ def write(llm, row: LearningLesson, tell=lambda step: None) -> tuple[dict, Findi
     if row.note:
         task += (f"\n\nThis is the lesson as it is now:\n{json.dumps(row.draft, ensure_ascii=False)}\n\nThe parent asks for this change: {row.note}\n"
                  "Write the whole lesson again with this change. Keep everything else as it is.")
-    system, feedback, best, last = _WRITER + (f"\n{_FAMILY}" if family else ""), "", None, None
+    level = row.level or 1
+    system = "\n".join([_for(level, _WRITER)] + [_LEVELS.get(level)] * (level > 1) + [_FAMILY] * family)
+    feedback, best, last = "", None, None
     for attempt in range(1, ATTEMPTS + 1):
         again = f" again ({attempt} of {ATTEMPTS})" if attempt > 1 else ""
         try:
             tell(f"Writing the lesson{again}")
             draft = clean(_ask(llm, system, task, *([feedback] if feedback else [])), family=family)
             tell(f"Checking the answers and facts{again}")
-            found = check(llm, draft)
+            found = check(llm, draft, level)
         except Rejected as e:
             last = e
             feedback = f"Your last draft could not be used. {e} Write the whole lesson again and avoid this."
@@ -546,14 +564,15 @@ def _report(codes: list[str], draft: dict, found: Findings, model: str) -> bytes
     return json.dumps({"report": "ai-check-1", "checker": model[:100], "checked_on": clock.today().isoformat(), "items": items}).encode()
 
 
-def run(db: Session, lesson_id: int) -> None:
+def run(db: Session, lesson_id: int, usable=lambda db, skill: None) -> bool:
     """The whole job. Of two deliveries of the same message only one does the work, and a run that the parent replaced
-    after STALE can no longer write anything."""
+    after STALE can no longer write anything. `usable` may refuse the finished lesson; then nothing of it is kept.
+    Returns whether this run made the lesson."""
     claimed = db.query(LearningLesson).filter(LearningLesson.id == lesson_id, LearningLesson.status == "queued").update(
         {"status": "working", "step": "Starting", "run": LearningLesson.run + 1, "updated_at": clock.now()}, synchronize_session=False)
     db.commit()
     if not claimed:
-        return
+        return False
     row = db.query(LearningLesson).populate_existing().filter(LearningLesson.id == lesson_id).one()
     mine = row.run
 
@@ -584,9 +603,12 @@ def run(db: Session, lesson_id: int) -> None:
         packages.record_ai_check(db, _report(codes, draft, found, llm.model or "unknown model"), commit=False)
         for code in [p.code for p in old if p.code not in codes]:
             packages.revoke(db, code, reason="other", commit=False)
+        usable(db, row.skill)
         db.commit()
+        return True
     except Replaced:
         db.rollback()
+        return False
     except BaseException as e:
         db.rollback()
         try:
@@ -594,6 +616,9 @@ def run(db: Session, lesson_id: int) -> None:
             db.commit()
         except Replaced:
             db.rollback()
+            if isinstance(e, Exception):  # nobody waits for this run any more
+                log.exception("a lesson run that was replaced ended with an error")
+                return False
         raise
 
 

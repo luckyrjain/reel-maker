@@ -14,7 +14,9 @@
 <main>
     <div class="page-nav"><a href="/api/learning/lessons" class="back" style="margin-bottom:0;">← Lessons</a> · <a href="/api/learning/children">Children and devices</a></div>
     <h1>{{ name }}</h1>
+    {% if place %}<p class="form-hint">Chapter {{ place[1].position }} of “{{ place[0].name }}”, level {{ place[1].level }} (written for ages {{ ages[place[1].level] }})</p>{% endif %}
     {% if message %}<p role="status" style="background:#dcfce7;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ message }}</p>{% endif %}
+    {% if next and not waiting %}<p style="margin-bottom:16px;"><a class="button-link" href="/api/learning/lessons/{{ next }}">Open the next lesson that waits for you</a> ({{ left }} left)</p>{% endif %}
     {% if error %}<p role="alert" class="bad">{{ error }}</p>{% endif %}
 
     {% if busy %}
@@ -26,6 +28,7 @@
         <form method="post" action="/api/learning/lessons/{{ skill }}/retry" style="margin-top:10px;"><button type="submit">Try again</button></form></div>
     {% endif %}
 
+    {% if removed %}<p>This lesson was removed.</p>{% endif %}
     {% if not busy %}
     {% for p, given in items %}
     {% if p.type == "CHECK" %}<h2 style="font-size:1rem;margin:18px 0 6px;">{{ {"ACQUIRE": "Practice", "TRANSFER": "Using it in a new way", "DELAYED": "Remembering it later"}[p.role] }}</h2>{% endif %}
@@ -44,7 +47,7 @@
         <label>Your name <input name="name" maxlength="200" value="{{ parent_name }}" required></label>
         {% if ask_who_checked %}<label>Who knows this topic well and checked everything on this page? <input name="checked_by" maxlength="200" required></label>
         <p class="form-hint">For a family topic an AI check is not enough. Write a name only if that person has seen and heard all of this.</p>{% endif %}
-        <label class="checkbox-label"><input type="checkbox" name="first" value="true" checked> Show it first</label>
+        <label class="checkbox-label"><input type="checkbox" name="first" value="true"{% if not place %} checked{% endif %}> Show it first</label>
         <button type="submit">Approve and release</button>
         <p class="form-hint">You watched the video and listened to every recording. An AI wrote and checked lessons made here, and it can be wrong. This is for your own child: get a teacher's approval before anyone else's child uses it.</p>
     </form>
@@ -55,6 +58,13 @@
         <label>What should be different? <textarea name="note" rows="3" maxlength="2000" required placeholder="Make the second question easier. Say that…">{{ note }}</textarea></label>
         <p class="form-hint">Your note goes to the AI service. Do not write anything about your child.</p>
         <button type="submit">Make it again with this change</button>
+    </form>
+    {% endif %}
+    {% if can_skip %}
+    <form method="post" action="/api/learning/lessons/{{ skill }}/skip" style="margin-bottom:24px;">
+        <h2 style="font-size:1.1rem;">Or leave it out</h2>
+        <p class="form-hint">It is removed and not made again.{% if place %} The course goes on without it.{% endif %}</p>
+        <button type="submit" class="secondary">I do not want this lesson</button>
     </form>
     {% endif %}
     {% endif %}

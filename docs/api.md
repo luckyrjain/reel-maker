@@ -433,6 +433,10 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 | `POST /api/learning/lessons/{skill}/approve` | Approve and release what the page showed (`shown`, `name`, `checked_by` for a family topic, `first`). 409 if it changed since |
 | `POST /api/learning/lessons/{skill}/change` | A new version with a `note`; not for a lesson in use |
 | `POST /api/learning/lessons/{skill}/retry` | Start a failed or cut-off run again |
+| `POST /api/learning/lessons/{skill}/skip` | Remove a lesson that is not in use; a course goes on without it. Leads to the next one that waits |
+| `POST /api/learning/studio` | Start (`on`, `stock` 5, 10, 20 or 50) or stop making the lessons of all courses in the background |
+| `POST /api/learning/courses` | Add a course of the parent's own (`topic`, `brief`) |
+| `POST /api/learning/courses/{id}/active` | Leave a course out, or use it again (`on`) |
 | `GET /api/learning/packages` | List packages with status and approvals |
 | `POST /api/learning/packages` | Import a zip (`packages/*.json`, `media/*`), all or nothing |
 | `GET /api/learning/packages/{code}` | Preview; also records that the parent opened it |
