@@ -38,15 +38,43 @@ def client():
     app.dependency_overrides.clear()
 
 
-def _make_cut(session_factory, status, video_path="/data/videos/1/youtube_shorts.mp4"):
+_APPROVED_STATES = {
+    models.CutStatus.approved, models.CutStatus.scheduled,
+    models.CutStatus.publishing, models.CutStatus.published,
+}
+
+def _reel_of(client, cut_id):
+    db = client._session_factory()
+    try:
+        return db.get(models.Cut, cut_id).reel_id
+    finally:
+        db.close()
+
+
+_HX = {"HX-Request": "true"}        # a 409/503 renders error.html without it, not a JSON detail
+
+
+def _guide_cut(client, status):
+    cut_id = _make_cut(client._session_factory, status)
+    db = client._session_factory()
+    db.get(models.Cut, cut_id).guide = {"beats": []}
+    db.commit()
+    db.close()
+    return cut_id
+
+
+def _make_cut(session_factory, status, video_path="/data/videos/1/youtube_shorts.mp4",
+              approved=None):
     db = session_factory()
     try:
         reel = models.Reel(context="x", status=models.ReelStatus.guide_ready)
         db.add(reel)
         db.flush()
+        was_approved = status in _APPROVED_STATES if approved is None else approved
         cut = models.Cut(
             reel_id=reel.id, platform=models.CutPlatform.youtube_shorts,
             status=status, video_path=video_path,
+            approved_at=datetime(2026, 1, 1, tzinfo=timezone.utc) if was_approved else None,
         )
         db.add(cut)
         db.commit()
@@ -88,7 +116,7 @@ def test_publish_from_approved_enqueues_job(client):
 
 def test_publish_retries_from_failed_via_approved(client):
     """A publish failure retries straight from 'approved', no re-render needed."""
-    cut_id = _make_cut(client._session_factory, models.CutStatus.failed)
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=True)
     with patch("api.routers.cuts.publish_cut") as mock_task:
         resp = client.post(f"/api/cuts/{cut_id}/publish")
     assert resp.status_code == 200
@@ -754,3 +782,81 @@ def test_new_on_screen_lines_win_when_both_fields_were_changed(client):
 def test_changing_only_the_on_screen_lines_keeps_the_voice_text(client):
     beat = _save_beat(client, _OLD_BEAT, beat_0_on_screen_text="2 HEARTS?")
     assert (beat["vo_script"], beat["on_screen_text"]) == (_OLD_BEAT["vo_script"], ["2 HEARTS?"])
+
+
+def test_a_cut_that_was_never_approved_cannot_be_published(client):
+    """THE invariant: nothing reaches a platform without a person approving it.
+
+    The hole this closes: a cut renders, sits in `in_review`, is re-rendered, and the RE-RENDER
+    fails. It lands in `failed` still holding the first render's video_path, with fingerprints that
+    still match it — and `trigger_publish` used to promote any `failed` cut straight to `approved`,
+    so "Retry publish" shipped a video nobody had ever approved."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=False)
+
+    resp = client.post(f"/api/cuts/{cut_id}/publish", headers=_HX)
+    assert resp.status_code == 409
+    assert "not been approved" in resp.json()["detail"]
+
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).status == models.CutStatus.failed, "it must not advance"
+    finally:
+        db.close()
+
+    # And the card does not offer the button in the first place.
+    html = client.get(f"/api/reels/{_reel_of(client, cut_id)}").text
+    assert f'hx-post="/api/cuts/{cut_id}/publish"' not in html
+    assert "has not been approved" in html, "and it says why, rather than just hiding the button"
+
+
+
+def test_approving_stamps_the_approval_and_a_re_render_withdraws_it(client):
+    """`status` cannot carry this on its own: `failed` is reached both by a failed publish (the cut
+    WAS approved) and by a failed re-render (it may never have been), and in the second case it
+    still points at the previous render's video_path.
+
+    The withdrawal is exercised from `failed` rather than from `approved`, because leaving
+    `approved` needs the Back-to-review route, which is not part of this change."""
+    cut_id = _guide_cut(client, models.CutStatus.in_review)
+    assert client.post(f"/api/cuts/{cut_id}/approve").status_code == 200
+    db = client._session_factory()
+    try:
+        cut = db.get(models.Cut, cut_id)
+        assert cut.approved_at is not None
+        cut.status = models.CutStatus.failed     # as a failed publish leaves it
+        db.commit()
+    finally:
+        db.close()
+
+    # A re-render replaces the very video the approval was given for, so it withdraws it.
+    with patch("api.routers.cuts.render_cut"):
+        assert client.post(f"/api/cuts/{cut_id}/render").status_code == 200
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).approved_at is None
+    finally:
+        db.close()
+
+
+def test_editing_a_failed_cut_withdraws_its_approval(client):
+    """The hole this closes: a publish that fails AFTER approval leaves `approved_at` set and the cut
+    in `failed`, where editing is allowed. `caption` and `hashtags` are their own columns, so
+    `rendered_guide_fingerprint` does not cover them and `assert_video_matches_guide` never fires —
+    so editing a caption and clicking Retry publish posted text nobody had approved."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=True)
+
+    resp = client.patch(f"/api/cuts/{cut_id}", data={"caption": "a caption nobody approved"})
+    assert resp.status_code == 200
+
+    db = client._session_factory()
+    try:
+        cut = db.get(models.Cut, cut_id)
+        assert cut.caption == "a caption nobody approved"
+        assert cut.approved_at is None, "an edit must withdraw the approval it invalidates"
+    finally:
+        db.close()
+
+    # And the gate really refuses, rather than the column merely being cleared.
+    refused = client.post(f"/api/cuts/{cut_id}/publish", headers=_HX)
+    assert refused.status_code == 409
+    assert "has not been approved" in refused.json()["detail"]

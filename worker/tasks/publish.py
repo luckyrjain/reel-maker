@@ -49,6 +49,13 @@ def publish_cut(self, db, job, cut):
         # leave a live post unrecorded with no way for the operator to clear it.
         _log.warning("cut %s already has platform_post_id %s; skipping upload", cut.id, cut.platform_post_id)
     else:
+        # Nothing is published unapproved. The router checks this too; this is the copy that runs
+        # on the path that actually uploads, next to the other publish-time gates, so a future
+        # caller that reaches this task another way cannot bypass it.
+        if not cut.approved_at:
+            raise ValueError(
+                "Cut has not been approved — review and approve this version before publishing"
+            )
         assert_safe_to_publish(db, cut.id)   # before any credential lookup or upload
         assert_video_matches_pins(db, cut)   # same branch, same timing — see gate.py's docstring
         assert_video_matches_guide(db, cut)  # same branch, same timing — see gate.py's docstring

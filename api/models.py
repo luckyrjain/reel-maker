@@ -142,6 +142,12 @@ class Cut(Base):
     subtitle_path = Column(String(500))
     duration_s = Column(Float)
     status = Column(SAEnum(CutStatus), default=CutStatus.draft, nullable=False)
+    # Nothing is published unapproved. `status` alone cannot carry that: a cut reaches `failed` both
+    # from a failed publish (it WAS approved) and from a failed re-render (it may never have been),
+    # and in the second case it still holds the previous render's video_path. Set only by
+    # approve_cut; cleared by anything that sends the cut back toward editing (unapprove, a new
+    # render). Checked by trigger_publish and again by publish_cut before any upload.
+    approved_at = Column(DateTime(timezone=True))
     published_at = Column(DateTime(timezone=True))
     platform_post_id = Column(String(255))
 

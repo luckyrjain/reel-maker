@@ -54,6 +54,16 @@ def _make_reel(session_factory, **overrides):
             target_length_s=45.0,
             status=overrides.get("cut_status", models.CutStatus.draft),
             video_path=overrides.get("video_path"),
+            # Stamped by default: a cut in `approved` or beyond is only reachable through Approve,
+            # and one in `failed` here models a failed PUBLISH, which only an approved cut can be. A
+            # failed RE-RENDER is the approved_at=None case, in tests/test_cuts_publish_router.py.
+            approved_at=overrides.get(
+                "approved_at",
+                datetime(2026, 1, 1, tzinfo=timezone.utc)
+                if overrides.get("cut_status") not in (None, models.CutStatus.draft,
+                                                       models.CutStatus.in_review)
+                else None,
+            ),
         )
         db.add(cut)
         db.commit()
