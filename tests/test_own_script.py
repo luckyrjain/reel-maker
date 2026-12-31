@@ -124,6 +124,8 @@ def test_notes_over_two_lines_with_brackets_or_before_any_words():
     ("[Visual: a]\nIs it true?\nSave.\nFollow me.\n[Music: calm]", ["a", "", ""]),
     ("HOOK [Visual: a]\nIs it true?\nBODY [Visual: b]\nSave.\nCTA: [Visual: c]\nFollow me.", ["a", "b", "c"]),
     ("Hook: Is it true? [Visual: a]\nBody: Save.\nCTA: Follow me. [Visual: c]", ["a", "", "c"]),
+    ("HOOK\n(Visual: a) Is it true?\nSTEP 1\nSave. (B-roll: b)\nEND\n(SFX: whoosh) Follow me.", ["a", "b", ""]),
+    ("- VO: Is it true?\n**Visual**: a\n\n**VO**: Save.\n\nFollow me.", ["a", "", ""]),
     ("**VO:** Is it true?\n**Visual:** a\n(Visual: x)\n\nSave.\n- Visual: b\n\nFollow me.", ["a", "b", ""]),
 ])
 def test_a_note_is_no_sentence_and_belongs_to_the_words_before_it(script, shown):
@@ -137,13 +139,14 @@ def test_no_word_is_lost_repeated_or_moved():
     import random
     speech = ["Save ten percent.", "THIS IS BIG", "Why? Because: it grows.", "Rodrigo De Paul: he runs.", "At 10:30 we stop!", "DON'T PANIC",
               "₹500 is enough", "SIP: small amounts.", "It is over.  Virgil van Dijk: he wins.", "- a point", "“Quoted” words…", "Dr. Rao said no.", "R&D"]
-    silent = ["", "[Visual: a dog]", "[Music: calm]", "HOOK", "CTA:", "**BODY**", "Visual: a cat"]
+    silent = ["", "[Visual: a dog]", "(Visual: a cow)", "[Music: calm]", "HOOK", "CTA:", "**BODY**", "Visual: a cat"]
     rnd = random.Random(7)
     done = 0
     for _ in range(3000):
         lines = [(f"{line} w{i}x", True) if spoken and rnd.random() < 0.5 else (line, spoken) for i, (line, spoken) in enumerate(
             rnd.choice([(rnd.choice(speech), True), (rnd.choice(silent), False)]) for _ in range(rnd.randint(1, 14)))]
-        beats = script_parser.parse("\n".join(x for x, _s in lines), own_script=True)
+        whole = ["".join((rnd.choice(["", "[Visual: x] ", "(Visual: x) "]), x, rnd.choice(["", " [SFX: x]", " (SFX: x)"]))) if s else x for x, s in lines]
+        beats = script_parser.parse("\n".join(whole), own_script=True)
         assert beats or sum(s for _x, s in lines) < 3, lines
         if beats:
             done += 1

@@ -815,7 +815,7 @@ the source — this only stops the *result* from being silent).
 One `Dockerfile` (python:3.12-slim + ffmpeg via apt, matching
 `.github/workflows/ci.yml`'s own ffmpeg install so what passes CI is what
 this image runs), one image, run four ways: `docker-compose.yml` now
-defines `api`, `worker-generation`, `worker-rendering`, and `beat`
+defines `api`, `worker-generation`, `worker-learning`, `worker-rendering`, and `beat`
 services alongside the existing `postgres`/`redis`, each overriding
 `command:` for its role rather than each getting its own Dockerfile (they
 share the exact same dependency set — a second image would just double
@@ -833,7 +833,7 @@ before first `up` (see the README's Docker section and the comment in
 `docker-compose.yml` itself).
 
 Verified end-to-end, not just `docker build`: brought up the full stack
-(`postgres`, `redis`, `api`, `worker-generation`, `worker-rendering`,
+(`postgres`, `redis`, `api`, `worker-generation`, `worker-learning`, `worker-rendering`,
 `beat`) via `docker compose`, ran the real migration chain through the
 `api` container, confirmed `GET /` returns 200 from inside the running
 `api` container, and confirmed both workers registered all 6 tasks and

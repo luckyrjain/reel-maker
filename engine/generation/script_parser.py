@@ -28,10 +28,11 @@ _PLAIN_CAPS_RE = re.compile(r"^[A-Z][A-Z ]{2,}$")
 _NOTE_RE = re.compile(
     r"\[ ?([A-Za-z][A-Za-z \-]{0,20}?) ?:((?:[^\[\]]|\[[^\[\]]{0,80}\]){0,500})\]"
     r"|\[ ?([A-Za-z][A-Za-z \-]{0,20}?) ?:([^\]\n]*)$"
-    r"|^(?: ?[-*•] )? ?\(?((?i:visuals?|b-?roll|sfx)) ?:(.*)$", re.M)
+    r"|\( ?((?i:visuals?|b-?roll|sfx)) ?:([^()\n]*)\)"
+    r"|^(?: ?[-*•] )? ?((?i:visuals?|b-?roll|sfx)) ?:(.*)$", re.M)
 _VISUAL_NOTES = {"visual", "visuals", "video", "footage", "shot", "scene", "b-roll", "broll", "image", "photo"}
 _MARK_RE = re.compile("\ufdd0(\\d+)\ufdd1")   # stands for a note while the script is taken apart
-_SPEAKER_RE = re.compile(r"(?im)^ ?(?:vo|voice ?over|narrator) ?: ?")
+_SPEAKER_RE = re.compile(r"(?im)^(?: ?[-*•] )? ?(?:vo|voice ?over|narrator) ?: ?")
 
 _NAME = r"[A-Z][a-zà-ÿ]+(?:(?: (?:de|da|di|dos|del|van|der|den|von|el|al))* [A-Z][a-zà-ÿ]+)+"
 # "PlayerName: rest of text", at the start of a line or of a sentence only: in "My advice for New York:
@@ -172,13 +173,13 @@ def _split_sections(text: str, own_script: bool = False, only_named: bool = Fals
 def _prepare(context: str) -> tuple[str, list[str]]:
     """The script with even spacing and a mark in place of each note, and what each note says to show."""
     # "**HOOK**" keeps its marks, because they show that it is a label; "**Visual:** a jar" does not.
-    context = re.sub(r"\*\*([A-Za-z][A-Za-z \-]{0,20}:)\*\*", r"\1", context)
+    context = re.sub(r"\*\*([A-Za-z][A-Za-z \-]{0,20})(?::\*\*|\*\* ?:)", r"\1:", context)
     text = re.sub(r"[ \t\u00a0]+", " ", re.sub(r"\r\n?", "\n", context).replace("\ufdd0", "").replace("\ufdd1", ""))
     notes: list[str] = []
 
     def take(m: re.Match) -> str:
-        name = (m.group(1) or m.group(3) or m.group(5)).strip().lower()
-        said = m.group(2) or m.group(4) or m.group(6) or ""
+        name = next(g for g in m.group(1, 3, 5, 7) if g).strip().lower()
+        said = next((g for g in m.group(2, 4, 6, 8) if g), "")
         notes.append(" ".join(said.split()) if name in _VISUAL_NOTES else "")
         return f"\ufdd0{len(notes) - 1}\ufdd1"
     return _SPEAKER_RE.sub("", _NOTE_RE.sub(take, text)), notes

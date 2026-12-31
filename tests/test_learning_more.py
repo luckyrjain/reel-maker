@@ -166,6 +166,53 @@ def test_stopping_a_lesson_ends_the_new_questions_for_it(client, db_session, wri
         M.retry(db_session, "S01")
 
 
+def test_a_stopped_video_does_not_hold_up_the_other_lessons(client, db_session, writer, in_use, device, clock, few):
+    no_courses(db_session)
+    use_up(device("Asha"), clock)
+    writer(httpx.ConnectError("no"))
+    assert steps(db_session, 1) == ["failed"]
+    writer()
+    P.revoke(db_session, next(p.code for p in live(db_session) if p.type == "LESSON"), reason="other")
+    with pytest.raises(P.PackageError, match="stopped"):
+        M.retry(db_session, "S01")
+    for c in db_session.query(LearningCourse):
+        c.active = True
+    db_session.commit()
+    clock.tick(hours=48)
+    assert studio._needs_questions(db_session) is None and steps(db_session, 1) == ["planned"]
+
+
+def test_stopping_takes_waiting_questions_too_and_locks_first(client, db_session, writer, in_use, monkeypatch):
+    from sqlalchemy.orm import Query
+    M.run(db_session, M.request_more(db_session, "S01").id)
+    locked, real = [], Query.with_for_update
+    monkeypatch.setattr(Query, "with_for_update", lambda self, **kw: locked.append(self.column_descriptions[0]["name"]) or real(self, **kw))
+    P.stop_lesson(db_session, "S01", "other")
+    assert live(db_session) == [] and locked[0] == "LearningLesson"  # so that a worker that is saving finishes first
+
+
+def test_a_course_waits_while_new_questions_are_on_their_way(client, db_session, writer, in_use):
+    def coming():
+        db_session.expire_all()
+        return studio._more_will_come(db_session, "S01")
+    assert coming()
+    row = M.request_more(db_session, "S01")
+    for row.status in ("queued", "failed"):
+        db_session.commit()
+        assert coming()
+    row.version = M.MAX_VERSIONS  # the last set there can be
+    db_session.commit()
+    assert coming()
+    row.status = "queued"
+    db_session.commit()
+    M.run(db_session, row.id)
+    assert coming()  # it waits for the parent
+    client.post(f"{URL}/S01/skip")
+    M.latest(db_session, "S01").version = 1
+    db_session.commit()
+    assert M.can_have_more(db_session, "S01") and not coming()  # refused
+
+
 def test_questions_without_their_lesson_cannot_be_approved(client, db_session, writer, in_use):
     M.run(db_session, M.request_more(db_session, "S01").id)
     P.revoke(db_session, next(p.code for p in live(db_session) if p.type == "LESSON"), reason="other")

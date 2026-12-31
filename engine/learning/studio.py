@@ -211,6 +211,8 @@ def _needs_questions(db: Session) -> str | None:
     for skill in sorted(gaps, key=packages.skill_order):
         if skill[0] != "S":  # someone who knows a family topic has to see them: only when the parent asks
             continue
+        if not any(p.type == "LESSON" and p.status == "released" for p in packages.of_skill(db, skill)):
+            continue  # only the questions are still in use: the parent has to decide about them
         last = make_lesson.latest(db, skill)
         if last is not None and last.more and (last.status == "failed" or make_lesson.is_stuck(last)):
             if clock.aware(last.updated_at) + RETRY_AFTER * 2 ** min(max(last.run, 1) - 1, 4) <= clock.now():
@@ -313,8 +315,8 @@ def _step(db: Session) -> tuple[str | None, str | None]:
     if skill := _needs_questions(db):  # before anything new: a child cannot go on without them
         last = make_lesson.latest(db, skill)
         again = last.more and last.status != "ready"
-        lesson = make_lesson.retry(db, skill) if again else make_lesson.request_more(db, skill)
         try:
+            lesson = make_lesson.retry(db, skill) if again else make_lesson.request_more(db, skill)
             return ("made" if make_lesson.run(db, lesson.id) else "replaced"), None
         except Exception as e:
             log.exception("%s: new questions did not work", skill)
