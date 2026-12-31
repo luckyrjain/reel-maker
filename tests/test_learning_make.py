@@ -373,7 +373,12 @@ def test_a_change_makes_a_new_version_and_removes_the_old_one(client, db_session
     monkeypatch.setattr(learning_lesson.make_lesson, "delay", lambda lesson_id: None)
     assert client.post(f"{URL}/S01/change", data={"note": "Easier please"}).status_code == 303
     page = client.get(f"{URL}/S01").text
-    assert "Waiting to start" in page and "Approve and release" not in page and "refresh" in page
+    # The busy page used to carry a 5-second <meta http-equiv="refresh">, which is WCAG 2.2.1
+    # failure F41: no way to stop it, on a page that runs for minutes to an hour, throwing away
+    # focus and restarting a screen reader from the top each time. It now offers the SAME manual
+    # control the 409 branch below already offered — asserted here in the same shape.
+    assert "Waiting to start" in page and "Approve and release" not in page
+    assert "http-equiv" not in page and f'href="{URL}/S01"' in page
     r = client.post(f"{URL}/S01/approve", data={"shown": P.pack_code(sorted(old)), "name": "A. Parent"})
     assert r.status_code == 409 and "new version is being made" in r.text
     r = client.post(f"{URL}/S01/change", data={"note": "Again"})
@@ -729,6 +734,10 @@ def test_only_a_single_drawing_is_used(value, drawn):
 
 
 def test_a_film_with_every_kind_of_slide_is_really_made(tmp_path, monkeypatch):
+    # This one drops every patch on purpose — drawing a real film IS its subject — so conftest's
+    # point-of-use font skip goes with them. It needs the fonts by nature, so it says so itself.
+    if not V.fonts_available():
+        pytest.skip("this test draws a real film, and the lesson fonts are not installed")
     monkeypatch.undo()
     voice = tmp_path / "v.mp3"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=0.5", str(voice)], check=True)

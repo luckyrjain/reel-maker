@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from api.config import settings
 from engine.render.spoken_captions import load_words
 from engine.render.tts import audio_duration
 
@@ -20,8 +21,21 @@ LEAD, TAIL, POP = 0.4, 0.9, 0.3   # seconds: before the voice, after it, and for
 PAPER, INK, MUTED, CARD = "#fdfaf3", "#22313f", "#6b7280", "#ffffff"
 ACCENTS = ("#7fb2d9", "#f2c879", "#f0a58f", "#9ccfa8")
 SHOWS = ("points", "steps", "big", "count", "tens")
-_FONTS = Path("/usr/share/fonts/truetype")
-_EMOJI = _FONTS / "noto/NotoColorEmoji.ttf"
+# Where the Dockerfile and ci.yml install them; LEARNING_FONTS_DIR points this elsewhere. Each font
+# is looked for under several relative paths, the way engine/render/compositor.py::_FONT_CANDIDATES
+# already does for the reel pipeline: Debian files them under andika/ and noto/, Homebrew drops them
+# flat into ~/Library/Fonts and calls the emoji one NotoColorEmoji-Regular.ttf. Which FONTS are
+# acceptable is not configurable, only where they are: _EMOJI_PX below is NotoColorEmoji's one
+# bitmap strike, so another emoji font would silently draw nothing, and Andika/DejaVu are what the
+# slides are tuned against.
+_FONTS = Path(settings.learning_fonts_dir)
+_LETTERS = {
+    True:  ("andika/Andika-Bold.ttf", "Andika-Bold.ttf",
+            "dejavu/DejaVuSans-Bold.ttf", "DejaVuSans-Bold.ttf"),
+    False: ("andika/Andika-Regular.ttf", "Andika-Regular.ttf",
+            "dejavu/DejaVuSans.ttf", "DejaVuSans.ttf"),
+}
+_EMOJI_NAMES = ("noto/NotoColorEmoji.ttf", "NotoColorEmoji.ttf", "NotoColorEmoji-Regular.ttf")
 _EMOJI_PX = 109  # the one size this font has
 _SPOKEN = ((r"\s*−\s*", " minus "), (r"\s*\+\s*", " plus "), (r"\s*×\s*", " times "), (r"\s*÷\s*", " divided by "),
            (r"\s*=\s*", " equals "))
@@ -46,17 +60,53 @@ def spoken(text: str) -> str:
 
 @lru_cache(maxsize=64)
 def _font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
-    for name in (f"andika/Andika-{'Bold' if bold else 'Regular'}.ttf", f"dejavu/DejaVuSans{'-Bold' if bold else ''}.ttf"):
+    for name in _LETTERS[bool(bold)]:
         if (_FONTS / name).is_file():
             return ImageFont.truetype(str(_FONTS / name), size)
     raise FontMissing("The lesson fonts are not installed. Rebuild the app: docker compose build")
 
 
+def fonts_available() -> bool:
+    """Whether this machine has what a lesson video needs: a letter font and the emoji font.
+
+    Used by tests/conftest.py to SKIP rather than fail. Without it, a missing font surfaced as 147
+    failures, and make_lesson.py's `except Exception` reported the FontMissing as "the background
+    worker could not be reached" -- which names the wrong cause and has already cost one wrong
+    diagnosis. A red suite nobody trusts hides real regressions."""
+    letters = any((_FONTS / n).is_file() for names in _LETTERS.values() for n in names)
+    return letters and _emoji_path() is not None
+
+
+@lru_cache(maxsize=1)
+def _emoji_path() -> Path | None:
+    """The first candidate that can actually DRAW, not merely the first that exists.
+
+    A name match is not enough. Debian's fonts-noto-color-emoji is the CBDT bitmap build, which is
+    what Pillow's `embedded_color` reads; Homebrew ships the COLRv1 build of the same family under
+    the same name, and Pillow loads it happily at any size and then draws nothing at all. Accepting
+    it by filename would put blank squares where a child should see a whale. So each candidate is
+    asked for one glyph and kept only if pixels come out."""
+    for name in _EMOJI_NAMES:
+        path = _FONTS / name
+        if not path.is_file():
+            continue
+        try:
+            font = ImageFont.truetype(str(path), _EMOJI_PX, layout_engine=ImageFont.Layout.BASIC)
+            probe = Image.new("RGBA", (180, 180))
+            ImageDraw.Draw(probe).text((10, 10), "\N{SPOUTING WHALE}", font=font, embedded_color=True)
+            if probe.getbbox():
+                return path
+        except OSError:
+            continue
+    return None
+
+
 @lru_cache(maxsize=1)
 def _emoji_font() -> ImageFont.FreeTypeFont:
-    if not _EMOJI.is_file():
+    found = _emoji_path()
+    if found is None:
         raise FontMissing("The drawings are not installed. Rebuild the app: docker compose build")
-    return ImageFont.truetype(str(_EMOJI), _EMOJI_PX, layout_engine=ImageFont.Layout.BASIC)
+    return ImageFont.truetype(str(found), _EMOJI_PX, layout_engine=ImageFont.Layout.BASIC)
 
 
 @lru_cache(maxsize=256)

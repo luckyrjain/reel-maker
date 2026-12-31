@@ -52,14 +52,19 @@ ollama serve                                                                    
 .venv/bin/pytest                            # 5950 tests across 104 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below.
-                                             # ~124 learning tests (test_learning_make/_studio/_suggestions,
-                                             # test_spoken_captions) need the LESSON FONTS and FAIL, not skip, without
-                                             # them: engine/learning/lesson_video.py raises FontMissing, and
-                                             # make_lesson.py's `except Exception` turns that into "the background
-                                             # worker could not be reached", which names the wrong cause. The Dockerfile
-                                             # and CI install fonts-sil-andika + fonts-dejavu-core +
-                                             # fonts-noto-color-emoji; macOS has none of them, so run these in the
-                                             # container, and do not read a local failure here as a regression)
+                                             # ~189 tests SKIP without the LESSON FONTS -- Andika or DejaVu for
+                                             # the letters, and the CBDT build of NotoColorEmoji for the drawings
+                                             # (Homebrew ships the COLRv1 build, which Pillow loads and then draws
+                                             # nothing from, so engine/learning/lesson_video.py::_emoji_path probes a
+                                             # real glyph instead of trusting a filename). The Dockerfile and ci.yml
+                                             # install fonts-sil-andika + fonts-dejavu-core + fonts-noto-color-emoji;
+                                             # LEARNING_FONTS_DIR points the lookup elsewhere. They used to FAIL, 147
+                                             # of them, and make_lesson.py's handler reported the FontMissing through
+                                             # the router as "the background worker could not be reached" -- the wrong
+                                             # cause, which cost a wrong diagnosis. tests/conftest.py now skips at the
+                                             # POINT OF USE, so the 262 tests in those files that need no font keep
+                                             # running, and RAISES instead of skipping when $CI is set, so a broken
+                                             # image cannot go green on nothing)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
 .venv/bin/pytest tests/test_foo.py::bar -s
 
