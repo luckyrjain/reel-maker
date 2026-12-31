@@ -712,3 +712,27 @@ def test_render_cut_records_every_render_artifact_column():
     assert cut.rendered_guide_fingerprint == hashlib.sha256(
         json.dumps(_GUIDE, sort_keys=True).encode()
     ).hexdigest()[:64]
+
+
+def test_each_beat_is_asked_for_enough_clips_for_its_length():
+    from worker.tasks.render import render_cut
+
+    job, cut, reel = _job(), _cut(), _reel()
+    guide = cut.guide
+    cut.guide = {**guide, "beats": [{**b, "duration_s": s} for b, s in zip(guide["beats"], (3.0, 9.0, 30.0))]}
+    db = MagicMock()
+    db.get.side_effect = lambda model, _id: job if model is models.Job else (cut if model is models.Cut else reel)
+    with (
+        patch("worker.tasks.common.SessionLocal", return_value=db),
+        patch("worker.tasks.render.get_asset_sourcer"),
+        patch("worker.tasks.render.get_wiki_sourcer"),
+        patch("worker.tasks.render.get_hf_sourcer"),
+        patch("worker.tasks.render.get_hf_video_sourcer"),
+        patch("worker.tasks.render.get_tts_provider"),
+        patch("worker.tasks.render.resolve_or_reuse", return_value=[(MagicMock(), None)]) as resolve,
+        patch("worker.tasks.render.record_stage"),
+        patch("worker.tasks.render.composite_cut", return_value=(42.0, ["thumb.jpg"], _FAKE_SRT_PATH)),
+    ):
+        render_cut(1)
+    assert [(c.kwargs["shots"], c.kwargs["min_duration_s"]) for c in resolve.call_args_list] == [
+        (1, 3.0), (3, 4.0), (6, 4.0)]

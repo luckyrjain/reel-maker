@@ -49,7 +49,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5871 tests across 103 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 5911 tests across 104 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -805,6 +805,14 @@ engine/
                       file (tts.py makes a voice file without them again, and falls back to it if the service is
                       down); else Whisper's words; else shared by length. Lines the operator wrote are shown as
                       written, by the older timing. The same cues feed the .srt. All times beat-relative.
+    shots.py          Several short shots for one beat: shot_count() (2 to 4 s each), clips_wanted() (at most 6 different clips),
+                      plan() (clips take turns, a clip goes on where it stopped, a clip that follows itself is shown closer)
+                      and build() (ffmpeg joins them into ONE file, so MoviePy holds one reader for each beat of footage).
+                      render_cut asks resolve_or_reuse(shots=n) for n clips; PexelsVideoSource.search_many() finds them with
+                      one search, leaves out clips that other beats of the cut show, and gives the 2nd and later ones
+                      _MORE_SHOTS_BUDGET_S (90 s) for each beat and _MORE_SHOTS_TOTAL_S (200 s) for the render. The number of shots is part of the fingerprint of a Pexels pin, so a cut
+                      from before gets its shots on the next render. Two clips of footage take turns; only two photos
+                      are a collage
     srt.py            write_srt(cues, path) -> Path | None (Phase 5d, new module) — pure
                       list[CaptionSegment] -> .srt formatter (sequential numbering, HH:MM:SS,mmm
                       timestamps), no ffmpeg/network; None (writes nothing) for empty cues, same
@@ -1304,8 +1312,8 @@ tests/
                               literals, `unittest.mock.patch` told apart from `TestClient.patch`; an unresolved name in a
                               patch position is a failure except one allowlisted router helper; a patch of
                               `safe_fetch.now`, directly or through an alias, is rejected; the positive control asserts
-                              the per-form resolved-target counts of the retargeted tree EXACTLY, 242 in all: asset_sourcer
-                              84, media_policy 82, safe_fetch 76), G2 every patch of the three modules is strict (no
+                              the per-form resolved-target counts of the retargeted tree EXACTLY, 254 in all: asset_sourcer
+                              84, media_policy 82, safe_fetch 88), G2 every patch of the three modules is strict (no
                               `raising=False` / `create=True`, also positional) and its target resolves with hasattr, G3
                               production code never captures a seam (module-attribute access, callable seams only
                               called or caught, the five legitimate constant reads pass, no underscore attribute outside
@@ -1631,6 +1639,7 @@ tests/
                               a degraded hook-variant call recording a count of 0, every hook variant
                               returned, all 15 regenerated hashtags kept, a 25-word body beat not counted as shallow; see the design's sections 8-29 for the call-site
                               mutation runs
+  test_shots.py               shots.py with real ffmpeg, one reader for each beat, search_many(), the pins
   test_own_script.py          "I wrote a script": the operator's words are spoken as written, nothing added, no replacement by AI
   test_auth.py, test_child_app.py  the login on every route; the child's app: exact routes, no operator module loaded
   test_learning_*.py          the kids learning app, one file per part: packages, make, more (new questions, stopping), studio

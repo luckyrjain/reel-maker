@@ -13,9 +13,8 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 
 | ID | Pr. | What happens | Where | Proven | Idea |
 |---|---|---|---|---|---|
-| R-1 | 1 | Each beat shows **one clip**. A beat is often longer than its clip, which then repeats in view. This limits quality more than anything else | `worker/tasks/render.py`, `asset_sourcer.py` | run | Change the shot every 2 to 4 s |
 | R-2 | 1 | A video that nobody approved can be published: render, a re-render fails, then "Retry publish". **#77** adds `approved_at` | `api/routers/cuts.py` | run | Take it from #77 |
-| R-3 | 2 | The first long-enough search hit is used. Nobody can see or change a clip before rendering | `PexelsVideoSource` | read | Show the found clips on the card, with "another one" |
+| R-3 | 2 | The first search hits that are long enough are used. Nobody can see or change a clip before rendering | `PexelsVideoSource` | read | Show the found clips on the card, with "another one" |
 | R-4 | 2 | Ordinary phrases count as people ("Compound Interest", "Black Hole", "Machine Learning") and are looked up on Wikipedia before Pexels | `engine/names.py` | run | Accept a page only if it is about a person |
 | R-5 | 2 | A picture whose licence forbids publishing is reported only when publishing, after approval | `engine/publish/gate.py` | read | Show `unsafe_assets()` on the cut card |
 | R-6 | 2 | The voice speeds up or slows down by up to 25% from beat to beat, to fit a planned length that is then dropped | `synth_to_budget()` | run (stand-in voice) | One speed for the whole reel |
@@ -30,6 +29,8 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | R-14 | 3 | If the AI judge is down, it counts as 50 points, so good scripts can fail | `llm_judge.py` | read | Use the rule score alone |
 | R-15 | 3 | A round-bracket note that is not closed, or runs over two lines, is read aloud | `script_parser.py` | run | |
 | R-16 | 3 | A partly failed Wikipedia search is kept until the picture text changes | `resolve_or_reuse()` | read | |
+| R-19 | 3 | A part that names one person shows one photo for its whole length, however long it is | `resolve_beat_assets()` | read | A closer view every few seconds |
+| R-20 | 3 | On a very slow connection (over a minute for each clip) the last parts of a long reel can still stay black. And a part that got fewer clips than it should, because time ran out, keeps them until its text or length changes | `PexelsVideoSource`, `resolve_or_reuse()` | run (simulated) | Get the first clip of every part before any extra ones |
 | R-17 | 3 | The same local Ollama serves reels and lessons: a call may reach its 6-minute limit | `llm.py` | expected | |
 
 ## Kids learning app
@@ -62,7 +63,7 @@ Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-b
 | O-1 | 2 | Pillow 11.3.0 has published security problems. MoviePy 2.2.1 does not allow Pillow 12 | `constraints.txt` | read | Follow MoviePy; add `pip-audit` to the checks |
 | O-2 | 2 | The child's app logs in to the database with all rights, although it needs a few tables | `docker-compose.yml` | read | A database user of its own |
 | O-3 | 2 | The NVIDIA key is sent to any `LLM_BASE_URL` with "nvidia" in it, over plain http too. Pull request **#63** is open | `engine/generation/llm.py` | run | Finish #63 |
-| O-4 | 3 | The folder with voice recordings only grows, and so do Docker's logs | `ASSET_STORE_DIR/tts`, `docker-compose.yml` | read | Remove files unused for 90 days; limit the logs |
+| O-4 | 2 | The folders with voice recordings and clips only grow (up to six clips for each part of a reel), and so do Docker's logs | `ASSET_STORE_DIR`, `docker-compose.yml` | read | Remove files unused for 90 days; limit the logs |
 | O-5 | 3 | No limit on the number of requests. The login is one password for one person, by design | `api/auth.py` | read | Only needed if it ever gets public |
 | O-6 | 3 | The limit on paid AI calls counts stages, not calls, and is not checked between the stages of a script | `metered_llm.py` | read | |
 | O-7 | 3 | Calls to YouTube and Instagram have no size limit, and some send the token in the form body | `api/platform_http.py` | read | |

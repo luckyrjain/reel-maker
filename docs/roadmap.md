@@ -25,7 +25,7 @@ This file below is the build log (what shipped, phase by phase); that one is the
 | 4a | ✅ Done | Operator visibility (cost, latency, quality, budget cap) |
 | 4b | ✅ Done | Publishing (OAuth, safe_to_publish gate, YouTube + Instagram uploaders, TikTok platform) |
 | 5 | ✅ Done | Analytics and polish |
-| 6 | 🔲 Partial | Creative range — hook/thumbnail variant generation, per-reel TTS voice, non-football fairness fixes, configurable text color done; logo/watermark + per-channel presets not started |
+| 6 | 🔲 Partial | Creative range — several short shots for one beat (`engine/render/shots.py`), hook/thumbnail variant generation, per-reel TTS voice, non-football fairness fixes, configurable text color done; logo/watermark + per-channel presets not started |
 | 7 | 🔲 Partial | Production hardening — asset_sourcer black-frame visibility, a real Dockerfile/deploy path, startup LLM-model validation, a golden-reel CI test and a login (`APP_PASSWORD`, `api/auth.py`) done; request limits deliberately not (backlog O-5) |
 | 8 | 🔲 Partial | Kids learning app — built and tested on GitHub; the real AI model, the real voice in lessons and a real iPad have not been tried (backlog K-1) |
 

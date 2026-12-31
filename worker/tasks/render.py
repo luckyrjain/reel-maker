@@ -6,6 +6,7 @@ from api.state import CUT_TRANSITIONS, transition
 from engine.generation.guide_schema import PlatformGuide
 from engine.observability import record_stage
 from engine.render import render_output, safe_fetch
+from engine.render import shots as beat_shots
 from engine.render.asset_sourcer import get_asset_sourcer, get_hf_sourcer, get_hf_video_sourcer, get_music_sourcer, get_wiki_sourcer, resolve_or_reuse
 from engine.render.compositor import DEFAULT_TEXT_COLOR, composite_cut
 from engine.render.tts import SilentProvider, audio_duration, get_tts_provider
@@ -64,6 +65,8 @@ def render_cut(self, db, job, ctx):
     for i, beat in enumerate(beats):
         # resolve_or_reuse: reuses pinned assets when visual_direction hasn't
         # changed; re-resolves (and re-pins) only when the direction changed.
+        # A longer beat gets several clips, and each only has to be as long as one shot.
+        shots = beat_shots.clips_wanted(beat.duration_s)
         started = safe_fetch.now()
         with safe_fetch.asset_budget(safe_fetch.RENDER_ASSET_BUDGET_S - asset_time_s):
             pairs = resolve_or_reuse(
@@ -71,11 +74,12 @@ def render_cut(self, db, job, ctx):
                 cut=cut,
                 beat_index=beat.index,
                 visual_direction=beat.visual_direction,
-                min_duration_s=beat.duration_s,
+                min_duration_s=beat.duration_s if shots == 1 else beat_shots.MAX_SHOT_S,
                 sourcer=sourcer,
                 wiki=wiki,
                 hf_video=hf_video,
                 hf=hf,
+                shots=shots,
             )
         asset_time_s += safe_fetch.now() - started
         beat_asset_pairs.append(pairs)

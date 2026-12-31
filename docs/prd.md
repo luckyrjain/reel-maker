@@ -152,6 +152,8 @@ causing topic drift — see CLAUDE.md's topic-fence notes).
   frame (flagged, never a silent failure).
 - Assets are pinned per beat and reused across re-renders unless `visual_direction` actually
   changed (fingerprinted).
+- Footage changes every 2 to 4 seconds: up to six different clips for one beat, and no clip in two beats
+  while there are others.
 - A beat naming exactly two subjects renders as a 2-up side-by-side collage; 1 or 3+ uses
   sequential Ken Burns sub-clips.
 
