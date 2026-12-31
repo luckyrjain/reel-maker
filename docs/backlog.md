@@ -30,7 +30,7 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | R-15 | 3 | A round-bracket note that is not closed, or runs over two lines, is read aloud | `script_parser.py` | run | |
 | R-16 | 3 | A partly failed Wikipedia search is kept until the picture text changes | `resolve_or_reuse()` | read | |
 | R-19 | 3 | A part that names one person shows one photo for its whole length, however long it is | `resolve_beat_assets()` | read | A closer view every few seconds |
-| R-20 | 3 | On a very slow connection (over a minute for each clip) the last parts of a long reel can still stay black. And a part that got fewer clips than it should, because time ran out, keeps them until its text or length changes | `PexelsVideoSource`, `resolve_or_reuse()` | run (simulated) | Get the first clip of every part before any extra ones |
+| R-20 | 3 | On a very slow connection (about 75 seconds or more for each clip, in a reel of 16 parts) the last parts can still stay black, because even one clip for each part does not fit in the 20 minutes for a render | `RENDER_ASSET_BUDGET_S` | run (simulated) | Render again: the clips that came down are kept, so each try gets further |
 | R-17 | 3 | The same local Ollama serves reels and lessons: a call may reach its 6-minute limit | `llm.py` | expected | |
 
 ## Kids learning app

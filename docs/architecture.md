@@ -209,7 +209,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 ### `tests/`
 
-104 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **5911 tests run by default / 5912 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
+104 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **5920 tests run by default / 5921 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). Counts below are what `pytest --collect-only` actually reports for each file today:
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -241,7 +241,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `test_youtube_token_refresh.py` | 24 | `test_llm_stage_events.py` | 24 |
 | `test_sourcer_budgets.py` | 23 | `test_sourcer_api_limits.py` | 22 |
 | `test_niche.py` | 22 | `test_jobs_router.py` | 21 |
-| `test_from_cut.py` | 21 | `test_render_task.py` | 21 |
+| `test_from_cut.py` | 21 | `test_render_task.py` | 22 |
 | `test_sourcer_soft_limit.py` | 18 | `test_common.py` | 18 |
 | `test_visual_fallback.py` | 17 | `test_metrics_task.py` | 17 |
 | `test_llm_provider.py` | 17 | `test_tts.py` | 16 |
@@ -264,7 +264,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 5 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
 | `test_llm_judge.py` | 3 | `test_config.py` | 2 |
-| `test_golden_reel.py` | 1 (deselected) | `test_shots.py` | 39 |
+| `test_golden_reel.py` | 1 (deselected) | `test_shots.py` | 47 |
 
 Notable areas of coverage beyond what the filenames suggest: `test_job_lifecycle.py` and `test_maintenance.py` together carry the Job-fencing-token mechanism's regression suite (zombie resumed-while-still-alive detection at every `heartbeat()`/`lock_job()`/done-stamp/CAS checkpoint, differentiated per-job-type resume budgets), and `test_job_claim.py` pins the structure of that mechanism (a signature guard against any fence parameter having a default, a 13-scenario behavioral ledger of exactly which `_advance` writes are unfenced, an AST guard against writing `Job` rows around `_advance`, and the two deliberate SQL deltas); `test_compositor.py` covers the `ExitStack` reader-lifetime migration and the 2-up collage layout with real ffmpeg frame sampling; `test_evaluator.py` covers all 17 per-axis scorer functions in isolation; `test_publish_gate.py`/`test_cuts_publish_router.py` cover both staleness gates end-to-end; `test_render_output.py` pins the `render_output` module that owns the eight render-artifact columns and both fingerprints (`record()` on a real `Cut`, the checks and writer-to-reader round trips, plus AST/ledger guards G-A..G-D: every `Cut` column classified, `record()` changes exactly the eight, no other writer in `api/`/`engine/`/`worker/`, import direction); `test_module_seams.py` guards the `safe_fetch` / `media_policy` split (AST guards G1-G6: no stale or moved-name access through `asset_sourcer` in tests, strict patches, no seam captured in production code, one clock, dependency direction, no transport in `asset_sourcer`; plus seam probes that patch a sentinel on the owning module and watch each consumer use it, fixture-effectiveness tests for the conftest switch-offs, and logger-name tests), its checkers live in `tests/_seam_ast.py` and its name oracle in `tests/_seam_oracle.py`; the sourcer test files patch the OWNING module (`safe_fetch._http_stream`, `safe_fetch._monotonic`, `media_policy.image_ok`, ...) and conftest's four autouse switch-offs do too. `test_platform_http.py` and `test_platform_http_callsites.py` (Phase 8i) pin the platform HTTP module: the characterization test of the 14 call sites was written first on the old raw-`httpx` code (301 scripted mutants, all killed) and passes unmodified after the move; the module tests carry the secret-in-URL guard, header/bearer/timeout validation and the `server_supplied_url` allowlist, and AST guards (PH-G1, PH-G2, PH-G4, PH-G5) that confine raw `httpx` to three modules and fail closed on every call site's URL, params and bearer use.
 
@@ -478,6 +478,8 @@ The `/api/reels/{id}` pipeline panel sums `cost_usd`/`latency_ms` across stages,
 2. Queries `cut_assets` for existing pins for this `(cut_id, beat_index)`
 3. If all pins have matching `resolved_from`: returns pinned assets directly (no API call)
 4. Otherwise: calls `resolve_beat_assets()`, deletes stale pins, inserts new ones with the fingerprint
+
+A beat of footage can have up to six clips. `render_cut` goes over the beats twice: first `first_only=True`, one clip for each beat, then once more for the others, so that a slow connection costs variety and not whole beats. The fingerprint of a Pexels pin includes the number of clips once the beat has them all (or Pexels has no more); a beat that got fewer because time ran out or a download failed keeps the plain fingerprint, and the next render adds to it without touching the clips it has.
 
 This means editing beat 3's VO and re-rendering only triggers a new API call for beat 3; all other beats reuse cached pins. `render_output.compute_pins_fingerprint_for_render()` hashes the full set of currently-bound pins and is snapshotted onto `Cut.rendered_pins_fingerprint` by `render_output.record()` at render success (see "Publishing" below).
 

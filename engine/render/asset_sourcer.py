@@ -367,6 +367,10 @@ class PexelsVideoSource:
         store_dir.mkdir(parents=True, exist_ok=True)
         _sweep_stale_tmp(store_dir)
         self.more_shots_left_s = _MORE_SHOTS_TOTAL_S
+        # True when the last search_many() gave fewer clips than asked for because the search or a download
+        # failed or time ran out: another try can find more
+        self.cut_short = False
+        self._replies: dict[str, list] = {}         # a render asks twice: for the first clip and for the others
 
     @staticmethod
     def _pick(video, min_duration_s: float) -> "tuple[str, float, str] | None":
@@ -403,6 +407,7 @@ class PexelsVideoSource:
 
     def search_many(
         self, query: str, min_duration_s: float, count: int, used: "frozenset[str] | set[str]" = frozenset(),
+        *, extra: bool = False,
     ) -> list[SourcedAsset]:
         """Up to `count` different clips from one search, best match first.
 
@@ -410,44 +415,62 @@ class PexelsVideoSource:
         nothing else is found: the same clip again is better than none.
         The first clip has the whole search budget. The others are a bonus with little time of their own, for
         one beat and for the whole render, so that on a slow connection the later beats still get theirs.
+        `extra`: the beat has a clip already, so all of these are a bonus, and a used one is no help.
         """
+        self.cut_short = False
         if not self.api_key:
             return []
 
-        try:
-            resp = safe_fetch.api_get(
-                f"{self._API}/search",
-                headers={"Authorization": self.api_key},
-                params={
-                    "query": query,
-                    "per_page": 15,
-                    "orientation": "portrait",
-                    "size": "medium",
-                },
-                timeout=30.0,
-            )
-            resp.raise_for_status()
-            if safe_fetch.body_too_large(resp, safe_fetch.MAX_API_JSON_BYTES):
-                raise ValueError("search response too large")
-            videos = resp.json().get("videos", [])
-            if not isinstance(videos, list):
+        videos = self._replies.get(query)
+        if videos is None:
+            try:
+                resp = safe_fetch.api_get(
+                    f"{self._API}/search",
+                    headers={"Authorization": self.api_key},
+                    params={
+                        "query": query,
+                        "per_page": 15,
+                        "orientation": "portrait",
+                        "size": "medium",
+                    },
+                    timeout=30.0,
+                )
+                resp.raise_for_status()
+                if safe_fetch.body_too_large(resp, safe_fetch.MAX_API_JSON_BYTES):
+                    raise ValueError("search response too large")
+                videos = resp.json().get("videos", [])
+                if not isinstance(videos, list):
+                    return []
+                self._replies[query] = videos
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception:
+                self.cut_short = True
                 return []
-        except SoftTimeLimitExceeded:
-            raise
-        except Exception:
-            return []
 
         hits = [picked for video in videos if (picked := self._pick(video, min_duration_s)) is not None]
-        found = self._fetch([hit for hit in hits if hit[0] not in used], count)
-        return found or self._fetch([hit for hit in hits if hit[0] in used], 1)
+        found = self._fetch([hit for hit in hits if hit[0] not in used], count, extra)
+        if found or extra:
+            return found
+        return self._fetch([hit for hit in hits if hit[0] in used], 1)
 
-    def _fetch(self, hits: "list[tuple[str, float, str]]", count: int) -> list[SourcedAsset]:
+    def _fetch(self, hits: "list[tuple[str, float, str]]", count: int, extra: bool = False) -> list[SourcedAsset]:
         """The first `count` hits that are on disk or can be downloaded."""
         found: list[SourcedAsset] = []
         if not hits:
             return found
         search_deadline = safe_fetch.clip_to_asset_budget(safe_fetch.now() + _PEXELS_SEARCH_BUDGET_S)
         extras_began = None
+
+        def begin_extras():
+            nonlocal extras_began, search_deadline
+            extras_began = safe_fetch.now()
+            search_deadline = min(
+                search_deadline, extras_began + min(_MORE_SHOTS_BUDGET_S, self.more_shots_left_s))
+
+        if extra:
+            begin_extras()
+        missed = False
         for vid_id, duration, link in hits:
             if any(asset.source_ref == vid_id for asset in found):
                 continue
@@ -457,6 +480,7 @@ class PexelsVideoSource:
                 tmp_path = _tmp_path_for(local_path)
                 now = safe_fetch.now()
                 if now >= search_deadline:
+                    missed = True
                     continue                        # budget spent: no more downloads, but a later hit may be cached
                 try:
                     deadline_at = min(now + _VIDEO_DEADLINE_S, search_deadline)
@@ -474,6 +498,7 @@ class PexelsVideoSource:
                     raise                           # the task is out of time: do not start the next hit
                 except Exception:
                     tmp_path.unlink(missing_ok=True)
+                    missed = True
                     continue
 
             found.append(SourcedAsset(
@@ -488,11 +513,11 @@ class PexelsVideoSource:
             ))
             if len(found) >= count:
                 break
-            if len(found) == 1:
-                extras_began = safe_fetch.now()
-                search_deadline = min(
-                    search_deadline, extras_began + min(_MORE_SHOTS_BUDGET_S, self.more_shots_left_s))
+            if extras_began is None:
+                begin_extras()
 
+        if missed and len(found) < count:
+            self.cut_short = True
         if extras_began is not None:
             self.more_shots_left_s = max(0.0, self.more_shots_left_s - (safe_fetch.now() - extras_began))
         return found
@@ -876,6 +901,42 @@ def _fp(visual_direction: str) -> str:
     return hashlib.sha256(visual_direction.encode()).hexdigest()[:16]
 
 
+def _clips_of_other_beats(db, cut: "models.Cut", beat_index: int) -> set[str]:
+    rows = (
+        db.query(models.Asset.source_ref)
+        .join(models.CutAsset, models.CutAsset.asset_id == models.Asset.id)
+        .filter(
+            models.CutAsset.cut_id == cut.id,
+            models.CutAsset.beat_index != beat_index,
+            models.Asset.source == "pexels",
+        )
+        .all()
+    )
+    db.commit()   # no open transaction across the downloads that follow
+    return {ref for (ref,) in rows}
+
+
+def _add_clips(db, cut, beat_index, query, min_duration_s, sourcer, shots, have, fingerprint):
+    """More clips for a beat of footage that has some. Its pins get `fingerprint` ("as many as wanted, or as
+    there are") only when nothing went wrong, so that the next render tries again otherwise."""
+    mine = {asset.source_ref for asset, _ in have}
+    used = _clips_of_other_beats(db, cut, beat_index) | mine
+    clips = sourcer.search_many(query, min_duration_s, shots - len(have), used, extra=True)
+    complete = getattr(sourcer, "cut_short", False) is not True
+    added = [_cache_asset(db, clip, "footage") for clip in clips]
+    pins = db.query(models.CutAsset).filter(
+        models.CutAsset.cut_id == cut.id, models.CutAsset.beat_index == beat_index).all()
+    stamp = fingerprint if complete else _fp(query)
+    for pin in pins:
+        pin.resolved_from = stamp
+    first = max(pin.order_in_beat for pin in pins) + 1
+    for order, (asset, _) in enumerate(added, start=first):
+        db.add(models.CutAsset(cut_id=cut.id, asset_id=asset.id, role="footage", beat_index=beat_index,
+                               order_in_beat=order, resolved_from=stamp))
+    db.commit()
+    return added
+
+
 def resolve_or_reuse(
     db,
     cut: "models.Cut",
@@ -887,11 +948,17 @@ def resolve_or_reuse(
     hf_video: "HuggingFaceVideoSource | None" = None,
     hf: "HuggingFaceImageSource | None" = None,
     shots: int | None = None,
+    first_only: bool = False,
 ) -> list[tuple["models.Asset | None", "Path | None"]]:
     """Reuse previously resolved assets for this beat if visual_direction hasn't changed.
 
     On first render or when the direction changed, re-resolves and updates the pin.
     This makes re-renders deterministic and skips API calls for untouched beats.
+
+    `shots` is how many clips of footage the beat should have. With `first_only` one is enough for now: render_cut
+    first gets one for every beat, then calls again for the rest, so that a slow connection costs
+    variety and not whole beats. A beat that has too few because time ran out is tried again on the
+    next render; the clips it has stay.
 
     Commits the caller's session (after the read, and again once the pins are written) so no
     transaction is left idle across the network calls it makes or the TTS/ffmpeg work the
@@ -923,8 +990,11 @@ def resolve_or_reuse(
         still_right = (all(p.resolved_from == fingerprint for p in pinned)
                        or all(asset.source != "pexels" for asset, _ in results))
         db.commit()   # the asset reads above opened a transaction; end it before the caller's TTS
-        if results and still_right:
+        if results and (still_right or first_only or len(results) >= shots):
             return results
+        if results:
+            return results + _add_clips(
+                db, cut, beat_index, visual_direction, min_duration_s, sourcer, shots, results, fingerprint)
 
     # Direction changed (or first render) — re-resolve, then delete stale pins
     # and re-pin. Resolve first, delete second: resolve_beat_assets may call
@@ -935,21 +1005,12 @@ def resolve_or_reuse(
     # resolve just leaves the old (stale but valid) pin in place.
     more = {}
     if shots:
-        rows = (
-            db.query(models.Asset.source_ref)
-            .join(models.CutAsset, models.CutAsset.asset_id == models.Asset.id)
-            .filter(
-                models.CutAsset.cut_id == cut.id,
-                models.CutAsset.beat_index != beat_index,
-                models.Asset.source == "pexels",
-            )
-            .all()
-        )
-        db.commit()   # as above: no open transaction across the downloads
-        more = {"shots": shots, "used": {ref for (ref,) in rows}}
+        more = {"shots": 1 if first_only else shots, "used": _clips_of_other_beats(db, cut, beat_index)}
     results = resolve_beat_assets(
         db, visual_direction, min_duration_s, sourcer, wiki, hf_video, hf, reel_id=cut.reel_id, **more,
     )
+
+    complete = not first_only and getattr(sourcer, "cut_short", False) is not True
 
     # Remove stale pins for this specific beat only
     db.query(models.CutAsset).filter(
@@ -965,7 +1026,7 @@ def resolve_or_reuse(
                 role="footage",
                 beat_index=beat_index,
                 order_in_beat=order,
-                resolved_from=fingerprint if asset.source == "pexels" else plain,
+                resolved_from=fingerprint if complete and asset.source == "pexels" else plain,
             ))
     db.commit()   # the caller goes on to TTS/ffmpeg; don't leave the pins uncommitted and idle
     return results
