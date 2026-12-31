@@ -5,40 +5,40 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ child.alias }}'s progress — Reel Maker</title>
     <link rel="stylesheet" href="/static/main.css">
-    <style>main p, main ul { margin: 0 0 10px; } main ul { padding-left: 22px; } main h2 { margin: 22px 0 8px; } main summary { cursor: pointer; margin-bottom: 8px; }</style>
 </head>
 <body>
-<main style="max-width:900px;">
-    <div class="page-nav"><a href="/api/learning/children" class="back" style="margin-bottom:0;">← Children and devices</a></div>
+<main class="page-prose" style="max-width:900px;">
+    {% include "fragments/nav.html" %}
+    <p class="crumbs"><a href="/api/learning/children">&larr; Children and devices</a></p>
     <h1>{{ child.alias }}'s progress</h1>
     {% if confirm_band %}<p role="status"><a href="/api/learning/children">Please confirm that {{ child.alias }} is still 7 to 9 years old.</a></p>{% endif %}
     <p>Released skills: {{ released }}. With early evidence or more: {{ reached }}.</p>
     <p class="form-hint">"Early evidence" means at least three first tries without a hint, with the last two right on different days. A child who only guesses still gets there about 1 time in 9 within three questions and 1 in 4 within five, so read the counts and not just the label.</p>
 
-    <h2 style="font-size:1.1rem;">What comes next</h2>
+    <h2>What comes next</h2>
     {% if offers %}<ul style="list-style:none;padding:0;">{% for o in offers %}
         <li style="margin-bottom:10px;">{{ names[o.package.skill] }}: {{ "lesson" if o.package.type == "LESSON" else "question" }}. {{ o.reason }}.
             {% if o.package.code == next_code %}<strong>First in line</strong>
             {% else %}<form method="post" action="/api/learning/children/{{ child.id }}/next" style="display:inline;"><input type="hidden" name="code" value="{{ o.package.code }}"><button type="submit" aria-label="Do {{ names[o.package.skill] }} first">Do this first</button></form>{% endif %}</li>
-    {% endfor %}</ul>{% else %}<p>Nothing right now.</p>{% endif %}
+    {% endfor %}</ul>{% else %}<p>Nothing is due right now. Something appears once a memory question comes due or the next skill opens.</p>{% endif %}
 
     {% for s in skills %}
     <section class="item" style="margin-bottom:24px;">
-        <h2 style="font-size:1.1rem;">{{ s.name }}</h2>
+        <h2>{{ s.name }}</h2>
         <p><strong>{{ s.stage }}</strong>{% if s.needs_practice %} · Needs practice{% endif %}</p>
         {% if s.counts %}<ul>{% for role, (right, total) in s.counts.items() %}<li>{{ role|capitalize }}: {{ right }} of {{ total }} correct</li>{% endfor %}</ul>
         {% else %}<p>No evidence yet</p>{% endif %}
         {% if s.waiting_for %}<p>Opens after early evidence in: {{ s.waiting_for|join(", ") }}</p>{% endif %}
         {% if s.missing_parts %}<p>Still to be answered correctly: {{ s.missing_parts|join(", ") }}</p>{% endif %}
         {% if s.due %}<p>The next memory question can come from {{ day(s.due).strftime("%d %b %Y") }}.</p>{% endif %}
-        {% if s.gap %}<p role="status" style="background:#fff3cd;padding:8px 12px;border-radius:6px;">{{ s.gap }}</p>{% endif %}
+        {% if s.gap %}<p role="status" class="notice notice--warn">{{ s.gap }}</p>{% endif %}
         {% if s.answers %}<details><summary>The answers behind this ({{ s.answers|length }})</summary>
         <table class="reel-list"><thead><tr><th>Date</th><th>Kind</th><th>Question</th><th>Answer</th><th>Result</th></tr></thead><tbody>
         {% for a in s.answers %}<tr><td>{{ a.day.strftime("%d %b %Y") }}</td><td>{{ a.role }}</td><td>{{ a.prompt }}</td><td>{{ a.chose or "—" }}</td>
             <td>{% if a.skipped %}Skipped{% else %}{{ "Correct" if a.correct else "Not correct" }}{% if a.assisted %}, with a hint{% endif %}{% endif %}{% if not a.valid %}. Not counted: the question was wrong{% endif %}</td></tr>
         {% endfor %}</tbody></table></details>{% endif %}
     </section>
-    {% else %}<p class="empty-state">No released skills yet.</p>{% endfor %}
+    {% else %}<p class="empty-state">Nothing released yet, so there is no progress to show. <a href="/api/learning/packages">Approve and release some items</a>.</p>{% endfor %}
 </main>
 </body>
 </html>

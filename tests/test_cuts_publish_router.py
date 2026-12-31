@@ -14,6 +14,10 @@ from api.main import app
 from api.routers.cuts import active_job_for_cut, latest_failed_job_for_cut
 
 
+# htmx sends this on every request it makes; the app answers JSON rather than an HTML error page.
+_HX = {"HX-Request": "true"}
+
+
 @pytest.fixture()
 def client():
     engine = create_engine(
@@ -38,19 +42,132 @@ def client():
     app.dependency_overrides.clear()
 
 
-def _make_cut(session_factory, status, video_path="/data/videos/1/youtube_shorts.mp4"):
+#: The statuses a cut can only be in because someone pressed Approve. The fixture stamps
+#: `approved_at` for them so it builds states the system can actually reach — `failed` is left to
+#: each test, because whether that cut was ever approved is the entire question.
+_APPROVED_STATES = {
+    models.CutStatus.approved, models.CutStatus.scheduled,
+    models.CutStatus.publishing, models.CutStatus.published,
+}
+
+
+def _make_cut(session_factory, status, video_path="/data/videos/1/youtube_shorts.mp4",
+              approved=None):
     db = session_factory()
     try:
         reel = models.Reel(context="x", status=models.ReelStatus.guide_ready)
         db.add(reel)
         db.flush()
+        was_approved = status in _APPROVED_STATES if approved is None else approved
         cut = models.Cut(
             reel_id=reel.id, platform=models.CutPlatform.youtube_shorts,
             status=status, video_path=video_path,
+            approved_at=datetime(2026, 1, 1, tzinfo=timezone.utc) if was_approved else None,
         )
         db.add(cut)
         db.commit()
         return cut.id
+    finally:
+        db.close()
+
+
+def test_the_card_route_returns_the_whole_editable_card(client):
+    """render_status.html swaps itself into `#render-section-{id}`, so a finished render left the card
+    around it as the pre-render DOM — no caption field, no hashtag field, no hook variants, no
+    thumbnail picker. It pulls the whole card down through this route instead.
+
+    The cut needs a guide: `editable` requires one, since there is nothing to edit without it."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.in_review)
+    db = client._session_factory()
+    try:
+        db.get(models.Cut, cut_id).guide = {
+            "platform": "youtube_shorts",
+            "beats": [{"index": 0, "type": "hook", "vo_script": "one", "visual_direction": "a shot",
+                       "on_screen_text": ["one"], "duration_s": 3.0}],
+        }
+        db.commit()
+    finally:
+        db.close()
+    resp = client.get(f"/api/cuts/{cut_id}/card")
+    assert resp.status_code == 200
+    assert f'id="cut-card-{cut_id}"' in resp.text
+    assert "Save changes" in resp.text          # the edit form really is in there
+    assert client.get("/api/cuts/999999/card").status_code == 404
+
+
+def test_the_finished_render_fragment_asks_for_the_card(client):
+    cut_id = _make_cut(client._session_factory, models.CutStatus.in_review)
+    job_id = _make_job(client._session_factory, cut_id, status=models.JobStatus.done, progress=100)
+    html = client.get(f"/api/cuts/{cut_id}/render-status", params={"job_id": job_id}).text
+    assert f'hx-get="/api/cuts/{cut_id}/card"' in html
+
+
+def _reel_of(client, cut_id):
+    db = client._session_factory()
+    try:
+        return db.get(models.Cut, cut_id).reel_id
+    finally:
+        db.close()
+
+
+def test_a_cut_that_was_never_approved_cannot_be_published(client):
+    """THE invariant: nothing reaches a platform without a person approving it.
+
+    The hole this closes: a cut renders, sits in `in_review`, is re-rendered, and the RE-RENDER
+    fails. It lands in `failed` still holding the first render's video_path, with fingerprints that
+    still match it — and `trigger_publish` used to promote any `failed` cut straight to `approved`,
+    so "Retry publish" shipped a video nobody had ever approved."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=False)
+
+    resp = client.post(f"/api/cuts/{cut_id}/publish", headers=_HX)
+    assert resp.status_code == 409
+    assert "not been approved" in resp.json()["detail"]
+
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).status == models.CutStatus.failed, "it must not advance"
+    finally:
+        db.close()
+
+    # And the card does not offer the button in the first place.
+    html = client.get(f"/api/reels/{_reel_of(client, cut_id)}").text
+    assert f'hx-post="/api/cuts/{cut_id}/publish"' not in html
+    assert "has not been approved" in html, "and it says why, rather than just hiding the button"
+
+
+def test_approving_stamps_the_approval_and_a_re_render_withdraws_it(client):
+    """`status` cannot carry this on its own: `failed` is reached both by a failed publish (approved)
+    and by a failed re-render (maybe never approved)."""
+    cut_id = _guide_cut(client, models.CutStatus.in_review)
+
+    assert client.post(f"/api/cuts/{cut_id}/approve").status_code == 200
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).approved_at is not None
+    finally:
+        db.close()
+
+    # Back to review withdraws it...
+    assert client.post(f"/api/cuts/{cut_id}/unapprove").status_code == 200
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).approved_at is None
+    finally:
+        db.close()
+
+    # ...and so does a re-render, because it replaces the video the approval was given for.
+    assert client.post(f"/api/cuts/{cut_id}/approve").status_code == 200
+    db = client._session_factory()
+    try:
+        db.get(models.Cut, cut_id).status = models.CutStatus.in_review
+        db.commit()
+    finally:
+        db.close()
+    with patch("api.routers.cuts.render_cut"):
+        assert client.post(f"/api/cuts/{cut_id}/render").status_code == 200
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).approved_at is None
     finally:
         db.close()
 
@@ -73,6 +190,108 @@ def test_publish_rejects_already_publishing(client):
     assert resp.status_code == 409
 
 
+def _two_cut_reel(factory, *, second_status=models.CutStatus.in_review):
+    db = factory()
+    try:
+        reel = models.Reel(context="x", status=models.ReelStatus.guide_ready)
+        db.add(reel)
+        db.flush()
+        first = models.Cut(reel_id=reel.id, platform=models.CutPlatform.youtube_shorts,
+                           status=models.CutStatus.in_review, guide=dict(_MULTILINE_GUIDE),
+                           caption="The good caption", hashtags=["keep"])
+        second = models.Cut(reel_id=reel.id, platform=models.CutPlatform.instagram_reels,
+                            status=second_status, guide={"platform": "instagram_reels", "beats": []},
+                            caption="stale", hashtags=["old"])
+        db.add_all([first, second])
+        db.commit()
+        return first.id, second.id
+    finally:
+        db.close()
+
+
+def test_copy_guide_overwrites_the_reels_other_editable_cuts(client):
+    """Each platform has its own copy, so one typo was two or three identical edits by hand — and an
+    operator who fixed only the first shipped platforms that disagree."""
+    first_id, second_id = _two_cut_reel(client._session_factory)
+
+    assert client.post(f"/api/cuts/{first_id}/copy-guide").status_code == 200
+
+    db = client._session_factory()
+    try:
+        src, dst = db.get(models.Cut, first_id), db.get(models.Cut, second_id)
+        assert dst.caption == "The good caption" and dst.hashtags == ["keep"]
+        assert dst.guide["beats"] == src.guide["beats"]
+        # The one field that really is per-platform must not be copied over.
+        assert dst.guide["platform"] == "instagram_reels"
+        assert src.guide["platform"] == _MULTILINE_GUIDE.get("platform", src.guide["platform"])
+    finally:
+        db.close()
+
+
+def test_copy_guide_leaves_an_already_approved_cut_alone(client):
+    """Rewriting a cut the operator has already signed off, underneath them, would be worse than the
+    duplication this fixes."""
+    first_id, second_id = _two_cut_reel(client._session_factory,
+                                       second_status=models.CutStatus.published)
+    assert client.post(f"/api/cuts/{first_id}/copy-guide").status_code == 200
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, second_id).caption == "stale"
+    finally:
+        db.close()
+
+
+def test_copy_guide_is_refused_outside_review_and_without_a_script(client):
+    cut_id = _make_cut(client._session_factory, models.CutStatus.approved)
+    assert client.post(f"/api/cuts/{cut_id}/copy-guide", headers=_HX).status_code == 409
+    bare = _make_cut(client._session_factory, models.CutStatus.in_review)   # no guide
+    resp = client.post(f"/api/cuts/{bare}/copy-guide", headers=_HX)
+    assert resp.status_code == 409 and "no script" in resp.json()["detail"]
+    assert client.post("/api/cuts/999999/copy-guide", headers=_HX).status_code == 404
+
+
+def test_an_approved_cut_can_go_back_to_review(client):
+    """Approving was a one-way door: no edge back, no endpoint, so a typo noticed one click too late
+    meant publishing a cut you knew was wrong or abandoning it."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.approved)
+
+    html = client.get(f"/api/reels/{_reel_of(client, cut_id)}").text
+    assert f'hx-post="/api/cuts/{cut_id}/unapprove"' in html
+
+    assert client.post(f"/api/cuts/{cut_id}/unapprove").status_code == 200
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).status == models.CutStatus.in_review
+    finally:
+        db.close()
+
+
+def test_a_posted_cut_cannot_go_back_to_review(client):
+    """Past a live post, editing does not correct it — it produces a different video from it."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.approved)
+    db = client._session_factory()
+    try:
+        db.get(models.Cut, cut_id).platform_post_id = "yt-live"
+        db.commit()
+    finally:
+        db.close()
+
+    resp = client.post(f"/api/cuts/{cut_id}/unapprove", headers=_HX)
+    assert resp.status_code == 409 and "already posted" in resp.json()["detail"]
+    db = client._session_factory()
+    try:
+        assert db.get(models.Cut, cut_id).status == models.CutStatus.approved
+    finally:
+        db.close()
+
+
+def test_unapprove_is_refused_from_any_other_status(client):
+    for status in (models.CutStatus.in_review, models.CutStatus.published, models.CutStatus.failed):
+        cut_id = _make_cut(client._session_factory, status)
+        assert client.post(f"/api/cuts/{cut_id}/unapprove", headers=_HX).status_code == 409, status
+    assert client.post("/api/cuts/999999/unapprove", headers=_HX).status_code == 404
+
+
 def test_publish_from_approved_enqueues_job(client):
     cut_id = _make_cut(client._session_factory, models.CutStatus.approved)
     with patch("api.routers.cuts.publish_cut") as mock_task:
@@ -88,7 +307,7 @@ def test_publish_from_approved_enqueues_job(client):
 
 def test_publish_retries_from_failed_via_approved(client):
     """A publish failure retries straight from 'approved', no re-render needed."""
-    cut_id = _make_cut(client._session_factory, models.CutStatus.failed)
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=True)
     with patch("api.routers.cuts.publish_cut") as mock_task:
         resp = client.post(f"/api/cuts/{cut_id}/publish")
     assert resp.status_code == 200
@@ -172,7 +391,7 @@ def test_render_refuses_a_cut_that_is_already_posted(client):
     cut_id = _make_cut(client._session_factory, models.CutStatus.failed)
     _post_it(client._session_factory, cut_id)
     with patch("api.routers.cuts.render_cut") as mock_task:
-        resp = client.post(f"/api/cuts/{cut_id}/render")
+        resp = client.post(f"/api/cuts/{cut_id}/render", headers=_HX)
     assert resp.status_code == 409
     assert "posted" in resp.json()["detail"].lower()
     mock_task.delay.assert_not_called()
@@ -201,7 +420,7 @@ def test_failed_posted_cut_offers_publish_but_not_render(client):
 
 
 def test_failed_unposted_cut_still_offers_both_retries(client):
-    cut_id = _make_cut(client._session_factory, models.CutStatus.failed)
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=True)
     db = client._session_factory()
     reel_id = db.get(models.Cut, cut_id).reel_id
     db.close()
@@ -226,7 +445,7 @@ def test_render_that_cannot_be_enqueued_fails_fast_and_frees_the_cut(client):
     cut_id = _guide_cut(client, models.CutStatus.draft)
     with patch("api.routers.cuts.render_cut") as mock_task:
         mock_task.delay.side_effect = ConnectionError("broker down")
-        resp = client.post(f"/api/cuts/{cut_id}/render")
+        resp = client.post(f"/api/cuts/{cut_id}/render", headers=_HX)
     assert resp.status_code == 503
     assert resp.json()["detail"] == "Could not queue the render — try again"
     db = client._session_factory()
@@ -241,7 +460,7 @@ def test_publish_that_cannot_be_enqueued_fails_fast_and_frees_the_cut(client):
     cut_id = _make_cut(client._session_factory, models.CutStatus.approved)
     with patch("api.routers.cuts.publish_cut") as mock_task:
         mock_task.delay.side_effect = ConnectionError("broker down")
-        resp = client.post(f"/api/cuts/{cut_id}/publish")
+        resp = client.post(f"/api/cuts/{cut_id}/publish", headers=_HX)
     assert resp.status_code == 503
     assert resp.json()["detail"] == "Could not queue the publish — try again"
     db = client._session_factory()
@@ -274,12 +493,13 @@ def test_the_trigger_routes_lock_the_cut_row_so_a_double_click_serialises(client
 
 def test_failed_unposted_cut_warns_to_check_the_platform_before_retrying(client):
     """max_retries=0 only turns an automatic double post into a manual one unless the operator knows."""
-    cut_id = _make_cut(client._session_factory, models.CutStatus.failed)
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=True)
     db = client._session_factory()
     reel_id = db.get(models.Cut, cut_id).reel_id
     db.close()
     html = client.get(f"/api/reels/{reel_id}").text
-    assert "check the platform first" in html
+    assert "open the platform and check" in html
+    assert "retrying would post it a second time" in html
 
 
 def _assert_committed_before_enqueue(client, trigger, patch_target):
@@ -474,6 +694,44 @@ def test_update_cut_untouched_beat_fields_do_not_change_the_guide_or_its_fingerp
         assert cut.caption == "An updated caption"  # the actual edit did apply
         assert cut.guide == _MULTILINE_GUIDE  # but the untouched guide is byte-for-byte unchanged
         assert compute_guide_fingerprint(cut.guide) == fingerprint_before
+    finally:
+        db.close()
+
+
+def test_update_cut_clears_a_caption_hashtags_and_a_visual_direction_the_operator_emptied(client):
+    """Emptying a field used to be read as "not submitted": `if form.get("caption", "").strip()`.
+    The operator deleted a bad caption, got a 200 and a re-rendered card with the OLD caption back,
+    which looks exactly like the app discarding the edit. visual_direction mattered most -- it drives
+    the footage search and there was no way to blank a wrong one. vo_script and on_screen_text always
+    tested membership, so two identical-looking fields behaved differently."""
+    cut_id = _make_cut_with_guide(client._session_factory, _MULTILINE_GUIDE)
+    db = client._session_factory()
+    try:
+        cut = db.get(models.Cut, cut_id)
+        cut.caption = "A caption to delete"
+        cut.hashtags = ["keep", "me"]
+        db.commit()
+    finally:
+        db.close()
+
+    resp = client.patch(f"/api/cuts/{cut_id}", data={
+        "caption": "",
+        "hashtags_raw": "",
+        "beat_0_duration_s": "3.0",
+        "beat_0_visual_direction": "",
+        "beat_0_vo_script": "He stopped three.\r\nThen another one. Nobody expected it.",
+        "beat_0_on_screen_text": "He stopped three.\r\nThen another one.",
+    })
+    assert resp.status_code == 200
+
+    db = client._session_factory()
+    try:
+        cut = db.get(models.Cut, cut_id)
+        assert cut.caption == ""
+        assert cut.hashtags == []
+        assert cut.guide["beats"][0]["visual_direction"] == ""
+        # The untouched vo_script is still not treated as an edit.
+        assert cut.guide["beats"][0]["vo_script"] == _MULTILINE_GUIDE["beats"][0]["vo_script"]
     finally:
         db.close()
 
@@ -754,3 +1012,87 @@ def test_new_on_screen_lines_win_when_both_fields_were_changed(client):
 def test_changing_only_the_on_screen_lines_keeps_the_voice_text(client):
     beat = _save_beat(client, _OLD_BEAT, beat_0_on_screen_text="2 HEARTS?")
     assert (beat["vo_script"], beat["on_screen_text"]) == (_OLD_BEAT["vo_script"], ["2 HEARTS?"])
+
+
+def test_publish_status_done_pulls_the_whole_card_down(client):
+    """A finished publish changes the status badge and reveals the engagement block, both of which
+    live in cut_card.html OUTSIDE this fragment's own div. render_status.html has pulled the card
+    down since the UI pass; this one did not, so a publish that completed left the card looking
+    pre-publish until the operator reloaded the page."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.published)
+    job_id = _make_job(client._session_factory, cut_id, status=models.JobStatus.done, progress=100)
+    resp = client.get(f"/api/cuts/{cut_id}/publish-status", params={"job_id": job_id})
+    assert resp.status_code == 200
+    assert f'hx-get="/api/cuts/{cut_id}/card"' in resp.text
+    assert f'hx-target="#cut-card-{cut_id}"' in resp.text
+
+
+def test_publish_status_while_running_does_not_pull_the_card_down(client):
+    """Only the done branch. Pulling the card mid-upload would replace the polling fragment's own
+    parent and stop the poll."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.publishing)
+    job_id = _make_job(client._session_factory, cut_id, status=models.JobStatus.running, progress=40)
+    resp = client.get(f"/api/cuts/{cut_id}/publish-status", params={"job_id": job_id})
+    assert resp.status_code == 200
+    assert "/card" not in resp.text
+
+
+def test_copy_guide_reaches_an_editable_sibling(client):
+    """The object-identity half of this (each sibling getting its own `beats` list) is deliberately
+    NOT asserted: a fresh session re-deserializes the JSON, so the sharing a shallow copy produced
+    was never observable through the route. A test that appeared to pin it passed against the
+    shallow copy too — see the comment at the copy site."""
+    db = client._session_factory()
+    try:
+        reel = models.Reel(context="c", status=models.ReelStatus.guide_ready)
+        db.add(reel)
+        db.flush()
+        beat = {"index": 0, "type": "hook", "vo_script": "one", "visual_direction": "a shot",
+                "on_screen_text": ["one"], "duration_s": 3.0}
+        guide = {"platform": "youtube_shorts", "beats": [beat]}
+        source = models.Cut(reel_id=reel.id, platform=models.CutPlatform.youtube_shorts,
+                            target_length_s=30, status=models.CutStatus.in_review,
+                            guide=guide, caption="cap", hashtags=[])
+        sibling = models.Cut(reel_id=reel.id, platform=models.CutPlatform.instagram_reels,
+                             target_length_s=30, status=models.CutStatus.in_review,
+                             guide={"platform": "instagram_reels", "beats": []})
+        db.add_all([source, sibling])
+        db.commit()
+        source_id, sibling_id = source.id, sibling.id
+    finally:
+        db.close()
+
+    assert client.post(f"/api/cuts/{source_id}/copy-guide").status_code == 200
+
+    db = client._session_factory()
+    try:
+        a, b = db.get(models.Cut, source_id), db.get(models.Cut, sibling_id)
+        assert b.guide["beats"][0]["vo_script"] == "one"
+        assert b.guide["platform"] == "instagram_reels", "each sibling keeps its own platform"
+        assert b.caption == a.caption and b.hashtags == []
+    finally:
+        db.close()
+
+
+def test_editing_a_failed_cut_withdraws_its_approval(client):
+    """The hole this closes: a publish that fails AFTER approval leaves `approved_at` set and the cut
+    in `failed`, where editing is allowed. `caption` and `hashtags` are their own columns, so
+    `rendered_guide_fingerprint` does not cover them and `assert_video_matches_guide` never fires —
+    so editing a caption and clicking Retry publish posted text nobody had approved."""
+    cut_id = _make_cut(client._session_factory, models.CutStatus.failed, approved=True)
+
+    resp = client.patch(f"/api/cuts/{cut_id}", data={"caption": "a caption nobody approved"})
+    assert resp.status_code == 200
+
+    db = client._session_factory()
+    try:
+        cut = db.get(models.Cut, cut_id)
+        assert cut.caption == "a caption nobody approved"
+        assert cut.approved_at is None, "an edit must withdraw the approval it invalidates"
+    finally:
+        db.close()
+
+    # And the gate really refuses, rather than the column merely being cleared.
+    refused = client.post(f"/api/cuts/{cut_id}/publish", headers=_HX)
+    assert refused.status_code == 409
+    assert "has not been approved" in refused.json()["detail"]

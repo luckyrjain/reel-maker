@@ -417,7 +417,7 @@ def test_generate_success_saves_the_guide_moves_the_reel_and_records_the_score()
         patch("worker.tasks.generate.get_enrichment_provider", return_value=MagicMock()),
         patch("worker.tasks.generate._enrich_standard_path_guide"),
         patch("worker.tasks.generate.score_guide", return_value=(90, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("engine.observability.record_stage"),
     ):
         generate_guide(job_id)
@@ -496,7 +496,8 @@ def _publish_setup(sf):
     db.add(reel)
     db.flush()
     cut = models.Cut(reel_id=reel.id, platform=models.CutPlatform.youtube_shorts,
-                     status=models.CutStatus.publishing, video_path="/v.mp4", caption="cap")
+                     status=models.CutStatus.publishing, video_path="/v.mp4", caption="cap",
+                     approved_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
     db.add(cut)
     db.flush()
     db.add(models.Credential(provider="youtube", token_blob="tok"))
@@ -562,13 +563,16 @@ def client():
     app.dependency_overrides.clear()
 
 
-def _cut_row(sf, status, *, post_id=None, guide=True, video="/v.mp4"):
+def _cut_row(sf, status, *, post_id=None, guide=True, video="/v.mp4", approved=True):
+    """`approved=True` by default: a cut in `failed` here is one whose PUBLISH failed, which only a
+    cut that was approved can be. A failed RE-RENDER reaching the same status is approved=False."""
     db = sf()
     reel = models.Reel(context="x", status=models.ReelStatus.guide_ready)
     db.add(reel)
     db.flush()
     cut = models.Cut(reel_id=reel.id, platform=models.CutPlatform.youtube_shorts, status=status,
-                     video_path=video, platform_post_id=post_id, guide={"beats": []} if guide else None)
+                     video_path=video, platform_post_id=post_id, guide={"beats": []} if guide else None,
+                     approved_at=datetime(2026, 1, 1, tzinfo=timezone.utc) if approved else None)
     db.add(cut)
     db.commit()
     ids = (cut.id, reel.id)

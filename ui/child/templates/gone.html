@@ -1,6 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Not here{% endblock %}
+{% block title %}Gone away{% endblock %}
 {% block main %}
-<h1>That page is not here</h1>
-<p><a class="button" href="/home">Go to your home page</a></p>
+{# One page for every "you cannot have this": unknown, revoked, another child's, a stale form, and a
+   break longer than half an hour. They deliberately look the same, so the words must not accuse the
+   child of anything — a child coming back after dinner used to be told the page was not here. #}
+<h1>That one has gone away</h1>
+<p>It is nobody's fault. Tap below to see what is next.</p>
+<p><a class="button" href="/home">My page</a></p>
 {% endblock %}

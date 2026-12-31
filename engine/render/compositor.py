@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import tempfile
+import uuid
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
@@ -696,7 +697,17 @@ def composite_cut(
     beat_durations: list[float] = []
     t = 0.0
     final = None
-    notxt_path = output_path.with_suffix(".notxt.mp4")
+    # Both intermediates are named per ATTEMPT, not per cut. The job fencing in
+    # worker/tasks/common.py keeps a superseded run from writing the database, but it says nothing
+    # about the filesystem: the reaper can resume a stale `render` job while the original process is
+    # still alive (a false-positive staleness detection is a documented, non-exotic case), and two
+    # renders of one cut sharing a fixed temp name is exactly the bug asset_sourcer._tmp_path_for
+    # already exists to prevent — one writer's os.replace finding the other's file gone.
+    attempt = uuid.uuid4().hex[:8]
+    notxt_path = output_path.with_suffix(f".{attempt}.notxt.mp4")
+    # Named per attempt, so unlike the old fixed name nothing ever overwrites it: both intermediates
+    # have to be removed on EVERY exit, not just the ffmpeg-exit-code path (see the finally below).
+    tmp_path = output_path.with_suffix(f".{attempt}.tmp.mp4")
 
     # `stack` owns closing every real VideoFileClip/AudioFileClip opened
     # anywhere in this render, at whatever depth — _build_beat_clip() and its
@@ -781,7 +792,6 @@ def composite_cut(
             text_filter = _build_text_filter(beats, beat_durations, beat_transcripts, text_color, spoken)
             # Write to a temp path first; atomic replace so a killed process never
             # leaves a half-written servable file.
-            tmp_path = output_path.with_suffix(".tmp.mp4")
             ffmpeg_args = _build_ffmpeg_args(
                 notxt_path, tmp_path, text_filter,
                 music_path=music_path, has_vo_audio=bool(vo_tracks),
@@ -789,7 +799,6 @@ def composite_cut(
             )
             result = subprocess.run(ffmpeg_args, capture_output=True)
             if result.returncode != 0:
-                tmp_path.unlink(missing_ok=True)
                 raise RuntimeError(
                     f"FFmpeg text/audio pass failed (exit {result.returncode}):\n"
                     + result.stderr.decode(errors="replace")
@@ -831,6 +840,7 @@ def composite_cut(
             subtitle_path = srt_writer.write_srt(srt_cues, output_path.with_suffix(".srt"))
         finally:
             notxt_path.unlink(missing_ok=True)
+            tmp_path.unlink(missing_ok=True)   # a no-op once os.replace moved it
             try:
                 final.close()
             except Exception:

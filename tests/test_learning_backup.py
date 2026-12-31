@@ -133,7 +133,9 @@ def test_deleting_needs_the_nickname_and_the_confirmation_about_the_spare_key(pa
     asha = child(db_session, "Asha")
     url, before = f"/api/learning/children/{asha.id}/delete", dump(db_session)
     page = parent.get(url).text
-    assert "cannot be recalled" in page and "Remove every spare copy" in page
+    # The three promises, each in its own strength — they used to read as one.
+    assert "Deleted for good" in page and "Made unreadable, not erased" in page
+    assert "Yours to delete" in page and "Remove every spare copy" in page
     for form in ({}, {"alias": "Asha"}, {"spare_removed": "true"}, {"alias": "Ravi", "spare_removed": "true"}):
         assert parent.post(url, data=form).status_code == 409
     assert dump(db_session) == before
@@ -291,18 +293,18 @@ def test_keys_and_backups_must_be_apart(family, parent, db_session, tmp_path, mo
 
 def test_the_screens_say_what_needs_attention(parent, db_session, clock):
     pages = "/api/learning/children", "/api/learning/backups"
-    assert "needs attention" not in parent.get(pages[0]).text  # nothing to lose yet
+    assert "a backup or a spare key is missing" not in parent.get(pages[0]).text  # nothing to lose yet
     parent.post(pages[0], data={"alias": "Asha", "confirmed": "true"})
     asha = child(db_session, "Asha")
     assert asha.key_code  # there from the start, so that the page can offer it
-    assert "needs attention" in parent.get(pages[0]).text and "There is no backup yet" in parent.get(pages[1]).text
+    assert "a backup or a spare key is missing" in parent.get(pages[0]).text and "There is no backup yet" in parent.get(pages[1]).text
     assert parent.post(pages[1]).status_code == 303
-    assert "needs attention" in parent.get(pages[0]).text and "No spare copy" in parent.get(pages[1]).text
+    assert "a backup or a spare key is missing" in parent.get(pages[0]).text and "No spare copy" in parent.get(pages[1]).text
     parent.post(f"{pages[0]}/{asha.id}/backup-key/saved", data={"code": asha.key_code})
     clock.tick(days=1)
-    assert "needs attention" not in parent.get(pages[0]).text and "No spare copy" not in parent.get(pages[1]).text
+    assert "a backup or a spare key is missing" not in parent.get(pages[0]).text and "No spare copy" not in parent.get(pages[1]).text
     clock.tick(days=1)
-    assert "needs attention" in parent.get(pages[0]).text and "The last backup is from" in parent.get(pages[1]).text
+    assert "a backup or a spare key is missing" in parent.get(pages[0]).text and "The last backup is from" in parent.get(pages[1]).text
 
 
 def test_the_scheduler_runs_it_on_a_queue_a_worker_reads(db_session, family, monkeypatch):
@@ -471,6 +473,52 @@ def test_new_child_tables_are_backed_up_and_deleted_without_a_change():
     assert timedelta(days=B.KEEP_DAYS) == timedelta(days=30)
     assert {t.name for t in B._CHILD_TABLES} == {t.name for t in CHILD_TABLES}
 
+
+# ── deletion is verifiable, and says which promise is which ──────────────────
+
+def test_deleting_a_child_reports_exactly_what_went(family, db_session, dirs):
+    """A deletion nobody can check is a promise, not a guarantee."""
+    asha = child(db_session, "Asha")
+    B.back_up(db_session)
+    before = dump(db_session)
+    counts = {t.name: len([r for r in before[t.name] if r["child_id"] == asha.id]) for t in CHILD_TABLES}
+    assert counts["kls_event"] > 0 and counts["kls_device"] > 0, "the fixture must produce rows to count"
+
+    receipt = B.delete_child(db_session, asha.id, alias="Asha", spare_removed=True)
+
+    for name, n in counts.items():
+        assert receipt[name] == n, f"{name}: receipt says {receipt[name]}, {n} rows actually went"
+    assert receipt["backup_files"] >= 1
+    assert receipt["key_code"] not in ("", None)
+
+
+def test_the_receipt_reaches_the_parent_without_putting_the_name_in_the_url(parent, family, db_session, dirs):
+    asha = child(db_session, "Asha")
+    B.back_up(db_session)      # so there is a key to destroy and a file to delete
+
+    r = parent.post(f"/api/learning/children/{asha.id}/delete",
+                    data={"alias": "Asha", "spare_removed": "true"})
+    assert r.status_code == 303
+    location = r.headers["location"]
+    assert "Asha" not in location and "asha" not in location, "the child's name must not enter history"
+    assert "deleted=" in location
+
+    page = parent.get(location).text
+    assert "Deleted." in page
+    assert "answers and lessons recorded" in page
+    # The three promises are genuinely different strengths and must read as three.
+    assert "destroyed" in page and "can no longer be opened" in page
+    assert "yours to delete" in page
+
+
+def test_an_unknown_table_in_the_receipt_is_shown_not_dropped():
+    """A receipt that quietly omits a row is worse than an ugly one — a new kls_ table must appear
+    even before anyone gives it a friendly name."""
+    from api.routers.learning import _deletion_receipt
+
+    lines = _deletion_receipt("kls_future_thing=4", "")
+    assert lines == ["4 kls_future_thing"]
+    assert _deletion_receipt("", "") is None
 
 def test_after_a_week_one_backup_of_each_week_is_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(K, "today", lambda: date(2027, 1, 31))

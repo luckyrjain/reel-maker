@@ -8,6 +8,7 @@ Plain HTML forms and no JavaScript, so nothing here can call out to another serv
 """
 import logging
 import secrets
+from datetime import timedelta
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -25,7 +26,7 @@ from api.config import settings
 from api.db import get_db
 from api.learning_media import media_response
 from api.models import LearningChild
-from engine.learning import children, packages, play
+from engine.learning import children, clock, packages, play
 
 log = logging.getLogger(__name__)
 COOKIE = "kls_device"
@@ -79,7 +80,8 @@ class ChildGuard:
 app = FastAPI(title="Learning Studio", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(ChildGuard)
 templates = Jinja2Templates(directory="ui/child/templates")
-templates.env.filters["name_of"] = play.name_of
+# The child's own words for a subject, never the curriculum's — see play.child_name_of.
+templates.env.filters["name_of"] = play.child_name_of
 app.mount("/static", StaticFiles(directory="ui/child/static"), name="static")
 
 
@@ -137,7 +139,11 @@ def pair(request: Request, code: str = Form(""), db: Session = Depends(get_db)):
 
 @app.get("/home", response_class=HTMLResponse)
 def home(request: Request, child: LearningChild = Depends(current_child), db: Session = Depends(get_db)):
-    return _page(request, "home.html", child=child, activity=play.next_activity(db, child), themes=play.themes(db))
+    activity = play.next_activity(db, child)
+    # With nothing to offer, the page must say WHICH nothing it is: a child who has finished today's
+    # sitting and a child whose parent has released nothing read the same sentence very differently.
+    return _page(request, "home.html", child=child, activity=activity, themes=play.themes(db),
+                 practised_today=activity is None and play.practised_today(db, child))
 
 
 @app.post("/theme")
@@ -148,8 +154,10 @@ def set_theme(theme: str = Form(""), child: LearningChild = Depends(current_chil
 
 @app.get("/journal", response_class=HTMLResponse)
 def journal(request: Request, child: LearningChild = Depends(current_child), db: Session = Depends(get_db)):
+    today = clock.today()
     return _page(request, "journal.html", days=play.journal(db, child),
-                 activity=play.next_activity(db, child))
+                 activity=play.next_activity(db, child),
+                 today=today, yesterday=today - timedelta(days=1))
 
 
 @app.get("/again", response_class=HTMLResponse)

@@ -3,16 +3,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <style>.idea{background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:12px 16px;margin-bottom:12px}.idea .form-hint,.ideas-intro{margin:4px 0 8px}.idea form{display:inline;margin-left:8px}.idea button{padding:4px 12px;font-size:.85rem;margin:0;width:auto}.idea ul{list-style:none;padding:0}.idea li{margin:10px 0}.button-link{display:inline-block;background:#111;color:#fff;padding:10px 20px;border-radius:6px;text-decoration:none;font-weight:600}.idea ol{padding-left:22px;margin:4px 0 10px}.idea ol li{margin:4px 0}</style>
+    <style>.idea{background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:12px 16px;margin-bottom:12px}.idea .form-hint,.ideas-intro{margin:4px 0 8px}.idea form{display:inline;margin-left:8px}.idea button{padding:4px 12px;font-size:.85rem;margin:0;width:auto}.idea ul{list-style:none;padding:0}.idea li{margin:10px 0}.idea ol{padding-left:22px;margin:4px 0 10px}.idea ol li{margin:4px 0}</style>
     <title>Lessons — Reel Maker</title>
     <link rel="stylesheet" href="/static/main.css">
 </head>
 <body>
 <main style="max-width:900px;">
-    <div class="page-nav"><a href="/" class="back" style="margin-bottom:0;">← New reel</a> · <a href="/api/learning/children">Children and devices</a> · <a href="/api/learning/packages">Every item, and imports</a> · <a href="/api/learning/ready">Ready for the trial?</a></div>
+    {% include "fragments/nav.html" %}
+    <p class="crumbs"><a href="/">← New reel</a></p>
     <h1>Lessons</h1>
-    {% if message %}<p role="status" style="background:#dcfce7;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ message }}</p>{% endif %}
-    {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ error }}</p>{% endif %}
+    {% if message %}<p role="status" class="notice notice--ok">{{ message }}</p>{% endif %}
+    {% if error %}<p role="alert" class="notice notice--bad">{{ error }}</p>{% endif %}
 
     {% if queue %}<p style="margin-bottom:24px;"><a class="button-link" href="/api/learning/lessons/{{ queue[0] }}">Look at the next lesson</a> &nbsp;{{ queue|length }} wait{{ "s" if queue|length == 1 }} for you</p>{% endif %}
 
@@ -23,7 +24,7 @@
             {% elif ahead >= studio.stock %}<strong>On.</strong> {{ ahead }} lessons wait for you. More are made when you have looked at some.
             {% elif idle %}<strong>On.</strong> Nothing can be made right now. It goes on when your child is ready for a next level, or when a lesson that failed gets another try.
             {% else %}<strong>On.</strong> Making lessons, one after the other, until {{ studio.stock }} wait for you. If this computer is switched off in the middle of a lesson, it goes on up to 70 minutes later.{% endif %}</p>
-        {% if studio.error %}<p role="alert" style="background:#fef9c3;padding:8px 12px;border-radius:6px;margin:8px 0;">The last try did not work: {{ studio.error }}</p>{% endif %}
+        {% if studio.error %}<p role="alert" class="notice notice--warn">The last try did not work: {{ studio.error }}</p>{% endif %}
         {% else %}<p>The app plans the chapters of every subject below, makes them one after the other, and goes on to the next level when your child has understood one. It also makes new questions when your child has used them up. You only look at each lesson and approve it.</p>{% endif %}
         <form method="post" action="/api/learning/studio" style="display:block;margin:12px 0 0;">
             <input type="hidden" name="on" value="true">

@@ -138,6 +138,45 @@ def test_stream_subtitles_serves_the_srt_file(client, tmp_path):
     assert resp.headers["content-type"].startswith("application/x-subrip")
 
 
+def test_captions_vtt_is_webvtt_not_subrip(client, tmp_path):
+    """The <track> on the review page points here, not at /subtitles: a browser handed SubRip in a
+    <track> renders no captions at all and says nothing about why."""
+    srt = tmp_path / "1" / "youtube_shorts.srt"
+    srt.parent.mkdir(parents=True)
+    srt.write_text("1\n00:00:00,000 --> 00:00:01,250\nHello.\n\n"
+                   "2\n00:00:01,250 --> 00:00:03,000\nAnd again.\n", encoding="utf-8")
+    cut_id = _make_cut(
+        client._session_factory, models.CutStatus.in_review, subtitle_path=str(srt),
+    )
+    with patch("api.routers.cut_media.settings.video_store_dir", str(tmp_path)):
+        resp = client.get(f"/api/cuts/{cut_id}/captions.vtt")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/vtt")
+    body = resp.text
+    assert body.startswith("WEBVTT\n")
+    assert "00:00:01.250 --> 00:00:03.000" in body   # '.' not ',' — the whole point
+    assert "," not in body.split("-->")[0].splitlines()[-1]
+    assert "Hello." in body and "And again." in body
+
+
+def test_captions_vtt_404s_when_subtitle_path_unset(client, tmp_path):
+    cut_id = _make_cut(client._session_factory, models.CutStatus.in_review, subtitle_path=None)
+    with patch("api.routers.cut_media.settings.video_store_dir", str(tmp_path)):
+        assert client.get(f"/api/cuts/{cut_id}/captions.vtt").status_code == 404
+
+
+def test_captions_vtt_rejects_a_path_outside_the_video_store(client, tmp_path):
+    outside = tmp_path / "elsewhere.srt"
+    outside.write_text("1\n00:00:00,000 --> 00:00:01,000\nx\n", encoding="utf-8")
+    store = tmp_path / "store"
+    store.mkdir()
+    cut_id = _make_cut(
+        client._session_factory, models.CutStatus.in_review, subtitle_path=str(outside),
+    )
+    with patch("api.routers.cut_media.settings.video_store_dir", str(store)):
+        assert client.get(f"/api/cuts/{cut_id}/captions.vtt").status_code == 403
+
+
 def test_stream_subtitles_404s_when_subtitle_path_unset(client, tmp_path):
     cut_id = _make_cut(client._session_factory, models.CutStatus.in_review, subtitle_path=None)
     with patch("api.routers.cut_media.settings.video_store_dir", str(tmp_path)):

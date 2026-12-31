@@ -2,15 +2,18 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 
 from api.auth import MIN_PASSWORD_LENGTH, OperatorAuthMiddleware, password_configured
 from api.routers import reels, jobs, cuts, cut_media, credentials, insights, learning
 from engine.generation.llm import validate_configured_models
 from engine.render.compositor import CURATED_TEXT_COLORS
 from engine.render.tts import CURATED_EDGE_VOICES
+from api.templating import templates
 
 _log = logging.getLogger(__name__)
 
@@ -40,7 +43,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Reel Maker", lifespan=lifespan)
 app.add_middleware(OperatorAuthMiddleware)
-templates = Jinja2Templates(directory="ui/templates")
 app.mount("/static", StaticFiles(directory="ui/static"), name="static")
 
 app.include_router(reels.router, prefix="/api")
@@ -50,6 +52,52 @@ app.include_router(cut_media.router, prefix="/api")
 app.include_router(credentials.router, prefix="/api")
 app.include_router(insights.router, prefix="/api")
 app.include_router(learning.router, prefix="/api")
+
+
+_ERROR_HEADINGS = {
+    403: "Not allowed",
+    404: "Not found",
+    409: "That has already moved on",
+    422: "That request did not make sense",
+    503: "The app could not reach something it needs",
+}
+
+
+# GET /api/jobs/{id} is this app's one JSON endpoint (everything else answers HTML fragments), so its
+# errors must stay JSON. htmx also needs the JSON body: htmx-errors.js reads `detail` out of it.
+_JSON_PATHS = ("/api/jobs",)
+
+
+def _wants_json(request: Request) -> bool:
+    return (request.headers.get("hx-request") == "true"
+            or request.url.path.startswith(_JSON_PATHS))
+
+
+def _error_page(request: Request, status_code: int, detail: str) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request, "error.html",
+        {"status_code": status_code,
+         "heading": _ERROR_HEADINGS.get(status_code, "Something went wrong"),
+         "detail": detail},
+        status_code=status_code,
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    """A plain page navigation that fails used to render raw JSON with no heading and no way back —
+    clicking Connect with OAuth unconfigured, opening /api/reels/9999, an expired OAuth state. htmx
+    requests keep the JSON body: htmx-errors.js parses `detail` out of it for its alert."""
+    if _wants_json(request):
+        return await http_exception_handler(request, exc)
+    return _error_page(request, exc.status_code, str(exc.detail or ""))
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    if _wants_json(request):
+        return await request_validation_exception_handler(request, exc)
+    return _error_page(request, 422, "A value in that request was missing or the wrong shape.")
 
 
 @app.get("/", response_class=HTMLResponse)

@@ -7,36 +7,50 @@
     <link rel="stylesheet" href="/static/main.css">
 </head>
 <body>
-<main style="max-width:900px;">
-    <div class="page-nav"><a href="/" class="back" style="margin-bottom:0;">← New reel</a> · <a href="/api/learning/children">Children and devices</a> · <a href="/api/learning/ready">Ready for the trial?</a></div>
+<main class="page-prose" style="max-width:900px;">
+    {% include "fragments/nav.html" %}
+    <p class="crumbs"><a href="/api/learning/children">Children and devices</a> · <a href="/api/learning/ready">Ready for the trial?</a></p>
     <h1>Learning content</h1>
     <p style="margin-bottom:16px;">Every single item, for a teacher or for a closer look. To make a lesson, or to approve one in one go, open <a href="/api/learning/lessons">Lessons</a>.</p>
-    {% if message %}<p role="status" style="background:#dcfce7;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ message }}</p>{% endif %}
-    {% if error %}<p role="alert" style="background:#fee2e2;padding:8px 12px;border-radius:6px;margin-bottom:16px;">{{ error }}</p>{% endif %}
+    {% if message %}<p role="status" class="notice notice--ok">{{ message }}</p>{% endif %}
+    {% if error %}<p role="alert" class="notice notice--bad">{{ error }}</p>{% endif %}
 
     <form method="post" action="/api/learning/packages" enctype="multipart/form-data" style="margin-bottom:28px;">
         <label>Import a content bundle (.zip) <input type="file" name="bundle" accept=".zip" required></label>
         <button type="submit">Import</button>
     </form>
 
+    <h2>Make a lesson from a finished video</h2>
+    {# The button spends billable AI requests and produces something that still needs two approvals:
+       none of that was visible from the page. #}
+    <p class="form-hint">This writes a lesson plus three check questions from that video's own
+        voiceover. It uses billable AI requests from the reel's budget, and the result still needs
+        both the teacher's and the parent's approval before a child sees it.</p>
     {% if cuts %}
     <table class="reel-list" style="margin-bottom:28px;">
-        <thead><tr><th>Cut</th><th>Platform</th><th>Status</th><th></th></tr></thead>
+        <caption class="visually-hidden">Approved and published videos a lesson can be built from</caption>
+        <thead><tr><th scope="col">Video</th><th scope="col">Platform</th><th scope="col">Status</th><th scope="col"></th></tr></thead>
         <tbody>
         {% for cut in cuts %}
         <tr>
-            <td class="mono">#{{ cut.id }} (reel #{{ cut.reel_id }})</td>
-            <td>{{ cut.platform.value }}</td>
-            <td>{{ cut.status.value }}</td>
+            <td class="code-ref">#{{ cut.id }} (reel #{{ cut.reel_id }})</td>
+            <td>{{ cut.platform.value|platform_label }}</td>
+            <td>{{ cut.status.value|status_label }}</td>
             <td>
                 <form method="post" action="/api/learning/packages/from-cut/{{ cut.id }}" style="margin:0;">
-                    <button type="submit">Make a lesson from this</button>
+                    <button type="submit"
+                            onclick="return confirm('Draft a lesson from video #{{ cut.id }}? This uses billable AI requests.')">
+                        Make a lesson from this
+                    </button>
                 </form>
             </td>
         </tr>
         {% endfor %}
         </tbody>
     </table>
+    {% else %}
+    <p class="empty-state" style="margin-bottom:28px;">No approved or published videos to build a
+        lesson from yet.</p>
     {% endif %}
 
     {% if packages %}
@@ -47,7 +61,7 @@
     </form>
     {% endif %}
 
-    {% if to_check %}<p style="margin-bottom:16px;"><a href="/api/learning/packages/{{ to_check }}">Check and approve the items one by one</a></p>{% endif %}
+    {% if to_check %}<p style="margin-bottom:16px;"><a href="/api/learning/packages/{{ to_check }}">Review and approve the items one by one</a></p>{% endif %}
     {% if approved %}
     <form method="post" action="/api/learning/releases" style="margin-bottom:28px;">
         <button type="submit">Release the {{ approved }} approved item{{ "s" if approved != 1 }} for children</button>
@@ -73,7 +87,7 @@
         </table>
         <button type="submit">Download a review pack of the picked items</button>
 
-        <h2 style="font-size:1.1rem;margin-top:20px;">Record a teacher's approval of the picked items</h2>
+        <h2 style="margin-top:20px;">Record a teacher's approval of the picked items</h2>
         <p class="form-hint">The reply must quote the pack code, or the code of every picked item. The app cannot check who wrote it: that part is up to you.</p>
         <label>Teacher's name <input name="name" maxlength="200"></label>
         <label>Teaching qualification <input name="qualification" maxlength="300"></label>

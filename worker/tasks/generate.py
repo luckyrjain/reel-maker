@@ -27,7 +27,7 @@ from engine.generation.llm import (
     unwrap_json_list,
 )
 from engine.generation.metered_llm import enforce_budget, metered_call
-from engine.generation.llm_judge import judge_guide
+from engine.generation.llm_judge import judge
 from engine.generation.niche import clean_niche, is_football_niche, structured_path_niche
 from engine.generation.postprocess import clean_guide
 from engine.generation.prompt import build_messages, build_visuals_messages
@@ -79,22 +79,36 @@ def _combined_score(
     db=None,
     reel_id: int | None = None,
     attempt: int | None = None,
-) -> tuple[int, list[str]]:
-    """Return (combined_score, all_issues). Calls LLM judge when rule score is strong enough."""
+) -> tuple[int, list[str], list[str]]:
+    """Return (combined_score, all_issues, floor_failures).
+
+    Calls the LLM judge when the rule score is strong enough. `floor_failures` is the non-waivable
+    part: every other signal here is a WEIGHT, so a guide that invents facts can make the loss up on
+    shareability. A dimension below its floor (engine/generation/llm_judge.py::FLOORS) means the
+    guide is refused outright, whatever the total — see docs/product.md.
+    """
     if rule < _JUDGE_RULE_MIN:
-        return rule, rule_issues
+        return rule, rule_issues, []     # the judge never ran, so no floor was measured
     enrichment_llm = get_enrichment_provider()
     if db and reel_id:
-        def judge(m):
-            score, reasons = judge_guide(context, guide, m)
-            m.score = score
-            m.detail["reasons"] = reasons
-            return score, reasons
-        llm_score, llm_issues = metered_call(db, reel_id, "judge", enrichment_llm, judge, attempt=attempt)
+        def run_judge(m):
+            judgement = judge(context, guide, m)
+            m.score = judgement.score
+            m.detail["reasons"] = judgement.issues
+            if judgement.dimensions is not None:
+                m.detail["dimensions"] = judgement.dimensions
+            failures = judgement.floor_failures()
+            if failures:
+                m.detail["floor_failures"] = failures
+            return judgement
+        judgement = metered_call(db, reel_id, "judge", enrichment_llm, run_judge, attempt=attempt)
     else:
-        llm_score, llm_issues = judge_guide(context, guide, enrichment_llm)
-    combined = int(rule * 0.4 + llm_score * 0.6)
-    return combined, rule_issues + llm_issues
+        judgement = judge(context, guide, enrichment_llm)
+    combined = int(rule * 0.4 + judgement.score * 0.6)
+    failures = judgement.floor_failures()
+    # The floor's own reason goes in the issues too: a refusal the operator cannot explain is not
+    # much better than the bad guide it replaced.
+    return combined, rule_issues + judgement.issues + failures, failures
 
 
 
@@ -481,13 +495,30 @@ def _try_structured_path(ctx: _GenerationContext, stubs: list[BeatStub]) -> Guid
         )
         clean_guide(guide, ctx.voiceover_mode, ctx.own_script)
         rule_s, rule_i = score_guide(ctx.effective_context, guide, ctx.max_target, ctx.axis_multipliers)
-        score, issues = _combined_score(
+        score, issues, floor_failures = _combined_score(
             rule_s, rule_i, guide, ctx.effective_context,
             db=ctx.db, reel_id=ctx.reel.id, attempt=1,
         )
         # Record path only after structured path succeeds
         ctx.job.meta = {**(ctx.job.meta or {}), "path": "structured", "stub_count": len(stubs) if stubs else 0}
         ctx.db.commit()
+        # A non-waivable floor failed: a guide that invents facts is not improved by having scored
+        # well elsewhere, so fall through to the standard path and let it write a different one.
+        #
+        # NOT for a script the person asked to have used. The floors exist because every other
+        # signal is a WEIGHT, so an invented-fact guide could make the loss up on shareability and
+        # win best-of-N — that is a hazard of CHOOSING between candidates, and here there are none
+        # to choose between: there is one script, the person's own, and `own_script` further up this
+        # function raises rather than letting the standard path replace it. Judging it against the
+        # context also compares the script largely to itself. So the verdict is recorded as advice
+        # (`own_script_floor_failures`, and it is already in `issues`) and a person still approves
+        # the cut before anything publishes.
+        if floor_failures and not ctx.own_script:
+            ctx.job.meta = {**(ctx.job.meta or {}), "structured_score": score,
+                            "structured_fallback": True, "structured_floor_failures": floor_failures}
+            return GuideResult(None, score, issues, None)
+        if floor_failures:
+            ctx.job.meta = {**(ctx.job.meta or {}), "own_script_floor_failures": floor_failures}
         # Fall through to the standard path if quality is too low, but never for a script that the
         # person asked to have used: for that one the score is only advice.
         if score < ctx.quality_threshold and not ctx.own_script:
@@ -520,6 +551,8 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
     feedback: list[str] = list(ctx.active_notes)
     best_guide: MasterGuide | None = None
     best_score = 0
+    best_was_judged = True
+    all_floor_failures: list[tuple[int, list[str]]] = []
     last_exc: Exception | None = None
     last_score = 0
     last_issues: list[str] = []
@@ -564,27 +597,55 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
         metered_call(ctx.db, ctx.reel.id, "enrich", get_enrichment_provider(), enrich, attempt=attempt + 1)
 
         rule_s, rule_i = score_guide(ctx.effective_context, candidate, ctx.max_target, ctx.axis_multipliers)
-        last_score, last_issues = _combined_score(
+        last_score, last_issues, floor_failures = _combined_score(
             rule_s, rule_i, candidate, ctx.effective_context,
             db=ctx.db, reel_id=ctx.reel.id, attempt=attempt + 1,
         )
+        if floor_failures:
+            all_floor_failures.append((attempt + 1, floor_failures))
+        # An empty `floor_failures` means one of two different things: measured and clean, or never
+        # measured, because `_combined_score` returns early below `_JUDGE_RULE_MIN` and the judge is
+        # the only thing that scores the floored dimensions. Carried separately so an unjudged
+        # candidate cannot read as a clean one.
+        judged = rule_s >= _JUDGE_RULE_MIN
 
-        if last_score >= ctx.quality_threshold:
+        if last_score >= ctx.quality_threshold and not floor_failures:
             guide = candidate
             break
 
-        # Track best-of-N so we can accept it if all retries fail
-        if last_score > best_score:
+        # Track best-of-N so we can accept it if all retries fail. A candidate that failed a floor
+        # is NOT a candidate: best-of-N exists to avoid wasting a near-miss, not to resurrect a
+        # guide that was refused. Three attempts that all fail a floor must produce no guide.
+        if last_score > best_score and not floor_failures:
             best_score = last_score
             best_guide = candidate
+            best_was_judged = judged
 
         feedback = ctx.active_notes + [i for i in last_issues if not i.startswith("Score breakdown")]
         last_exc = None
 
-    # Accept best-of-N rather than failing when nothing clears the threshold
+    # Accept best-of-N rather than failing when nothing clears the threshold.
     if guide is None and best_guide is not None:
         guide = best_guide
         last_score = best_score
+        if not best_was_judged:
+            # Accepted WITHOUT the floors ever being measured: every attempt scored below
+            # `_JUDGE_RULE_MIN`, so the judge was never asked and the floored dimensions were never
+            # checked. Deliberately not a refusal — a weak guide is editable and a person approves
+            # every cut before anything publishes — but it must not be recorded as having passed.
+            ctx.job.meta = {**(ctx.job.meta or {}), "floors_unmeasured": True}
+
+    # Every attempt refused by a floor: fail with the reason, rather than shipping the least-bad of
+    # three guides that were each refused. This is the one failure mode best-of-N must not paper
+    # over — see docs/product.md ("Factual accuracy and groundedness are floors, not weights").
+    if guide is None and all_floor_failures:
+        detail = "; ".join(
+            f"attempt {n}: {', '.join(reasons)}" for n, reasons in all_floor_failures
+        )
+        raise ValueError(
+            f"No attempt met the non-waivable quality floors after {len(all_floor_failures)} "
+            f"attempt(s) — {detail}. Edit the context so the claims are traceable to it, and retry."
+        )
 
     # Owned by the STANDARD path only, matching the original inline nesting exactly (it
     # sat inside `if guide is None:`, never reached on a direct structured-path success) --

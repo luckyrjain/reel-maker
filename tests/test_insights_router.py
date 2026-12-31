@@ -336,7 +336,7 @@ def _table_ids(html, caption):
     """The reel ids (`#123` cells) in the table with this caption, in page order."""
     m = re.search(rf"<caption[^>]*>\s*{re.escape(caption)}\s*</caption>(.*?)</table>", html, re.S)
     assert m, f"no table captioned {caption!r}"
-    return [int(i) for i in re.findall(r"#(\d+)</td>", m.group(1))]
+    return [int(i) for i in re.findall(r"#(\d+)</a></td>", m.group(1))]
 
 
 def test_top_and_bottom_tables_list_the_right_reels_in_the_right_order(client):
@@ -361,7 +361,7 @@ def test_below_two_k_reels_the_page_shows_one_combined_table_by_views(client):
     combined = "All measured reels"
     m = re.search(rf"<caption[^>]*>\s*{combined}[^<]*</caption>(.*?)</table>", html, re.S)
     assert m
-    assert [int(i) for i in re.findall(r"#(\d+)</td>", m.group(1))] == [ids[3], ids[2], ids[1], ids[0]]
+    assert [int(i) for i in re.findall(r"#(\d+)</a></td>", m.group(1))] == [ids[3], ids[2], ids[1], ids[0]]
 
 
 def test_a_lone_surrogate_in_a_hook_does_not_break_the_page(client):
@@ -416,8 +416,9 @@ def test_performance_notes_are_listed_once_each_newest_first(client):
         db.close()
 
     html = client.get("/api/insights").text
-    assert [html.count(t) for t in ("oldest note", "middle note", "newest note")] == [1, 1, 1]
-    assert html.index("newest note") < html.index("middle note") < html.index("oldest note")
+    # The note text also appears in each row's aria-labels, so count the rendered rows themselves.
+    shown = [t.strip() for t in re.findall(r'<span style="flex:1;[^"]*">(.*?)</span>', html, re.S)]
+    assert shown == ["newest note", "middle note", "oldest note"]
 
 
 # ── what the page shows (round-5 review): numbers, links, branches, empty states, note markup ──
@@ -425,9 +426,11 @@ def test_performance_notes_are_listed_once_each_newest_first(client):
 def _performer_rows(html):
     """[(reel_id_in_link, [cell text, ...])] for every performer row, in page order."""
     out = []
-    for m in re.finditer(r"<tr onclick=\"window.location='/api/reels/(\d+)'\"[^>]*>(.*?)</tr>", html, re.S):
-        cells = [c.strip() for c in re.findall(r"<td[^>]*>(.*?)</td>", m.group(2), re.S)]
-        out.append((int(m.group(1)), cells))
+    for m in re.finditer(r'<tr class="reel-row">(.*?)</tr>', html, re.S):
+        row = m.group(1)
+        link = re.search(r'href="/api/reels/(\d+)"', row)
+        cells = [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        out.append((int(link.group(1)), cells))
     return out
 
 
@@ -474,7 +477,7 @@ def test_an_empty_database_shows_all_three_empty_states(client):
     assert "Not enough published, measured reels yet" in html
     assert "(n = 0 of 5 needed)" in html
     assert "No published, measured reels yet." in html
-    assert "No performance notes yet." in html
+    assert "No notes yet." in html
 
 
 def test_note_rows_link_toggle_and_delete_to_their_own_id_and_mark_inactive_ones(client):
@@ -541,7 +544,7 @@ def test_page_chrome_and_note_form_wiring(client):
 
     assert "<title>Insights — Reel Maker</title>" in html
     assert 'href="/"' in html and 'href="/api/reels"' in html
-    assert "/static/htmx-errors.js" in html and "htmx.org@2" in html
+    assert "/static/htmx-errors.js" in html and "/static/htmx.min.js" in html
     form = re.search(r"<form([^>]*)>(.*?)</form>", html, re.S)
     attrs, body = form.group(1), form.group(2)
     assert 'hx-post="/api/insights/notes"' in attrs
@@ -566,9 +569,10 @@ def test_table_header_order(client):
     for i in range(7):
         _make_reel_with_metrics(client._session_factory, quality_score=50, views=100 * (i + 1))
 
-    headings = re.findall(r"<th>(.*?)</th>", client.get("/api/insights").text)
+    headings = [re.sub(r"<[^>]+>", "", h).strip()
+                for h in re.findall(r"<th[^>]*>(.*?)</th>", client.get("/api/insights").text, re.S)]
 
-    assert headings[:5] == ["Reel", "Niche", "Quality", "Views", "Hook line"]
+    assert headings[:5] == ["Reel", "Niche", "Quality /100", "Views", "Hook line"]
 
 
 def test_create_toggle_and_delete_all_return_the_whole_note_list(client):
@@ -635,7 +639,7 @@ def test_the_restriction_of_range_caveat_is_part_of_the_permanent_caveat(client)
     html = client.get("/api/insights").text
 
     assert "cluster near the acceptance threshold" in html
-    assert "weakens any correlation" in html
+    assert "weakens any relationship" in html
 
 
 # ── hidden Unicode tag characters in a performance note ─────────────────────

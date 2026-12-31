@@ -49,9 +49,22 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 5927 tests across 104 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6006 tests across 105 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
-                                             # caption tests; 1 golden-reel test is deselected by default — see below)
+                                             # caption tests; 1 golden-reel test is deselected by default — see below.
+                                             # ~189 tests SKIP without the LESSON FONTS -- Andika or DejaVu for
+                                             # the letters, and the CBDT build of NotoColorEmoji for the drawings
+                                             # (Homebrew ships the COLRv1 build, which Pillow loads and then draws
+                                             # nothing from, so engine/learning/lesson_video.py::_emoji_path probes a
+                                             # real glyph instead of trusting a filename). The Dockerfile and ci.yml
+                                             # install fonts-sil-andika + fonts-dejavu-core + fonts-noto-color-emoji;
+                                             # LEARNING_FONTS_DIR points the lookup elsewhere. They used to FAIL, 147
+                                             # of them, and make_lesson.py's handler reported the FontMissing through
+                                             # the router as "the background worker could not be reached" -- the wrong
+                                             # cause, which cost a wrong diagnosis. tests/conftest.py now skips at the
+                                             # POINT OF USE, so the 262 tests in those files that need no font keep
+                                             # running, and RAISES instead of skipping when $CI is set, so a broken
+                                             # image cannot go green on nothing)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
 .venv/bin/pytest tests/test_foo.py::bar -s
 
@@ -81,15 +94,15 @@ The pipeline: context entry → guide generation (LLM or script parser + enrichm
 
    With `generation_path == "structured"` ("I wrote a script", `_GenerationContext.own_script`) the operator's words are used as they are: no context enrichment, no added sentence or conflict beat, no fallback to the standard path (the score is only advice), and a text without labels is split by paragraphs or sentences. Only auto-detected scripts can be replaced; the reel page then says so.
 
-2. **Standard LLM path** (2–5 min) — full `MasterGuide` JSON generated from `prompt.py`. Up to 3 retries with **closed-loop feedback**: failed-guide issues from `score_guide()` + `judge_guide()` are appended as a second user message in the next attempt so the LLM knows what to fix. Best-of-3 is accepted if no attempt clears the 80/100 threshold.
+2. **Standard LLM path** (2–5 min) — full `MasterGuide` JSON generated from `prompt.py`. Up to 3 retries with **closed-loop feedback**: failed-guide issues from `score_guide()` + `judge()` are appended as a second user message in the next attempt so the LLM knows what to fix. Best-of-3 is accepted if no attempt clears the 80/100 threshold.
 
-The generation path is explicitly selectable via the form's "Generation path" dropdown (`auto` / `structured` / `standard`). The choice is stored in `job.meta["generation_path"]` when the job is created, and read by the task. `job.meta["path"]` records which path was actually taken, and `job.meta["stub_count"]` the number of parsed beats.
+The generation path is explicitly selectable via the form's "How the script is written" dropdown (`auto` / `structured` / `standard`; the form field is still named `generation_path`). The choice is stored in `job.meta["generation_path"]` when the job is created, and read by the task. `job.meta["path"]` records which path was actually taken, and `job.meta["stub_count"]` the number of parsed beats.
 
 In both paths, `postprocess.py` strips section-label prefixes from `vo_script` and derives `on_screen_text` from the vo content before the guide is saved.
 
 **Two-tier quality evaluation:**
 - `score_guide()` — deterministic 17-axis rule scorer (retention architecture, narrative quality, context coverage, insight density, visual alignment, clip availability, editability, emotional impact+distribution, audio delivery+sentence length, visual variety, duration fit, caption/hashtag, CTA quality, conversational tone, hook-CTA throughline, per-beat specificity, repetition)
-- `judge_guide()` — LLM semantic judge via enrichment provider (factual accuracy, expertise depth, natural speech, hallucination risk, shareability) — only called when rule score ≥ 55.
+- `judge() -> Judgement` — LLM semantic judge via enrichment provider (factual accuracy, expertise depth, natural speech, hallucination risk, shareability) — only called when rule score ≥ 55.
 - `combined = int(rule * 0.4 + llm * 0.6)` — threshold **80 for NVIDIA generation, 65 for local Ollama** (`QUALITY_THRESHOLD_LOCAL`). Best-of-3 accepted below threshold.
 - `job.meta["quality_score"]` stores the combined score on success. `job.error` is `None` on success, set to exception message on failure only.
 - Feedback passed to LLM retries strips `"Score breakdown — ..."` lines — the LLM doesn't understand internal axis notation.
@@ -132,11 +145,21 @@ api/
                       ALM), ZWJ/ZWNJ/ZWSP/word joiner/BOM, an interior NBSP and the soft hyphen (outer Unicode
                       spaces, NBSP included, are trimmed by `.strip()`) -- real RTL, Indic, Persian
                       and emoji text uses them. Never rewrites the stored value. Registered as the Jinja filter
-                      `safe_text` in api/routers/insights.py and applied BEFORE the `or` fallback to the insights
-                      page's niche and hook line and to performance-note text (HTML escaping is still Jinja
-                      autoescape's job). Known, not handled here: Unicode TAG characters (U+E0000-E007F) in a
+                      `safe_text` in api/templating.py (it used to be registered in api/routers/insights.py, which
+                      built its own Jinja environment -- so the filter existed on exactly one page) and applied
+                      BEFORE the `or` fallback to the insights page's niche and hook line, to performance-note
+                      text, and to the reel page's niche and context (HTML escaping is still Jinja autoescape's
+                      job). Known, not handled here: Unicode TAG characters (U+E0000-E007F) in a
                       note are invisible but reach generation via prior_feedback -- that has to be stripped when
                       the note is written, not displayed (see the spec)
+  templating.py       The ONE Jinja2Templates for the operator UI, plus its filters. Each router used
+                      to build its own, so a filter registered in one was invisible to the others —
+                      which is why `safe_text` only ever worked on the insights page. Also where the
+                      status/platform/beat-type/voiceover label maps live: database enum values
+                      (`in_review`, `guide_ready`, `music_only`, `youtube_shorts`, `cta`) were the
+                      operator's main status language on every page. An unknown value passes through
+                      with its underscores softened rather than raising, so a new enum member shows up
+                      as readable text on the page someone needs in order to debug it
   enqueue.py          enqueue_job(db, job, task, *, what) (Phase 7x) — the one place a router turns a freshly
                       built, un-added Job into an enqueued Celery task: add -> flush -> capture id/type ->
                       commit -> task.delay(id) -> on failure fail_unenqueued + HTTPException(503) -> refresh;
@@ -168,11 +191,14 @@ api/
   state.py            REEL_TRANSITIONS, CUT_TRANSITIONS, transition(); JOB_IN_FLIGHT — the owner state each
                       job type rolls back to `failed` (explicit: guide_ready/in_review are deliberately absent)
   routers/
-    reels.py          POST /api/reels (accepts generation_path + platforms), GET /api/reels (list),
+    reels.py          POST /api/reels (accepts generation_path + platforms), GET /api/reels (list,
+                      with a `status` filter that drops an unknown value rather than 422ing),
+                      POST /api/reels/{id}/regenerate (retry a failed reel in place, with the
+                      generation_path the original run asked for), active_job_for_reel(),
                       GET /api/reels/{id} (pipeline cost/latency/quality panel), POST /api/reels/estimate;
                       _pipeline_summary()'s total_cost/total_latency_ms sums exclude stages in
                       _EXCLUDED_FROM_TOTALS (currently {"instagram_metrics"} — Phase 7g) so a stage that
-                      fires indefinitely post-publish doesn't silently inflate the "total LLM time"
+                      fires indefinitely post-publish doesn't silently inflate the "total pipeline time"
                       headline stat forever; stage_summary (the per-stage breakdown table) stays
                       unfiltered — every stage, excluded or not, still gets its own row — see Key
                       conventions; reel_detail() (Phase 7k) precomputes active_jobs = {cut.id:
@@ -189,8 +215,12 @@ api/
                       recently failed enrich/generate Job for a "failed" reel, not type-filtered
                       (a reel can fail either stage) — see Key conventions
     jobs.py           GET /api/jobs/{id} (JSON only: id, status, progress, error — the one JSON endpoint; the HTML job fragments come from elsewhere: `active-job-fragment` in reels.py, `render-status`/`publish-status` in cuts.py)
-    cuts.py           POST /render, PATCH, POST /approve, POST /publish, render-status,
-                      publish-status, POST /thumbnail (choose a candidate), POST /hook-variant
+    cuts.py           POST /render, PATCH, POST /approve, POST /unapprove (back to in_review,
+                      refused once anything is posted), POST /publish, render-status,
+                      publish-status, GET /card (the whole card, for the render and publish
+                      fragments to pull down when they finish), POST /copy-guide (this version's
+                      script/caption/hashtags onto the reel's still-editable siblings),
+                      POST /thumbnail (choose a candidate), POST /hook-variant
                       (swap the hook beat's vo_script). The 3 GET file-streaming routes
                       (video/subtitles/thumbnail) and _resolve_within_video_store() moved to
                       cut_media.py (Phase 7t, candidate 2 of the improve-codebase-architecture
@@ -226,11 +256,15 @@ api/
                       choose_hook_variant() calls guide_edit.py::replace_beat_vo() the same way,
                       keeping its own "beat 0 must be a hook beat" validation (an HTTP-level rule)
                       in the router
-    cut_media.py      GET video stream, GET thumbnail/{index} stream, GET subtitles stream — split
+    cut_media.py      GET video stream, GET thumbnail/{index} stream, GET subtitles stream, GET
+                      captions.vtt (the same captions as WebVTT, for the review page's <track> --
+                      a <track> renders WebVTT and nothing else, so handed the .srt the render
+                      writes a browser shows no captions and says nothing about why; the .srt stays
+                      the download, which is what an editor and both publish targets want) — split
                       out of cuts.py (Phase 7t, candidate 2 of the same improve-codebase-
                       architecture review that produced candidate 1's _resolve_within_video_store()
                       extraction, which this module now owns); _resolve_within_video_store(path_str)
-                      -> Path — the one shared path-traversal guard behind all 3 routes, replacing
+                      -> Path — the one shared path-traversal guard behind all 4 routes (captions.vtt joined them), replacing
                       what used to be 3 independent inlined copies; its own APIRouter(), mounted in
                       api/main.py the same way as every other routers/*.py module — see Key
                       conventions and docs/specs/2026-09-cut-media-router-split-module-design.md
@@ -242,8 +276,9 @@ api/
                       DELETE /api/insights/notes/{id} — all three return the
                       fragments/performance_notes.html partial for htmx swap; the page context is built in
                       _insights_context(db) (one load_reel_stats(), shared by both analyses, returns before
-                      the template renders so the loaded reels are freed) and the api/display.py::safe_text
-                      Jinja filter is registered here for niche, hook line and note text (Phase 8b)
+                      the template renders so the loaded reels are freed). The api/display.py::safe_text Jinja
+                      filter used to be registered HERE, on this router's own Jinja environment, which is why it
+                      existed on this page and nowhere else; it now comes from api/templating.py with the rest
     learning.py       /api/learning/*: parent screens for learning packages (import, preview, approvals, release,
                       revoke, review pack, media preview), children, pairing codes and devices. Thin glue over
                       engine/learning/packages.py and children.py; serves no child. POST
@@ -419,8 +454,36 @@ engine/
                       review: an untyped `correct_index` let a malformed reply escape as a raw `TypeError`/500
                       instead of the `PackageError` every other malformed-reply case produces. The empty-caption
                       guard (next to the vo_script blank guard, step 3) closes the same class of gap for
-                      `cut.caption` — both checked before any paid LLM call, not after. Byte ranges for
-                      its video are served by api/learning_media.py; playback on a real iPhone or iPad is still to be checked by hand
+                      `cut.caption` — both checked before any paid LLM call, not after. Byte ranges for its video
+                      are served by api/learning_media.py; playback on a real iPhone or iPad is still to be checked
+                      by hand. **The answer key is re-derived independently before the
+                      bundle is built** (`_verify_answer_key`, stage `learning_answer_key`): the drafter produces
+                      a question AND its key in one call, so nothing had ever checked the key, and a wrong key is
+                      the one error neither approval catches (both approvers read the key itself). The check is
+                      asked to answer from the narration and the options alone with the marked answer WITHHELD --
+                      a prompt that leaks it is self-grading and proves nothing, which a mutation test pins. The verdict
+                      is RECORDED, not raised: `_answer_check_report()` returns an `ai-check-1` report and
+                      `from_cut()` returns `(bundle, report)`, which the ROUTE records with
+                      `packages.record_ai_check()` in the same transaction as `import_bundle()` (it can only run
+                      after the packages exist, since a report names codes). This is the shape make_lesson.py
+                      already uses for a typed topic, adopted here in place of the PackageError the first version
+                      raised: `release()` needs the parent plus an educator OR an `ai_check`, so a question whose
+                      key did not survive cannot reach a child on the AI's word, while the rest of the bundle
+                      stays inspectable and the parent is told WHICH question and why (`Not passed: ...` on the
+                      page they are already on). FAILS CLOSED: a disagreement, an answer outside the options, a
+                      `0` ("the narration supports no option") or an unreadable reply all record `ai_failed`,
+                      which removes an earlier pass and undoes the parent's approval. A provider that cannot be
+                      REACHED still raises and fails the build — a reply we cannot trust is a verdict, no reply is
+                      not, and importing three unreleasable questions because the LLM was down would leave the
+                      operator to delete and redo them. Only the CHECK items are reported: this pass examines
+                      answer keys and says nothing about the LESSON, whose video is an already-approved Cut, so a
+                      from_cut lesson still needs a human reviewer exactly as before. Two things the tests must
+                      do, both learned by mutation: drive it through the ROUTE (every tests/test_from_cut.py test
+                      calls record_ai_check itself, so dropping it from the route passed all 33 of them), and
+                      mutate `verdict` and `answer` TOGETHER (record_ai_check compares `answer` with the stored
+                      key itself, so each alone catches the other). It runs on whichever check set survived
+                      validation, so a redraft is verified not trusted. A test that drives from_cut() to
+                      completion must script TWO replies: the draft and the answer key
     ready.py          What is still missing before a child can start (ticket B9, spec section 18): report() behind GET
                       /api/learning/ready. It only reads; the checks by hand are in docs/learning-trial.md
     children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;
@@ -429,12 +492,30 @@ engine/
                       child's own key, kept in LEARNING_KEYS_DIR, apart from LEARNING_BACKUP_DIR; deleting a child deletes
                       the key, which makes every copy of their old backups unreadable. Tables come from the models: a new
                       kls_ table with a child_id is backed up and deleted without a change here. The child app must never
-                      import it. Restore is command line only: `python -m engine.learning.backup restore <folder>`
+                      import it. Restore is command line only: `python -m engine.learning.backup restore <folder>`.
+                      delete_child() returns a RECEIPT (row count per table, backup files removed, the destroyed
+                      key code); the ROW COUNTS are taken inside the same transaction and row lock as the delete,
+                      so the number reported is the number that went, while the file count is simply what
+                      unlink() removed -- a filesystem unlink cannot be in the transaction; the router shows it on the next page with the child's
+                      nickname deliberately kept OUT of the URL (the one page whose URL must not put their name
+                      in browser history). There is no time-based pruning of a child's events and should not be:
+                      EV-1 makes a stage the replay of EVERY event, so deleting old ones regresses the child's
+                      stages rather than trimming their record, and the volume is ~1,500 rows over two years.
+                      See docs/product.md
     clock.py          now(), today(), learning_day(): the household's day, never the server's UTC day. Tests patch clock.now
     evidence.py       Stages (ticket B5, spec section 7): replay() folds a child's events, in order, into one Skill per
-                      skill. Pure: no database, no clock, nothing stored. Change a rule here and in the test file's
+                      skill. Pure: no database, no clock, nothing stored. EV-1 ("a stage is always the result of
+                      replaying the events in order") is what makes a retention prune incoherent rather than merely
+                      unnecessary -- see backup.py above and docs/product.md. Change a rule here and in the test file's
                       oracle(), a second implementation compared with it on random histories
-    play.py           What a child is offered and how answers are scored (tickets B4 and B5). plan() is the one place that
+    play.py           What a child is offered and how answers are scored (tickets B4 and B5).
+                      SKILL_NAMES says what was TESTED, for the parent's screens and the teacher's
+                      review pack; CHILD_SKILL_NAMES (same keys) is what the CHILD is shown, because
+                      "Add within 100, without carrying" is the curriculum's phrasing and a six-year-
+                      old cannot read it. api/child_app.py registers play.child_name_of as
+                      its `name_of` filter and journal() calls it directly; api/routers/learning.py and ready.py keep the
+                      curriculum names. practised_today() lets the home page tell "finished for today"
+                      apart from "nothing released yet" — one sentence used to cover both. plan() is the one place that
                       decides what may come next (spec section 8); next_activity() applies the limits of one sitting.
                       kls_event is append-only; every write locks the child row first. view() is the one place that
                       decides what a page may contain, so the hint, answer and explanation never leave it before they
@@ -604,7 +685,7 @@ engine/
                       unconditionally football vocabulary with no niche gate at all, unlike the axes below
                       that swap in a _UNIVERSAL regex; see docs/evaluation.md and
                       docs/specs/2026-09-score-guide-decomposition-module-design.md
-    llm_judge.py      judge_guide() — LLM semantic judge; 5 dims × 0–20 = 100 pts
+    llm_judge.py      judge() -> Judgement — LLM semantic judge; 5 dims × 0–20 = 100 pts
     postprocess.py    clean_guide() — strips label prefixes; derives up to 5 on_screen_text segments
                       via script_parser.derive_on_screen() (own copy removed, see Key conventions)
     guide_edit.py     Operator-driven edits to an already-generated guide (the PATCH beat-edit form,
@@ -814,7 +895,9 @@ engine/
                       _MORE_SHOTS_BUDGET_S (90 s) for each beat and _MORE_SHOTS_TOTAL_S (200 s) for the render. A pin of a beat with all its clips ends in the number of
                       shots (`x3`), so a longer beat or a cut from before gets more on the next render; only another text drops clips. Two clips of footage take turns; only two photos
                       are a collage
-    srt.py            write_srt(cues, path) -> Path | None (Phase 5d, new module) — pure
+    srt.py            write_srt(cues, path) -> Path | None, and srt_to_vtt(text) -> str (the two
+                      in-browser consumers convert: a <track> and the child's lesson player both
+                      need WebVTT, while the render writes .srt). (Phase 5d, new module) — pure
                       list[CaptionSegment] -> .srt formatter (sequential numbering, HH:MM:SS,mmm
                       timestamps), no ffmpeg/network; None (writes nothing) for empty cues, same
                       "degrade gracefully" posture as the rest of this package. Input is already
@@ -980,6 +1063,8 @@ migrations/
     0020_learning_lessons.py  kls_lesson table
     0021_learning_courses.py  kls_course, kls_chapter, kls_studio tables + kls_lesson.level
     0022_learning_more_questions.py  kls_lesson.more (questions only), kls_course.wanted_at
+    0023_cut_approved_at.py  Cut.approved_at, backfilled from the statuses only Approve can
+                      reach (`failed` deliberately NOT backfilled — see Key conventions)
 
 tests/
   test_evaluator.py           47 tests (3 added in Phase 7w: clip-availability credits a short-particle name, throughline sees the player in an interrogative hook, and its callback is case-insensitive — each mutation-tested at its call site) — all 17 evaluator axes + helpers, multi-platform dedupe,
@@ -2011,9 +2096,16 @@ ui/templates/
                       caveat text — never r alone) + top/bottom (or combined, n<6) performer table
                       (hook line from the max-views cut) + performance-notes form/list — GET /api/insights; niche, hook
                       and note text pass through `|safe_text` before the `or` fallback.
-                      Linked from index.html and reels_list.html as a plain `<a>` (no shared nav template
-                      in this app — see api/routers/insights.py)
+  error.html          The HTML error page every non-htmx, non-JSON failure renders (api/main.py's
+                      StarletteHTTPException / RequestValidationError handlers). Before it, a plain
+                      page navigation that failed — Connect with OAuth unconfigured, /api/reels/9999,
+                      an expired OAuth state — dumped raw JSON with no heading, no nav and no way back
   fragments/
+    nav.html          The one nav for every page (New reel · All reels · Insights · Learning ·
+                      Connected accounts), as a `<nav aria-label="Main">` landmark. There used to be
+                      five different link sets and Learning was linked only from index.html, so from a
+                      reel or any learning screen half the app was reachable only by typing a URL. A
+                      page's own parent link lives in a `<p class="crumbs">` under it
     cut_card.html     Full cut card; read-only or editable (draft, in_review, failed; never once posted); render/approve/publish actions
                       per CutStatus branch; published branch shows views/likes/comments once
                       metrics_updated_at is set, else a "checked every 6h" hint; "Download captions
@@ -2026,9 +2118,28 @@ ui/templates/
     cost_estimate.html   Pre-generation estimate fragment (POST /api/reels/estimate)
     performance_notes.html  htmx-swappable PerformanceNote list (checkbox = active toggle, × = delete);
                       returned by all three POST/DELETE /api/insights/notes* routes
-ui/static/main.css    Styles: badges (Job + Reel/Cut status enums both), progress bar shimmer,
-                      beat table, edit fields, pipeline panel, credential cards, platform picker,
-                      engagement-stats (post-publish views/likes/comments)
+ui/static/main.css    Styles: a `:root` token block (the greys #6b7280/#9ca3af were used
+                      interchangeably for secondary text and the lighter one failed 4.5:1 at every
+                      size it appeared at — they are merged, and `--accent-ink` #4f46e5 is the accent
+                      AS TEXT, where the #6366f1 used for fills is 4.47:1), badges (Job + Reel/Cut
+                      status enums both, plus `.badge-ok` which pipeline_status.html referenced and no
+                      stylesheet defined), progress bar shimmer behind `prefers-reduced-motion`,
+                      `:focus-visible` for buttons and links (there was none at all — only inputs had
+                      a focus style), beat table, edit fields, pipeline panel, credential cards,
+                      platform picker, engagement-stats, the `.notice--ok/warn/bad` component that
+                      replaced nine inline alert recipes across six learning templates, `.item` /
+                      `.btn-delete` / `.btn-danger` / `.visually-hidden` / `.check`, and
+                      `.page-prose` (the list-and-paragraph rhythm each learning page used to
+                      re-declare in its own `<style>` block)
+ui/static/htmx.min.js htmx 2.0.4, vendored. It was loaded from unpkg.com with no SRI hash, so on a
+                      local-first tool an offline machine or a CDN outage killed every htmx
+                      interaction silently, and a CDN compromise would have run in a page holding the
+                      operator's session
+ui/static/htmx-errors.js  Turns a failed htmx request into an alert. Handles `htmx:responseError`
+                      (4xx/5xx, reads `detail` out of the JSON body) AND `htmx:sendError` /
+                      `htmx:timeout` — without those last two, a request that never reached the
+                      server (uvicorn restarting, a dropped connection) made Save changes, Approve
+                      and Publish do nothing at all, with no way to tell "saved" from "never sent"
 
 docs/
   architecture.md     System diagram, module breakdown, render pipeline
@@ -2046,7 +2157,7 @@ docs/
 - `assets` — cached media files; deduplicated by `(source, source_ref)`; `source` is `pexels`, `wikipedia`, `huggingface`, or `huggingface_video`; `type` is `footage` or `photo`; includes `license_url`, `attribution`, `safe_to_publish`. HF-generated assets are `safe_to_publish=True`.
 - `cut_assets` — per-beat asset binding ledger; `beat_index` + `order_in_beat` identify position; `resolved_from` is `sha256(visual_direction)[:16]` for change detection; unique constraint on `(cut_id, beat_index, order_in_beat)`; `start_s`/`end_s` updated after TTS measurement
 - `jobs` — every async operation (`enrich`, `generate`, `render`, `publish`); includes `started_at`, `heartbeat_at`, `meta` (JSON — stores `generation_path`, `path`, `stub_count`, `quality_score` on success, and optionally `structured_score`/`structured_fallback` when structured path fell back to standard, and `performance_note_ids` — the active `PerformanceNote` ids at the time of this generate run, written by the same shared `job.meta` line as `quality_score`; `generate_guide` strips `structured_fallback`/`structured_score`/`path` from whatever `meta` a prior killed-or-retried attempt of this same row left behind, at function entry, before either path runs — see Key conventions); `error` is `None` on success, set to exception message on failure only; `reaper_resumes` (`Integer`, `default=0`, `server_default="0"`, migration `0013`) — how many times `reap_stuck_jobs` has resumed this row in place, checked against a per-job-type budget in `worker/tasks/maintenance.py::_RESUMABLE_TASKS`; `claim_token` (`Integer`, `default=0`, `server_default="0"`, migration `0013`) — the fencing counter `worker/tasks/common.py::job_task` bumps on every `pending→running` claim, so a superseded run's own writes can be told apart from a fresher claim's even while `status` alone still reads `running` — see Key conventions
-- `stage_events` — instrumentation: one row per pipeline stage (enrich, generate, judge, visuals, enrich_conflict, caption_hashtags, hook_variants, context_enrich, composite, publish, captions_upload, asset_hf_video, asset_hf_image, instagram_metrics); stores `stage`, `provider`, `model_name`, `latency_ms`, `tokens_in`, `tokens_out`, `cost_usd`, `ok`, `detail`, `score`. An LLM stage's row is written by `metered_llm.metered_call()` (Phase 8l): `model_name` set, `detail["calls"]`/`["failed_calls"]` added. `provider == "nvidia"` StageEvents are what `paid_call_count()` counts toward the budget cap. `stage="instagram_metrics"` (Phase 7g) is a post-publish stage that fires every 6h for as long as a cut stays `published` — unlike every other stage, unbounded in count — so it's excluded from `_pipeline_summary()`'s headline `total_cost`/`total_latency_ms` sums (see Key conventions) while still appearing in the per-stage breakdown table.
+- `stage_events` — instrumentation: one row per pipeline stage (enrich, generate, judge, visuals, enrich_conflict, caption_hashtags, hook_variants, context_enrich, composite, publish, captions_upload, asset_hf_video, asset_hf_image, instagram_metrics, learning_from_cut, learning_answer_key — the last two are the lesson builder's draft and its independent answer-key check); stores `stage`, `provider`, `model_name`, `latency_ms`, `tokens_in`, `tokens_out`, `cost_usd`, `ok`, `detail`, `score`. An LLM stage's row is written by `metered_llm.metered_call()` (Phase 8l): `model_name` set, `detail["calls"]`/`["failed_calls"]` added. `provider == "nvidia"` StageEvents are what `paid_call_count()` counts toward the budget cap. `stage="instagram_metrics"` (Phase 7g) is a post-publish stage that fires every 6h for as long as a cut stays `published` — unlike every other stage, unbounded in count — so it's excluded from `_pipeline_summary()`'s headline `total_cost`/`total_latency_ms` sums (see Key conventions) while still appearing in the per-stage breakdown table.
 - `cut_metric_snapshots` (migration `0015`, Phase 7p) — append-only metrics history, one row per `pull_publish_metrics()` reading that actually reached a fetch; `cut_id`, `views`/`likes`/`comments` (each nullable — the RAW fetch result, not the forward-filled `Cut` column), `recorded_at` (same timestamp as that pull's `Cut.metrics_updated_at` write, captured once and reused for both). Modeled on `stage_events`' own shape — no `relationship`/`back_populates` declared, queried directly. No consumer reads this table yet; it exists to start accumulating history for a future trend-chart feature. See Key conventions.
 - `credentials` — OAuth tokens for publish-target accounts; `token_blob` and `refresh_token_blob` are encrypted at rest via `Encrypted` TypeDecorator (auto-decrypted on read — code sees plain strings); `provider_account_id` holds a provider-specific ID discovered during OAuth (e.g. the Instagram Business Account ID behind a connected Facebook Page); `provider` is `"youtube"` or `"instagram"` (not the `CutPlatform` value — see `credential_provider_for_platform()`)
 - `performance_notes` — standalone table (no FK), operator-written plain-English notes on past reel performance; `active` (default `true`) gates whether a note is seeded into `generate_guide`'s standard-path `prior_feedback` (text cleaned of Unicode tag characters on write and again when seeded -- see Key conventions). Deliberately not automated few-shot injection of raw past-reel content — see `docs/specs/2026-09-phase5-quality-engagement-feedback.md` §3.1. CRUD is hard-delete (cheap, operator-owned free text, unlike a `Job`/`Cut` state machine).
@@ -2057,7 +2168,31 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 
 ## Key conventions
 
-- **Routers return HTML, not JSON** (except `GET /api/jobs/{id}`). Use `response_class=HTMLResponse` and `templates.TemplateResponse(...)`.
+- **Routers return HTML, not JSON** (except `GET /api/jobs/{id}`). A FAILED request follows the same
+  rule: `api/main.py`'s `StarletteHTTPException`/`RequestValidationError` handlers render `error.html`,
+  except for an htmx request (`HX-Request: true`, whose JSON body `htmx-errors.js` parses `detail` out
+  of for its alert) and for `_JSON_PATHS` (`/api/jobs`, the one JSON endpoint). A router test that
+  asserts on `resp.json()["detail"]` therefore has to send the header htmx really sends — see `_HX` in
+  `tests/test_cuts_publish_router.py`.
+- **An enum value is not language.** `cut.status.value` and friends go through the `status_label` /
+  `platform_label` / `beat_type_label` / `voiceover_label` filters from `api/templating.py` before they
+  reach a page. The raw value stays in the `badge-{{ ... }}` class name, so the CSS keys off the enum
+  and the operator reads English.
+- **Status must not be carried by colour alone.** `reels_list.html`'s per-cut badge prints the platform
+  and colours itself by the cut's status — i.e. hue carrying meaning about a *different field* than the
+  word printed on it — so the status also goes in a `.visually-hidden` span. Same rule for the chosen
+  thumbnail (`aria-pressed` beside the border) and the readiness checks (a `.visually-hidden` "to do" /
+  "done" beside the `.check-mark`).
+- **A polled fragment needs a live region on the container, not on itself.** `render_status.html`,
+  `publish_status.html` and `pipeline_status.html` all replace themselves with `hx-swap="outerHTML"`, so
+  a `role="status"` on the fragment is destroyed by its own first swap. The live region goes on the
+  stable `#render-section-{id}` / `#publish-section-{id}` wrapper and the fragment carries `aria-busy`.
+- **A fragment that finishes must bring down whatever grew outside it.** `render_status.html` swaps into
+  `#render-section-{id}`; when a render completes the cut is `in_review` in the database but the card
+  AROUND that div is still the pre-render DOM — read-only beats, no caption field, no hashtag field, no
+  hook variants, no thumbnail picker. Its done branch therefore fires one `hx-get` at
+  `GET /api/cuts/{id}/card` targeting `#cut-card-{id}`. Any future fragment whose completion changes
+  state outside its own hole needs the same. Use `response_class=HTMLResponse` and `templates.TemplateResponse(...)`.
 - **Every Job-backed task** (`enrich_context`, `generate_guide`, `render_cut`, `publish_cut`; not the beat tasks `reap_stuck_jobs`/`pull_publish_metrics`) is `@celery_app.task(bind=True, max_retries=n)` over `@job_task("<job type>", prepare=..., after_commit=..., after_commit_failed=...)` from `worker/tasks/common.py`, wrapping a body `(self, db, job, ctx)`. The decorator owns the claim, heartbeat, done-stamp, retry-reset and failure stamp; the body calls `heartbeat()` for progress and raises to fail.
   - Order: `status != pending` → return; atomic claim (`pending → running`, losing the race returns); heartbeat thread starts; `prepare(db, job) -> ctx`; `attempts` bump + `started_at`; body; fenced done-stamp; `after_commit(result)`.
   - `prepare` runs after the claim but **before** `attempts`/`started_at` are set: row loads, `... no longer exists` guards and budget checks go here, so a failure there fails the job without bumping `attempts`.
@@ -2088,7 +2223,7 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 - **Wikipedia licensing**: always check `asset.safe_to_publish` before publishing. Wikipedia images are often CC-BY-SA (requires attribution) or non-free. Pexels assets hardcode `safe_to_publish=True`.
 - **TTS caching**: `EdgeTTSProvider.synthesize(text, rate="+0%")` is idempotent. Cache key includes voice + rate + normalized text. `synth_to_budget()` may produce a second file at an adjusted rate. Clearing `ASSET_STORE_DIR/tts/` forces re-synthesis.
 - **Observability**: wrap slow/paid call sites with `record_stage(db, reel_id, "stage_name")`. The context manager writes a `StageEvent` row on exit (success or failure). Do not instrument trivial DB operations. An LLM stage goes through `engine/generation/metered_llm.py::metered_call()` instead (Phase 8l): it opens `record_stage` itself and fills the label, model, tokens, cost and call counts, so a new LLM stage never writes that bookkeeping by hand and never works out a billing label from settings.
-- **LLM helpers re-raise Celery's soft time limit** (Phase 8l): `SoftTimeLimitExceeded` is an `Exception` subclass, so an LLM helper that degrades with `except Exception` must put `except SoftTimeLimitExceeded: raise` before it (`_enrich_batch`, `_make_conflict_stub`, `judge_guide`, `generate_hook_variants`, `llm_enrich`, `_generate_caption_hashtags` all do; `tests/test_llm_helpers_soft_limit.py` has one test per clause for the first five, `tests/test_generate_task.py` covers `_generate_caption_hashtags`). The visuals stage's reply parsing re-raises it too (`tests/test_metered_call_sites.py`). `metered_call` also raises it again if a helper swallowed one that a call raised or that the Meter's usage accounting raised, as a best-effort second line (a limit landing elsewhere in the Meter is not stored), so the clauses above are what the rule rests on.
+- **LLM helpers re-raise Celery's soft time limit** (Phase 8l): `SoftTimeLimitExceeded` is an `Exception` subclass, so an LLM helper that degrades with `except Exception` must put `except SoftTimeLimitExceeded: raise` before it (`_enrich_batch`, `_make_conflict_stub`, `judge`, `generate_hook_variants`, `llm_enrich`, `_generate_caption_hashtags` all do; `tests/test_llm_helpers_soft_limit.py` has one test per clause for the first five, `tests/test_generate_task.py` covers `_generate_caption_hashtags`). The visuals stage's reply parsing re-raises it too (`tests/test_metered_call_sites.py`). `metered_call` also raises it again if a helper swallowed one that a call raised or that the Meter's usage accounting raised, as a best-effort second line (a limit landing elsewhere in the Meter is not stored), so the clauses above are what the rule rests on.
 - **`heartbeat()` and `job_task` live in `worker/tasks/common.py`** — never redefine either per task file. Three `heartbeat()` copies previously drifted apart, and the guard/retry/failure stanza was later copied four times; the reaper depends on all tasks writing `heartbeat_at` the same way.
 - **Never skip the state machine**: use `transition(obj, new_status, MAP)` for all status changes.
 - **Beat types are coerced**: `guide_schema.py` maps unknown strings ("closing", "outro", "tactical_analysis") to "cta" or "body". Safe to add new aliases.
@@ -2159,6 +2294,83 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 - **Paid-call budget cap**: `metered_llm.enforce_budget()` (was `generate._enforce_paid_call_budget()` until Phase 8l) checks `paid_call_count(db, reel.id) < Settings.max_paid_llm_calls_per_reel` at task entry and before each standard-path attempt (the first included); best-effort stages are skipped instead (`metered_call(best_effort=True)`). It counts metered stages billed as NVIDIA, not calls: a visuals stage of up to 3 calls or an enrich stage of n/3 batches counts once (`detail["calls"]` shows the real number); the structured path's stages are not gated. It's a lifetime-per-reel count (no per-job scoping) — not exploitable today since nothing re-triggers a `generate` Job for a reel that already has one, but a future "regenerate guide" flow would need an explicit reset path, not just raising the global setting.
 - **Cost estimates come from real history, not guessed token counts**: `engine/generation/estimate.py::estimate_generation()` averages actual `StageEvent.cost_usd` from past reels on the same generation path — reels where the structured path fell through to standard (`job.meta["structured_fallback"]`) are excluded from the "standard" bucket so they don't inflate it with wasted structured-attempt cost. Reports "no history yet" rather than fabricating a number.
 - **Cut status "failed" is ambiguous by design**: it covers both a failed render and a failed publish. `CUT_TRANSITIONS["failed"]` allows both `"draft"` (retry render) and `"approved"` (retry publish) — which target applies is decided by which endpoint the operator hits (`/render` vs `/publish`), not tracked on the Cut itself.
+- **Two judge dimensions are FLOORS, not weights** (`engine/generation/llm_judge.py::FLOORS`:
+  `factual_accuracy` and `hallucination_risk`, 12/20 each). Everything else the quality system
+  produces is weighted, so an engaging-but-wrong guide could outscore a dull-but-correct one and
+  best-of-N would ship the least-bad of three refusals. `judge()` returns a `Judgement` carrying the
+  per-dimension scores (`Judgement.score`/`.issues` is the plain view; there is no separate non-gating helper);
+  `_combined_score()` returns `(score, issues, floor_failures)` and the retry loop refuses a
+  floor-failing candidate OUTRIGHT — it is not eligible for best-of-N, and three such attempts raise
+  rather than accepting the highest-scoring one. A floor failure on an AUTO-DETECTED structured guide
+  falls through to the standard path like a low score. The explicitly chosen "I wrote a script" path
+  (`_GenerationContext.own_script`, i.e. `generation_path == "structured"`) is EXEMPT: there is nothing
+  to choose between, the standard path would replace the person's own words, and judging the script
+  against the context largely compares it to itself — so the verdict is recorded as
+  `job.meta["own_script_floor_failures"]` and the guide is accepted. See docs/evaluation.md. **Fails open when the judge did not run**: a neutral-50 fallback has
+  no dimensions, no dimensions means no floor was measured, and refusing every guide during a provider
+  outage would be worse than the thing being guarded against. Only those two dimensions, because they
+  are the two already scored against the SOURCE — a floor on an uncalibrated dimension rejects good
+  content at a rate nobody can predict. A test that stubs `_combined_score` must return a 3-tuple, and
+  one that patches the judge must patch `judge` (not `judge`) with a `Judgement`.
+- **Nothing is published unapproved, and `status` cannot carry that on its own.** `Cut.approved_at`
+  (migration `0023`) is written by exactly one place (`approve_cut`), cleared by anything that sends
+  the cut back toward editing (`unapprove_cut`, and `trigger_render` — a re-render replaces the very
+  video the approval was given for), and required by `trigger_publish` (twice: gating the
+  `failed → approved` shortcut, and again as a belt-and-braces check) and by `publish_cut` before any
+  credential lookup or upload. The hole it closes: a cut reaches `failed` both from a failed PUBLISH
+  (it was approved) and from a failed RE-RENDER (it may never have been) while still pointing at the
+  previous render's `video_path` with fingerprints that still match it — and `trigger_publish` used to
+  promote any `failed` cut straight to `approved`, so "Retry publish" shipped a video nobody had ever
+  approved. A fixture that builds a cut in `approved`/`scheduled`/`publishing`/`published` must stamp
+  this column, because those states are reachable only through the Approve button; `failed` is the one
+  status where a test has to say which kind of failure it means. Guards in
+  `tests/test_cuts_publish_router.py` and `tests/test_publish_task.py`, all mutation-tested — the
+  router's two checks are deliberately redundant, so only removing BOTH fails the test.
+- **Approve is reversible until it is posted.** `CUT_TRANSITIONS` carries `approved → in_review` and
+  `POST /api/cuts/{id}/unapprove` uses it, refused once `platform_post_id` is set: past a live post an
+  edit does not correct it, it produces a different video from the one that is published. The edge was
+  absent for a long time, which meant a typo found one click after Approve could only be published or
+  abandoned.
+- **A failed reel can be retried in place.** `POST /api/reels/{id}/regenerate` moves it
+  `failed → draft → enriching` (both edges already existed; nothing used them) and re-enqueues
+  `enrich_context` with the SAME `generation_path` the original run asked for, read off the previous
+  enrich job's `meta` — a retry that quietly becomes a different request is not a retry.
+- **A guide can be copied to a reel's other cuts**, because they hold separate copies and one typo was
+  otherwise two or three identical hand edits. `POST /api/cuts/{id}/copy-guide` writes guide, caption
+  and hashtags onto siblings still in `draft`/`in_review`, keeps each cut's own `guide["platform"]`,
+  and SKIPS anything approved or further on rather than rewriting it underneath the operator. Each
+  sibling's own `rendered_guide_fingerprint` still decides whether its video went stale.
+- **Captions reach a browser as WebVTT or not at all.** A `<track>` renders WebVTT only; handed SubRip
+  it shows nothing and reports nothing. The render writes `.srt` (what editors and both publish targets
+  want), so the two in-browser consumers convert: `GET /api/cuts/{id}/captions.vtt` for the operator,
+  and `from_cut()` carrying a converted copy into the lesson bundle as a `captions` media part for the
+  child. This bit once already — the first version of the review fix pointed `<track>` at `/subtitles`.
+- **A media kind's `kind` is normally its MIME prefix; `captions` is the exception.**
+  `packages._KIND_TYPES` maps it to `text/vtt` exactly, since "captions/" is not a media type.
+  Captions deliberately do NOT satisfy `every_part_has_audio()`: they are a second way to receive the
+  narration, not narration.
+- **The child's `GET /media/{sha256}` answers one byte range.** A lesson IS a video, and Safari asks
+  for a range up front and gives up on a 200 carrying the whole file. Anything a media element would
+  not send (several ranges, a non-bytes unit, a reversed range, nonsense, or anything alongside an
+  If-Range it cannot check) is answered whole rather than with a 416 — a child losing their lesson to
+  a header they did not send is the worse outcome. A range whose START is past the end is the one
+  case that does get a 416 (`Content-Range: bytes */len`): the whole file there would have a player
+  believe it received the part it asked for.
+- **An emptied field is an edit.** `api/routers/cuts.py::update_cut` tests MEMBERSHIP (`if "caption" in
+  form`) for `caption`, `hashtags_raw` and `visual_direction`, not truthiness. The old truthiness guard
+  read an emptied textarea as "not submitted", so deleting a bad caption returned a 200 and a card
+  showing the old caption back — indistinguishable from the app discarding the edit — and a wrong
+  `visual_direction` (which drives the footage search) could not be blanked at all. `vo_script` and
+  `on_screen_text` always tested membership, so two identical-looking fields behaved differently.
+  `duration_s` keeps its numeric guard: an empty number input is not a duration.
+  `tests/test_cuts_publish_router.py::test_update_cut_clears_a_caption_hashtags_and_a_visual_direction_the_operator_emptied`
+  is the mutation-tested guard.
+- **An irreversible action gets `hx-confirm`, and a destructive one gets `.btn-danger`.** Publishing is a
+  public post this app cannot take down (`publish_cut` is `max_retries=0` for that reason), Approve has
+  an `approved → in_review` edge used only by `unapprove_cut` (refused once anything is posted), Revoke is terminal,
+  Disconnect deletes a refresh token, and deleting a child destroys their backup key. Before this, the
+  only confirm in the whole operator UI was on deleting a performance note, and "Delete {alias} for good"
+  was styled identically to "Import".
 - **HTMX fragment IDs**: a fragment returned by a trigger endpoint (`render_status.html`, `publish_status.html`) must use a **different** `id` than the stable container it gets swapped into (`render-section-{id}` / `publish-section-{id}`) — reusing the parent's id creates nested duplicate DOM ids after the `innerHTML` swap. The fragment's own polling loop then self-swaps via `outerHTML` using that distinct id. These same two fragments are also embedded directly inside `cut_card.html` itself (Phase 7k, see below) for a cut whose status is already `"rendering"`/`"publishing"` on a fresh page load — their ids (`render-status-{id}`/`publish-status-{id}`) are distinct from `cut_card.html`'s own (`cut-card-{id}`, `render-section-{id}`/`publish-section-{id}`), so nesting introduces no collision; this is the same non-collision property, just one level deeper.
 - **`active_job_for_cut()` and the live render/publish status fix** (Phase 7k, `api/routers/cuts.py`): closes the "Cut page does not poll while rendering" Open Issues item. `cut_card.html`'s `"rendering"`/`"publishing"` branches used to show a static "refresh to update" message whenever the card was rendered without having just triggered the job in that same request (a fresh `GET /api/reels/{id}`, a bookmark, a second tab, a plain page refresh) — the self-polling `render_status.html`/`publish_status.html` fragments were only ever returned directly by the trigger endpoints themselves. `active_job_for_cut(db, cut)` closes the gap: `Job` rows already carry a `cut_id` FK, and `trigger_render()`/`trigger_publish()` already create the Job row in the same transaction that sets `cut.status` — nothing on the read path had ever looked that row back up. `reel_detail()` (`api/routers/reels.py`) precomputes one `active_job_for_cut()` lookup per cut (bounded to ≤3 — `CutPlatform` has 3 values — and only on a full page load, not per-poll, so the extra per-cut query is not a real N+1 concern at this scale) and `reel.html`'s per-cut loop threads it into `cut_card.html`'s context by name (`{% set active_job = active_jobs.get(cut.id) %}` immediately before the `{% include %}`, mirroring how `cut` itself is already shared via Jinja's default include-context). `cut_card.html` then does `{% set job = active_job %}` before including the real, unmodified `render_status.html`/`publish_status.html` — the exact same fragment the trigger endpoint itself returns, so its own `hx-trigger="load delay:3s"` polling loop starts immediately on page load with no operator action needed. An independent dual-lens review of the built code found: (1) the design doc's framing of "wired into every place cut_card.html can render" overstated the effect of also wiring this into `_cut_card()` (the shared helper behind 4 POST endpoints) — each of those 4 endpoints guards on `cut.status == "in_review"` and never actually reaches `"rendering"`/`"publishing"` in the ordinary case, so `active_job_for_cut()` is a no-op there except for a narrow `expire_on_commit=True` race (a concurrent render/publish trigger landing between one of those endpoints' own `db.commit()` and its response); (2) the Job-type-filter unit test was vacuous twice over — first because its stale "other type" Job was `done` (already excluded by the pre-existing status filter alone, so the type filter was untested), then, after fixing that, because both Jobs shared a coincidentally-favorable `created_at` timestamp that let `order_by(created_at.desc())` alone still return the right row even with the type filter removed — fixed by pinning the wrong-type Job's `created_at` strictly later, re-verified by mutation both times; (3) no test proved cross-cut isolation in the per-cut `active_jobs` threading — a first draft used one rendering cut and one draft cut, which passed even against a mutation that threads a single shared `active_job` to every cut in the loop, since a non-rendering cut's card never reaches the branch that reads `active_job` regardless of its value; fixed by using two rendering cuts, one with a Job and one without, so the leak has an actual branch to manifest in. See `docs/specs/2026-09-cut-page-live-status-polling-system-design.md` for the full account, including what both lenses independently confirmed holds (the Job lookup is race-safe under this codebase's actual concurrency model — a cut can never hold two non-terminal Jobs of the same type — and is a pure read with no interaction with the `Job.claim_token` fencing mechanism).
 - **`latest_failed_job_for_cut()`/`latest_failed_job_for_reel()` and the failure-reason fix** (Phase 7l, `api/routers/cuts.py` and `api/routers/reels.py` respectively): closes the "Failure reason is not shown after a page refresh" Open Issues item, the direct sibling of the `active_job_for_cut()` fix immediately above and built the same way. `render_status.html`/`publish_status.html` already show `{{ job.error }}` when a job fails, but only the triggering tab ever sees that fragment — `cut_card.html`'s `"failed"` branch showed one hard-coded generic message regardless of what actually went wrong, and `reel.html`'s reel-level status badge showed no reason at all. `latest_failed_job_for_cut(db, cut)` finds the most recently failed render/publish Job for a `"failed"` cut — **deliberately not type-filtered**, unlike `active_job_for_cut()`, because `CUT_TRANSITIONS["failed"]` is reachable from either a failed render or a failed publish (see this file's own Key-conventions note on why "failed" is ambiguous by design), so the row that explains the *current* failure is whichever type failed most recently, not a fixed type derivable from `cut.status` alone. `latest_failed_job_for_reel(db, reel)` is the same shape one level up: an `enrich`/`generate` job failure rolls the *reel* back to `"failed"` via the identical `JOB_IN_FLIGHT`/`rollback_owner()` mechanism a cut-level failure uses, and `reel.html` never includes `pipeline_status.html` (the fragment that shows a reel-level job's `error`) — that fragment is only ever returned directly by `POST /api/reels` and `GET /.../active-job-fragment`. Both functions order by `created_at.desc(), id.desc()` — the `id` tie-break is defensive hardening from review (Lens A traced every reachable path and confirmed ordering was already correct today, since a new Job row can only be created for a cut/reel after it's left `"failed"`, so this closes a theoretical wall-clock edge case, not a live bug). An independent dual-lens review of the built code found and fixed one real, previously-missed gap: the first version of this fix addressed only the cut level, even though the roadmap entry's own wording named the reel page too and the underlying mechanism is identical for both — the reel-level half of the fix (`latest_failed_job_for_reel()`, its `reel_detail()` wiring, and the `reel.html` display line) was added during the same review round, not as a follow-up. See `docs/specs/2026-09-failure-reason-after-refresh-system-design.md` for the full account.
@@ -2219,5 +2431,9 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 - `docs/api.md` — all HTTP endpoints, request/response shapes
 - `docs/evaluation.md` — two-tier quality scoring, threshold/retry, tuning guide
 - `docs/roadmap.md` — phase-by-phase plan with open items and sequencing rationale
+- `docs/product.md` — the two products (a reel generator, and a children's learning platform that
+  uses its components), the enforced dependency direction between them, and the decided invariants
+- `docs/known-limitations.md` — what the system does NOT guarantee, and the external design
+  review's findings checked one by one against the code (several were documentation gaps)
 - `docs/backlog.md` — everything known and not fixed. Delete a row in the pull request that fixes it; add one for what you find and leave
 - `docs/learning-trial.md`, `docs/specs/2026-12-learning-p0-build-spec.md` — the kids learning app: steps for a parent, and the rules

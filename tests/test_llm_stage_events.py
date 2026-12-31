@@ -204,6 +204,14 @@ def _model(role):
     return "enr-nim" if settings.nvidia_api_key else "enr-local"
 
 
+#: The judge's own per-dimension scores, persisted on its StageEvent since the floors were added:
+#: a refused guide has to be explainable, which means the numbers behind the refusal are kept.
+_ALL_TWENTY = {
+    "factual_accuracy": 20, "expertise_depth": 20, "natural_speech": 20,
+    "hallucination_risk": 20, "shareability": 20,
+}
+
+
 def _row(stage, label, tokens, *, calls, role="enrichment", attempt=None, score=None, detail=None):
     tokens_in, tokens_out = tokens
     return (stage, label, _model(role), tokens_in, tokens_out, _cost(label, tokens_in, tokens_out),
@@ -231,7 +239,7 @@ def test_structured_path_stage_events(scenario, sf):
         # the first visuals reply is not JSON, the second is
         _row("visuals", gen_label, _times("visuals", 2), calls=2, role="generation", detail={"attempts": 2}),
         _row("caption_hashtags", label, USAGE["caption"], calls=1),
-        _row("judge", label, USAGE["judge"], calls=1, attempt=1, score=100, detail={"reasons": []}),
+        _row("judge", label, USAGE["judge"], calls=1, attempt=1, score=100, detail={"reasons": [], "dimensions": _ALL_TWENTY}),
         _row("hook_variants", label, USAGE["hooks"], calls=1, detail={"variant_count": 3}),
     ]
 
@@ -251,7 +259,7 @@ def test_standard_path_stage_events(scenario, sf):
              detail={"raw_len": len(json.dumps(_GUIDE))}),
         # the one short body beat names a person in its visual direction: one enrichment call
         _row("enrich", label, USAGE["enrich"], calls=1, attempt=1, detail={"shallow_beats": 1}),
-        _row("judge", label, USAGE["judge"], calls=1, attempt=1, score=100, detail={"reasons": []}),
+        _row("judge", label, USAGE["judge"], calls=1, attempt=1, score=100, detail={"reasons": [], "dimensions": _ALL_TWENTY}),
         _row("caption_hashtags", label, USAGE["caption"], calls=1, detail={"replaced": True}),
         _row("hook_variants", label, USAGE["hooks"], calls=1, detail={"variant_count": 3}),
     ]

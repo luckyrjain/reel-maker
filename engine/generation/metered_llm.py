@@ -1,7 +1,7 @@
 """Metered LLM stages: one StageEvent per LLM stage, however many calls the stage makes.
 
 A stage hands its work to `metered_call()` as a `call(meter)` function. The `Meter` it receives is
-the stage's LLM (it satisfies LLMProvider, so DB-free helpers such as `judge_guide` or
+the stage's LLM (it satisfies LLMProvider, so DB-free helpers such as `judge` or
 `_enrich_with_insight` take it unchanged) and also holds the stage's own `detail` keys and `score`.
 Everything else that used to be written out at each stage happens here, once:
 
