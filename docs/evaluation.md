@@ -389,6 +389,28 @@ refusing every guide during a provider outage would be worse than the thing bein
 per-dimension scores are persisted in the judge's `StageEvent.detail`, so a refusal is explainable
 afterwards.
 
+**Where 12 comes from (measured 2026-12-31, not guessed).** The value shipped unmeasured, which is
+worth being plain about: a floor set by feel can refuse good work. It was then run against the judge
+this setup actually uses (`nvidia/nemotron-3.5-super-vl-120b-a12b`) on a real stored guide — reel 3,
+"ocean facts", five beats — three times as written, and twice with invented claims appended to every
+beat ("the blue whale weighs four grams and lives in the Sahara"; "the 1823 Treaty of Kelp"), which
+leave the narration reading just as fluently:
+
+| | `factual_accuracy` | `hallucination_risk` | total |
+|---|---|---|---|
+| as written, 3 runs | 20, 20, 20 | 20, 18, 20 | 90-92 |
+| with invented claims, 2 runs | 3, 2 | 3, 3 | 19-23 |
+
+So 12 sits in the middle of an empty band: six points of headroom below the worst good run, nine above
+the best falsified one, and the judge's own run-to-run noise on a good guide was two points. The floor
+is not near anything.
+
+Two honest limits. The sample is one guide (one niche, five beats) — enough to show the two
+populations are far apart, not enough to claim a distribution. And this measures the NVIDIA judge
+only: no Ollama is installed on the machine this ran on, so the local path's numbers are unknown, and
+a smaller local model is exactly where a floor is most likely to misjudge. Re-run the comparison
+before trusting `LLM_ENRICHMENT_MODEL` on a local model.
+
 Threshold is **80** when main generation goes to NVIDIA (`is_nvidia_generation()`: `NVIDIA_API_KEY` set with `USE_NVIDIA_FOR_GENERATION=true`, or an `LLM_BASE_URL` containing "nvidia"), **65** for local Ollama (`QUALITY_THRESHOLD_LOCAL`). Feedback passed to retries strips `"Score breakdown — ..."` lines — the LLM doesn't understand internal axis notation.
 
 ---

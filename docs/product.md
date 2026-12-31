@@ -105,6 +105,12 @@ asks the model about it, so a floor there would need its own judged dimension an
 first — a floor on an uncalibrated signal rejects good content at a rate nobody can predict. The same
 reasoning is why the existing weighted dimensions stay weights.
 
+**12/20 was itself unmeasured when it shipped**, which is the same objection turned on this decision,
+and it has since been measured against the judge actually configured here: a real stored guide scored
+18-20 on both floored dimensions across three runs, and the same guide with invented claims appended
+scored 2-3. Six points of headroom below, nine above. The numbers, the method and the two limits (one
+guide; the local-Ollama path still unmeasured) are in `docs/evaluation.md`.
+
 **Fails open when the judge does not run.** An LLM or parse failure yields a neutral 50 and no
 dimensions, and no dimensions means no floor was *measured*, so nothing is refused. Refusing every
 guide whenever the judge is unreachable would turn a provider outage into a total outage, and a person
