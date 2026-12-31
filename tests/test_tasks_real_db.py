@@ -1,5 +1,6 @@
 """Task behaviour that mocks cannot see: durable state after a failure, the arguments actually
 passed on, and what the database holds. Runs the real tasks through job_task on in-memory SQLite."""
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -26,7 +27,8 @@ def _publish_setup(factory):
     db.add(reel)
     db.flush()
     cut = models.Cut(reel_id=reel.id, platform=models.CutPlatform.youtube_shorts,
-                     status=models.CutStatus.publishing, video_path="/v.mp4", caption="cap")
+                     status=models.CutStatus.publishing, video_path="/v.mp4", caption="cap",
+                     approved_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
     db.add(cut)
     db.flush()
     db.add(models.Credential(provider="youtube", token_blob="tok"))

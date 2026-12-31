@@ -1,4 +1,5 @@
 """Tests for the publish_cut task's failure handling and success-path cleanup."""
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -36,6 +37,9 @@ def _cut():
     cut.rendered_pins_fingerprint = None
     # Same rule, same reason, for assert_video_matches_guide()'s sibling staleness check.
     cut.rendered_guide_fingerprint = None
+    # A cut reaches `publishing` only through Approve, so a real one always carries this; a bare
+    # MagicMock would be truthy anyway, but the tests below say what they mean.
+    cut.approved_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
     return cut
 
 
@@ -91,6 +95,28 @@ def test_missing_video_path_fails_deterministically():
 
     mock_retry.assert_not_called()
     assert job.status == models.JobStatus.failed
+
+
+def test_an_unapproved_cut_blocks_publish_before_any_upload():
+    """Nothing is published unapproved. The router checks this too; this is the copy on the path that
+    actually uploads, so a future caller reaching this task another way cannot bypass it."""
+    from worker.tasks.publish import publish_cut
+
+    job = _job()
+    cut = _cut()
+    cut.approved_at = None
+    db = _db_with(job, cut)
+
+    with (
+        patch("worker.tasks.common.SessionLocal", return_value=db),
+        patch("worker.tasks.publish.get_publisher") as mock_get_publisher,
+        patch.object(publish_cut, "retry", side_effect=Retry()) as mock_retry,
+    ):
+        with pytest.raises(ValueError, match="has not been approved"):
+            publish_cut(1)
+
+    mock_retry.assert_not_called()
+    mock_get_publisher.assert_not_called()
 
 
 def test_unsafe_asset_blocks_publish():

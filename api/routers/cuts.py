@@ -1,4 +1,6 @@
 import math
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
@@ -121,6 +123,8 @@ def trigger_render(cut_id: int, request: Request, db: Session = Depends(get_db))
     if current not in ("draft", "in_review"):
         raise HTTPException(status_code=409, detail=f"Cannot render from status '{current}'")
 
+    # A re-render replaces the very video the approval was given for.
+    cut.approved_at = None
     transition(cut, "rendering", CUT_TRANSITIONS)
 
     job = models.Job(
@@ -165,6 +169,14 @@ async def update_cut(cut_id: int, request: Request, db: Session = Depends(get_db
     # Also before the first render and after a failed one: a beat that cannot be rendered must be repairable.
     if cut.status.value not in ("draft", "in_review", "failed") or cut.platform_post_id:
         raise HTTPException(status_code=409, detail="Can only edit cuts with status 'draft', 'in_review' or 'failed'")
+
+    # An edit is a new version, so the approval was for the old one. `failed` is the status that
+    # makes this load-bearing: a publish that failed AFTER approval leaves `approved_at` set, and
+    # editing is allowed there — but `caption` and `hashtags` are their own columns, so
+    # `rendered_guide_fingerprint` does not cover them and `assert_video_matches_guide` never fires.
+    # Without this line, editing a caption on such a cut and clicking Retry publish posts text
+    # nobody approved. Harmless in `draft`/`in_review`, where it is already None.
+    cut.approved_at = None
 
     if form.get("caption", "").strip():
         cut.caption = form["caption"].strip()
@@ -231,6 +243,7 @@ def approve_cut(cut_id: int, request: Request, db: Session = Depends(get_db)):
             status_code=409, detail=f"Cannot approve from status '{cut.status.value}'"
         )
     transition(cut, "approved", CUT_TRANSITIONS)
+    cut.approved_at = datetime.now(timezone.utc)   # the only writer — see Cut.approved_at
     db.commit()
     return _cut_card(request, cut, db)
 
@@ -248,13 +261,25 @@ def trigger_publish(cut_id: int, request: Request, db: Session = Depends(get_db)
     if current == "publishing":
         raise HTTPException(status_code=409, detail="Publish already in progress")
     if current == "failed":
-        # A publish failure (bad credentials, network error) doesn't need a
-        # re-render — retry straight from "approved". A render failure is
-        # retried via /render instead, which reverts to "draft" itself.
+        # A publish failure (bad credentials, network error) doesn't need a re-render — retry
+        # straight from "approved". A RENDER failure reaches the same state, and that cut still
+        # points at the previous render's video_path and may never have been approved at all, so
+        # the shortcut is gated on there being a real approval to go back to.
+        if not cut.approved_at:
+            raise HTTPException(
+                status_code=409,
+                detail="This version has not been approved — review and approve it before publishing",
+            )
         transition(cut, "approved", CUT_TRANSITIONS)
         current = "approved"
     if current not in ("approved", "scheduled"):
         raise HTTPException(status_code=409, detail=f"Cannot publish from status '{current}'")
+    # Belt and braces for a state reached some other way: nothing is published unapproved.
+    if not cut.approved_at:
+        raise HTTPException(
+            status_code=409,
+            detail="This version has not been approved — review and approve it before publishing",
+        )
 
     transition(cut, "publishing", CUT_TRANSITIONS)
 
