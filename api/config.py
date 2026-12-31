@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # separate folders: whoever copies the backups must not get the keys with them.
     learning_backup_dir: str = "./data/learning-backups"
     learning_keys_dir: str = "./data/learning-keys"
+    # Where the lesson-video fonts live. The Dockerfile and CI install them here; point it elsewhere
+    # on a machine whose fonts are somewhere else (see engine/learning/lesson_video.py).
+    learning_fonts_dir: str = "/usr/share/fonts/truetype"
     # The only host name the child app answers to (api/child_app.py), e.g. "my-computer.local".
     learning_child_host: str = "localhost"
     # Decides when a new learning day starts.

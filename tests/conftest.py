@@ -1,4 +1,6 @@
 """Shared pytest fixtures."""
+import os
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -113,3 +115,62 @@ def _permissive_image_check(request, monkeypatch):
         return
     monkeypatch.setattr("engine.render.media_policy.image_ok", lambda source: True)
 
+
+
+# ── the lesson fonts ─────────────────────────────────────────────────────────
+#
+# A lesson video is drawn with Pillow, so it needs a letter font (Andika or DejaVu) and the CBDT
+# build of NotoColorEmoji. The Dockerfile and ci.yml install both; macOS ships neither, and
+# Homebrew's noto-color-emoji is the COLRv1 build, which Pillow loads happily and then draws
+# nothing from (see lesson_video._emoji_path, which probes a real glyph rather than trusting a
+# filename). Point LEARNING_FONTS_DIR at a directory holding them to run these here.
+#
+# Without this, 147 tests FAILED rather than skipped, and make_lesson.py's own handler reported the
+# FontMissing through the router as "the background worker could not be reached" — the wrong cause,
+# which has already cost one wrong diagnosis. A suite that is red for a reason nobody can act on
+# stops being read.
+#
+# Skipping the five affected FILES was the obvious fix and is the wrong one: 262 of their tests pass
+# without any font, and discarding those silently is worse than the noise it removes. So the skip is
+# raised at the point of USE — only a test that actually tries to draw is skipped, and there is no
+# module list to fall out of date. `pytest.skip` raises `Skipped`, which derives from
+# `BaseException`: `make_lesson.run`'s `except BaseException` stamps the lesson row and then
+# re-raises, and the router's `except Exception` does not catch it, so it reaches pytest intact.
+#: The only modules where a lesson is built by POSTing to a route, so the drawing happens inside a
+#: request. Used solely to choose WHEN to skip (before the request instead of at the point of use),
+#: never to skip a whole file: 262 tests in these modules need no font at all and keep running.
+_ROUTE_DRIVEN = ("test_learning_make.py", "test_learning_suggestions.py", "test_learning_studio.py")
+
+
+@pytest.fixture(autouse=True)
+def _skip_when_a_test_needs_the_lesson_fonts(request, monkeypatch):
+    from engine.learning import lesson_video
+
+    if lesson_video.fonts_available():
+        return
+    # A skip that can hide 189 tests must not be able to hide them WHERE THEY ARE MEANT TO RUN. CI
+    # and the container install the fonts, so their absence there is a broken image, not a
+    # developer's laptop — fail loudly rather than going green on nothing.
+    if os.environ.get("CI"):
+        raise RuntimeError(
+            f"the lesson fonts are missing from {lesson_video._FONTS} in CI — the image or the "
+            "install step is broken. These tests must not be skipped here."
+        )
+    why = (f"this test draws a lesson, and the fonts are not in {lesson_video._FONTS} "
+           "(Andika/DejaVu + the CBDT build of NotoColorEmoji). Run it in the container, or set "
+           "LEARNING_FONTS_DIR to a directory holding them.")
+
+    def _skip(*_args, **_kwargs):
+        pytest.skip(why)
+
+    # A test that drives a ROUTE gets skipped here, before the request. Raising `Skipped` from
+    # inside a handler unwinds through TestClient's anyio portal and leaves it unusable, so the test
+    # skips and then its teardown errors with "This portal is not running" — which CI reports as a
+    # failure anyway. `request.fixturenames` is how we tell: only these modules build a lesson
+    # through the operator's own pages, and only there is a route the drawing path.
+    if "client" in request.fixturenames and request.path.name in _ROUTE_DRIVEN:
+        pytest.skip(why)
+
+    monkeypatch.setattr(lesson_video, "_font", _skip)
+    monkeypatch.setattr(lesson_video, "_emoji_font", _skip)
+    monkeypatch.setattr(lesson_video, "_drawing", _skip)

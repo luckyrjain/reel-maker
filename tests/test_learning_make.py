@@ -729,6 +729,10 @@ def test_only_a_single_drawing_is_used(value, drawn):
 
 
 def test_a_film_with_every_kind_of_slide_is_really_made(tmp_path, monkeypatch):
+    # This one drops every patch on purpose — drawing a real film IS its subject — so conftest's
+    # point-of-use font skip goes with them. It needs the fonts by nature, so it says so itself.
+    if not V.fonts_available():
+        pytest.skip("this test draws a real film, and the lesson fonts are not installed")
     monkeypatch.undo()
     voice = tmp_path / "v.mp3"
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=0.5", str(voice)], check=True)
