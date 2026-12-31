@@ -235,7 +235,7 @@ def run(db_session):
         llm, standard = FakeLLM(), MagicMock(side_effect=RuntimeError("an AI script was asked for"))
         with (patch("worker.tasks.common.SessionLocal", return_value=db_session), patch.object(db_session, "close"),
               patch.object(G, "get_llm_provider", return_value=llm), patch.object(G, "get_enrichment_provider", return_value=llm),
-              patch.object(G, "_combined_score", return_value=(score, ["weak"])), patch.object(G, "generate_hook_variants", return_value=[]),
+              patch.object(G, "_combined_score", return_value=(score, ["weak"], [])), patch.object(G, "generate_hook_variants", return_value=[]),
               patch.object(G, "_run_standard_path_attempts", standard)):
             try:
                 G.generate_guide(job.id)

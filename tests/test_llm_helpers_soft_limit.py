@@ -15,7 +15,7 @@ from engine.generation.beat_enrichment import _enrich_batch, _make_conflict_stub
 from engine.generation.context_enricher import llm_enrich
 from engine.generation.guide_schema import Beat, MasterGuide, PlatformGuide
 from engine.generation.hook_variants import generate_hook_variants
-from engine.generation.llm_judge import judge_guide
+from engine.generation.llm_judge import judge
 from engine.generation.script_parser import BeatStub
 
 
@@ -44,7 +44,7 @@ def _guide():
 _HELPERS = {
     "_enrich_batch": (lambda llm: _enrich_batch([_stub()], "ctx", llm, "football"), {}),
     "_make_conflict_stub": (lambda llm: _make_conflict_stub("ctx", llm, index=0), None),
-    "judge_guide": (lambda llm: judge_guide("ctx", _guide(), llm)[0], 50),
+    "judge": (lambda llm: judge("ctx", _guide(), llm).score, 50),
     "generate_hook_variants": (lambda llm: generate_hook_variants("A hook line", "ctx", "football", llm), []),
     "llm_enrich": (lambda llm: llm_enrich("ctx", "football", llm), None),
 }
@@ -76,7 +76,7 @@ class _Replying:
 @pytest.mark.parametrize("name,parser", [
     ("_enrich_batch", "engine.generation.beat_enrichment.unwrap_json_list"),
     ("_make_conflict_stub", "engine.generation.beat_enrichment.json.loads"),
-    ("judge_guide", "engine.generation.llm_judge.json.loads"),
+    ("judge", "engine.generation.llm_judge.json.loads"),
     ("generate_hook_variants", "engine.generation.hook_variants.unwrap_json_list"),
 ])
 def test_a_soft_time_limit_while_the_reply_is_parsed_propagates(name, parser):
