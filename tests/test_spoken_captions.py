@@ -199,7 +199,15 @@ def test_a_wide_line_is_made_smaller_so_that_it_fits_the_frame():
     if not compositor._ffmpeg_font():
         pytest.skip("no font on this machine")
     from PIL import ImageFont
-    wide = "THE BIGGEST MAMMOTH WALKED"
+
+    # Grown against the font this machine actually has, not a line that happens to overflow DejaVu
+    # Bold: on a narrower system font ("THE BIGGEST MAMMOTH WALKED" in Helvetica) the line already
+    # fits at full size, so the test asserted a shrink that correctly never happened and failed for
+    # a reason that had nothing to do with the code.
+    full = ImageFont.truetype(compositor._ffmpeg_font(), compositor._FONT_SIZE)
+    wide = "THE BIGGEST MAMMOTH"
+    while full.getlength(wide) <= compositor.TARGET_W:
+        wide += " WALKED FAR"
     size = compositor._fit_font_size(wide)
     assert ImageFont.truetype(compositor._ffmpeg_font(), size).getlength(wide) <= compositor.TARGET_W
     assert size < compositor._FONT_SIZE
