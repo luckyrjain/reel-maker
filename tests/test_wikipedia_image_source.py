@@ -175,7 +175,7 @@ def _kind(*ids, snaktype="value"):
     return {"claims": {"P31": [{"mainsnak": {"snaktype": snaktype, "datavalue": {"value": {"id": i}}}} for i in ids]}}
 
 
-def _search(tmp_path, wikidata, item="Q1"):
+def _search(tmp_path, wikidata, item="Q1", **page):
     """search("Compound Interest") with a page that has a picture; returns (result, the requests made)."""
     asked = []
 
@@ -191,7 +191,7 @@ def _search(tmp_path, wikidata, item="Q1"):
             body = ["q", ["Compound interest"]]
         elif "/page/summary/" in url:
             body = {"pageid": 7, "wikibase_item": item,
-                    "originalimage": {"source": "https://upload.wikimedia.org/a/b.jpg"}}
+                    "originalimage": {"source": "https://upload.wikimedia.org/a/b.jpg"}, **page}
         elif (kw.get("params") or {}).get("action") == "query":
             return _license_response()
         else:
@@ -215,7 +215,7 @@ def test_a_page_about_something_else_gives_no_picture(tmp_path, answer):
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("answer", [_kind("Q5"), _kind("Q11862829", "Q5")])
+@pytest.mark.parametrize("answer", [_kind("Q5"), _kind("Q11862829", "Q5"), _kind("Q215380"), _kind("Q5741069")])
 def test_a_page_about_a_person_gives_its_picture(tmp_path, answer):
     result, _ = _search(tmp_path, answer)
     assert result.source == "wikipedia" and result.local_path.read_bytes() == b"picture"
@@ -234,6 +234,11 @@ def test_without_a_clear_answer_the_picture_is_kept(tmp_path, answer, caplog):
 @pytest.mark.parametrize("item", [None, "", 5, ["Q1"]])
 def test_a_page_without_an_entry_is_not_asked_about(tmp_path, item):
     result, asked = _search(tmp_path, _kind("Q11862829"), item=item)
+    assert result is not None and not any("wikidata" in url for url, _ in asked)
+
+
+def test_a_place_keeps_its_own_photo(tmp_path):
+    result, asked = _search(tmp_path, _kind("Q11862829"), coordinates={"lat": 27.175, "lon": 78.042})
     assert result is not None and not any("wikidata" in url for url, _ in asked)
 
 

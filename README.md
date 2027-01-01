@@ -353,8 +353,8 @@ All values are read from `.env` (or environment variables). Defaults below are t
 | `HUGGINGFACE_PRICE_PER_VIDEO_SECOND` | `0.0` | USD per second of HF video generation, for cost tracking |
 | `MUSIC_LIBRARY_DIR` | `./data/music` | Local royalty-free music library for background mixing — see above |
 | `MAX_PAID_LLM_CALLS_PER_REEL` | `20` | Hard ceiling on paid (NVIDIA NIM) LLM stages per reel (a metered stage counts once, however many calls it makes), as a backstop against a stuck retry loop |
-| `NVIDIA_PRICE_PER_1M_INPUT_TOKENS` | `0.0` | USD per 1M input tokens for NVIDIA NIM cost tracking — set from your real billing plan |
-| `NVIDIA_PRICE_PER_1M_OUTPUT_TOKENS` | `0.0` | USD per 1M output tokens for NVIDIA NIM cost tracking |
+| `NVIDIA_PRICE_PER_1M_INPU6229OKENS` | `0.0` | USD per 1M input tokens for NVIDIA NIM cost tracking — set from your real billing plan |
+| `NVIDIA_PRICE_PER_1M_OUTPU6229OKENS` | `0.0` | USD per 1M output tokens for NVIDIA NIM cost tracking |
 | `CREDENTIALS_KEY` | *(empty)* | Fernet key encrypting `credentials.token_blob`/`refresh_token_blob`; plaintext with a warning when blank |
 | `APP_PASSWORD` | _(blank)_ | **Required.** Login for the whole web app, 16+ characters. API and workers must share it |
 | `PUBLIC_BASE_URL` | `http://localhost:8000` | Publicly reachable HTTPS URL for this server — builds the OAuth redirect URI and, for Instagram, the video URL it fetches. Required for real OAuth/Instagram publishing — see Publishing setup above |
@@ -369,7 +369,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (6223 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (6228 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)

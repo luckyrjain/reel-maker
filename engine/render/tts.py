@@ -252,7 +252,13 @@ class EdgeTTSProvider:
         if not measured or abs(drift) <= 0.15:
             return paths
         rate = f"{max(-25, min(25, round(drift * 100))):+d}%"
-        return [self.synthesize(text, rate=rate) for text in texts]
+        try:
+            return [self.synthesize(text, rate=rate) for text in texts]
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            _log.warning("could not make the voice at %s: the whole reel keeps its normal speed", rate, exc_info=True)
+            return paths
 
 
 def get_tts_provider(

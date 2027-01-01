@@ -13,7 +13,8 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 
 | ID | Pr. | What happens | Where | Proven | Idea |
 |---|---|---|---|---|---|
-| R-4 | 3 | Ordinary phrases still count as people ("Compound Interest") when a script is scored and when a missing picture text is filled in. The render itself asks Wikidata now and shows no picture of them | `engine/names.py`, `evaluator.py`, `visual_fallback.py` | run | Needs a way to tell names apart without the network |
+| R-4 | 3 | Ordinary phrases still count as people ("Compound Interest") when a script is scored and when a missing picture text is filled in. The clips page also says a photo of them is looked for. The render itself asks Wikidata now and leaves them out | `engine/names.py`, `clip_choice.py`, `evaluator.py`, `visual_fallback.py` | run | Needs a way to tell names apart without the network |
+| R-26 | 3 | A wrong Wikipedia photo stays once a scene has it: one from before the Wikidata check, or from a render in which Wikidata gave no answer. Until then: See the clips, Use video clips instead | `resolve_or_reuse()` | run | Ask again when a kept photo was never checked |
 | R-7 | 2 | Prompts are made for sports: the examples for pictures, the added "conflict" beat ("this squad") and the AI judge ("sports video scripts") | `prompt.py`, `beat_enrichment.py`, `llm_judge.py` | read | Choose the wording by niche |
 | R-9 | 2 | Hindi does not work and nothing says so: empty boxes as captions, English voices only, and vowel signs are removed ("पैसे" becomes "पस") | `tts.py`, `compositor.py` | run | Say so on the form, or support it |
 | R-10 | 3 | With "Auto-detect", a script that scores low is replaced by an AI one even if that scores lower, and the prompt uses only the first 2,000 characters. The page now says so; "I wrote a script" avoids it | `generate.py`, `prompt.py` | run | Keep the better of the two |

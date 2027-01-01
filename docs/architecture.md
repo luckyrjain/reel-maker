@@ -119,7 +119,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `platform_http.py` | `get`/`post`/`put` over `httpx` — the one place platform API calls go through (Phase 8i): default timeout 30 s (300 s for the video PUT), `raise_for_status` always, `bearer=` builds `Authorization: Bearer`, an enforced secret-in-URL guard (secret-named query keys, URL userinfo, unparseable URL/params raise `ValueError` before the request), header/bearer/timeout validation, and an allowlisted `server_supplied_url` for the YouTube upload session URL. Imports nothing from `api`/`engine`/`worker` |
 | `schemas.py` | `JobResponse` — the one JSON endpoint's response shape |
 | `templating.py` | The one `Jinja2Templates` for the operator UI and its filters. Each router used to build its own, so a filter registered in one was invisible to the others. Holds the status/platform/beat-type/voiceover label maps: a database enum value (`in_review`, `guide_ready`, `music_only`, `youtube_shorts`) is an identifier, not language, and was the operator's main status signal on every page |
-| `state.py` | `REEL_TRANSITIONS`, `CUT_TRANSITIONS` dicts + `transition()` guard; `JOB_IN_FLIGHT` — the owner state each job type rolls back to `failed` |
+| `state.py` | `REEL_TRANSITIONS`, `CU6229RANSITIONS` dicts + `transition()` guard; `JOB_IN_FLIGHT` — the owner state each job type rolls back to `failed` |
 | `routers/reels.py` | `POST /api/reels`, `POST /api/reels/estimate`, `GET /api/reels`, `GET /api/reels/{id}/active-job-fragment`, `GET /api/reels/{id}` (pipeline cost/latency/quality panel; embeds live render/publish status and failure reasons per cut) |
 | `routers/jobs.py` | `GET /api/jobs/{id}` (JSON) — the only JSON endpoint |
 | `routers/cuts.py` | Render/PATCH/approve/publish/render-status/publish-status, thumbnail-pick and hook-variant-swap endpoints (both share `_cut_card()` with the lifecycle routes — see Key conventions) |
@@ -233,7 +233,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6223 tests run by default / 6224 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6228 tests run by default / 6229 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -268,7 +268,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_from_cut.py` | 35 | `test_render_task.py` | 27 |
 | `test_sourcer_soft_limit.py` | 18 | `test_common.py` | 18 |
 | `test_visual_fallback.py` | 17 | `test_metrics_task.py` | 17 |
-| `test_llm_provider.py` | 18 | `test_tts.py` | 22 |
+| `test_llm_provider.py` | 18 | `test_tts.py` | 24 |
 | `test_reel_performance.py` | 16 | `test_guide_edit.py` | 16 |
 | `test_credentials_router.py` | 16 | `test_audio_text_sync.py` | 16 |
 | `test_state.py` | 15 | `test_asset_sourcer_cost.py` | 15 |
@@ -286,7 +286,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_tasks_real_db.py` | 7 | `test_publish_registry.py` | 7 |
 | `test_observability.py` | 7 | `test_instagram_publisher.py` | 7 |
 | `test_guide_schema.py` | 7 | `test_asset_sourcer_names.py` | 7 |
-| `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 25 |
+| `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 28 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
 | `test_missing_model.py` | 36 | | |
 | `test_llm_judge.py` | 9 | `test_config.py` | 2 |
@@ -524,7 +524,7 @@ draft ──► enriching ──► generating ──► guide_ready
                        └──► draft
 ```
 
-### Cut (`CUT_TRANSITIONS`)
+### Cut (`CU6229RANSITIONS`)
 
 ```
 draft ──► rendering ──► in_review ──► approved ──► publishing ──► published

@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 
 from api.config import Settings
 from engine.render.tts import EdgeTTSProvider, SilentProvider, get_tts_provider
@@ -105,6 +106,19 @@ def test_all_beats_get_the_same_speed(tmp_path, lengths, planned, rate):
         assert fitted == paths and not made.called
     else:
         assert fitted == [tmp_path / f"one{rate}", tmp_path / f"two{rate}"]
+
+
+@pytest.mark.parametrize("error", [ConnectionError("down"), SoftTimeLimitExceeded()])
+def test_a_failure_half_way_keeps_normal_speed_for_every_beat(tmp_path, error):
+    provider = EdgeTTSProvider(tmp_path)
+    paths = [tmp_path / "a.mp3", tmp_path / "b.mp3"]
+    with (patch("engine.render.tts.audio_duration", return_value=14.0),
+          patch.object(provider, "synthesize", side_effect=[tmp_path / "fast.mp3", error])):
+        if isinstance(error, SoftTimeLimitExceeded):
+            with pytest.raises(SoftTimeLimitExceeded):
+                provider.fit_to_length(["one", "two"], paths, [10.0, 10.0])
+        else:
+            assert provider.fit_to_length(["one", "two"], paths, [10.0, 10.0]) == paths
 
 
 # ── synthesize() network hang/failure hardening ──────────────────────────
