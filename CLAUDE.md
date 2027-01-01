@@ -50,7 +50,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 6181 tests across 108 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6182 tests across 108 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests. `pip install -e ".[captions]"` runs the whisper two; kokoro
                                              # declares requires_python <3.13 so on 3.13+ it CANNOT be installed and that
