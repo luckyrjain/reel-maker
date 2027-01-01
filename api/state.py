@@ -10,7 +10,11 @@ CUT_TRANSITIONS: dict[str, set[str]] = {
     "draft": {"rendering"},
     "rendering": {"in_review", "failed"},
     "in_review": {"rendering", "approved"},
-    "approved": {"publishing", "scheduled"},
+    # "approved" -> "in_review" is the undo. Approving used to be a one-way door: there was no edge
+    # back and no endpoint that tried, so a typo found one click too late could only be published or
+    # abandoned. `unapprove_cut` refuses once anything has been posted — at that point the edit is
+    # not a correction, it is a different video from the one that is live.
+    "approved": {"publishing", "scheduled", "in_review"},
     "scheduled": {"publishing"},
     "publishing": {"published", "failed"},
     # "failed" can mean a render failed (needs a full re-render, back to "draft")
@@ -20,6 +24,20 @@ CUT_TRANSITIONS: dict[str, set[str]] = {
     # operator retries (trigger_render vs trigger_publish), not tracked on the Cut.
     "failed": {"draft", "approved"},
 }
+
+
+# Learning content (engine/learning/packages.py). "revoked" is final. released -> approved exists
+# only for a restore from backup, after which every package must be released again (BAK-5).
+# approved -> draft: an AI check said something the parent has to read before approving again (APP-4).
+PACKAGE_TRANSITIONS: dict[str, set[str]] = {
+    "draft": {"approved", "revoked"},
+    "approved": {"released", "revoked", "draft"},
+    "released": {"approved", "revoked"},
+    "revoked": set(),
+}
+
+
+CHILD_TRANSITIONS: dict[str, set[str]] = {"active": {"paused"}, "paused": {"active"}}
 
 
 # The owner state each job type is responsible for while it is in flight, as

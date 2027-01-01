@@ -2,9 +2,10 @@ import enum
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, Column, Float, ForeignKey, Integer, JSON, String, Text,
-    DateTime, Enum as SAEnum, UniqueConstraint, func,
+    Boolean, Column, Date, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, String, Text,
+    DateTime, Enum as SAEnum, UniqueConstraint, func, text,
 )
+from sqlalchemy import false as sql_false
 from sqlalchemy.orm import DeclarativeBase, deferred, relationship, undefer
 
 from api.crypto import Encrypted
@@ -141,6 +142,12 @@ class Cut(Base):
     subtitle_path = Column(String(500))
     duration_s = Column(Float)
     status = Column(SAEnum(CutStatus), default=CutStatus.draft, nullable=False)
+    # Nothing is published unapproved. `status` alone cannot carry that: a cut reaches `failed` both
+    # from a failed publish (it WAS approved) and from a failed re-render (it may never have been),
+    # and in the second case it still holds the previous render's video_path. Set only by
+    # approve_cut; cleared by anything that sends the cut back toward editing (unapprove, a new
+    # render). Checked by trigger_publish and again by publish_cut before any upload.
+    approved_at = Column(DateTime(timezone=True))
     published_at = Column(DateTime(timezone=True))
     platform_post_id = Column(String(255))
 
@@ -320,3 +327,182 @@ def credential_token_loaders():
         db.query(Credential).options(*credential_token_loaders())...
     """
     return (undefer(Credential.token_blob), undefer(Credential.refresh_token_blob))
+
+
+class LearningPackage(Base):
+    """One lesson or one question. `content` never changes after import: `code` is its hash."""
+    __tablename__ = "kls_package"
+
+    code = Column(String(64), primary_key=True)
+    type = Column(String(10), nullable=False)
+    skill = Column(String(10), nullable=False)
+    role = Column(String(10))      # CHECK only
+    family = Column(String(20))    # CHECK only
+    theme = Column(String(50))     # LESSON only
+    content = Column(JSON, nullable=False)
+    status = Column(String(10), nullable=False, default="draft")
+    previewed_at = Column(DateTime(timezone=True))
+    revoked_reason = Column(String(20))
+    revoked_at = Column(DateTime(timezone=True))
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class LearningLesson(Base):
+    """One attempt to make a lesson from a topic (engine/learning/make_lesson.py). Not backed up: what it made is."""
+    __tablename__ = "kls_lesson"
+    __table_args__ = (UniqueConstraint("skill", "version"),)  # two requests at once cannot share a number
+
+    id = Column(Integer, primary_key=True)
+    skill = Column(String(10), nullable=False, index=True)   # S01 to S9999, T01 to T9999
+    topic = Column(String(60), nullable=False)
+    brief = Column(Text)
+    level = Column(Integer, nullable=False, default=1, server_default="1")  # courses.LEVELS
+    note = Column(Text)                                      # the change the parent asked for
+    more = Column(Boolean, nullable=False, default=False, server_default=sql_false())  # only new questions for a lesson in use
+    version = Column(Integer, nullable=False, default=0)
+    draft = Column(JSON(none_as_null=True))                  # as the writer made it; the version before, until this one is ready
+    status = Column(String(10), nullable=False)              # queued | working | ready | failed
+    run = Column(Integer, nullable=False, default=0)         # a run that was replaced by a later one may not write
+    step = Column(String(100))
+    error = Column(Text)
+    updated_at = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class LearningCourse(Base):
+    """A subject that is taught in chapters (engine/learning/studio.py)."""
+    __tablename__ = "kls_course"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(60), nullable=False, unique=True)
+    brief = Column(Text)
+    area = Column(String(60))                                # of suggestions.AREAS; none for the parent's own
+    planned_level = Column(Integer, nullable=False, default=0)  # the highest level that has its chapters
+    active = Column(Boolean, nullable=False, default=True)   # the parent can leave a course out
+    wanted_at = Column(DateTime(timezone=True))  # the parent asked for this one next
+    next_try = Column(DateTime(timezone=True))               # after a plan that failed
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class LearningChapter(Base):
+    """One lesson of a course. `skill` is its number, once it is being made."""
+    __tablename__ = "kls_chapter"
+    __table_args__ = (UniqueConstraint("course_id", "level", "position", name="uq_kls_chapter_place"),)
+
+    id = Column(Integer, primary_key=True)
+    course_id = Column(Integer, ForeignKey("kls_course.id"), nullable=False)
+    level = Column(Integer, nullable=False)
+    position = Column(Integer, nullable=False)
+    title = Column(String(60), nullable=False)
+    brief = Column(Text, nullable=False, default="")
+    skill = Column(String(10), unique=True)
+    skipped = Column(Boolean, nullable=False, default=False)  # the parent did not want it
+    tries = Column(Integer, nullable=False, default=0)       # drafts that could not be used
+    next_try = Column(DateTime(timezone=True))
+
+
+class LearningStudio(Base):
+    """The one row that says whether lessons are made without being asked for."""
+    __tablename__ = "kls_studio"
+
+    id = Column(Integer, primary_key=True)
+    on = Column(Boolean, nullable=False, default=False)
+    stock = Column(Integer, nullable=False)                  # lessons to keep waiting for the parent
+    failures = Column(Integer, nullable=False, default=0)    # in a row
+    error = Column(Text)
+    wait_until = Column(DateTime(timezone=True))
+    busy_until = Column(DateTime(timezone=True))             # one step at a time; a dead worker's claim runs out
+
+
+class LearningApproval(Base):
+    __tablename__ = "kls_approval"
+    __table_args__ = (UniqueConstraint("package_code", "role", name="uq_kls_approval_package_role"),)
+
+    id = Column(Integer, primary_key=True)
+    package_code = Column(String(64), ForeignKey("kls_package.code"), nullable=False)
+    role = Column(String(10), nullable=False)  # educator | ai_check | ai_failed | elder | parent
+    name = Column(String(200), nullable=False)
+    qualification = Column(String(300))
+    approved_on = Column(Date, nullable=False)
+    reply = Column(Text)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class LearningChild(Base):
+    __tablename__ = "kls_child"
+
+    id = Column(Integer, primary_key=True)
+    alias = Column(String(20), nullable=False, unique=True)  # a nickname, never a full name
+    age_band = Column(String(10), nullable=False, default="7-9")
+    theme = Column(String(50), nullable=False, default="neutral")
+    status = Column(String(10), nullable=False, default="active")
+    band_confirmed_on = Column(Date, nullable=False)
+    next_code = Column(String(64), ForeignKey("kls_package.code"))  # the parent's pick, until it is opened
+    key_code = Column(String(12))  # which key encrypts this child's backups; the key itself is a file (BAK-2)
+    key_saved_at = Column(DateTime(timezone=True))  # when the parent said the spare copy is stored
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class LearningPairingCode(Base):
+    __tablename__ = "kls_pairing_code"
+
+    id = Column(Integer, primary_key=True)
+    child_id = Column(Integer, ForeignKey("kls_child.id"), nullable=False, index=True)
+    code_hash = Column(String(64), nullable=False, unique=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True))
+
+
+class LearningDevice(Base):
+    __tablename__ = "kls_device"
+
+    id = Column(Integer, primary_key=True)
+    child_id = Column(Integer, ForeignKey("kls_child.id"), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True)
+    created_at = Column(DateTime(timezone=True), default=_now, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True))
+
+
+class LearningShown(Base):
+    """A lesson or question this child has been sent. Never deleted while the child exists."""
+    __tablename__ = "kls_shown"
+    __table_args__ = (
+        UniqueConstraint("child_id", "package_code", name="uq_kls_shown_child_package"),
+        UniqueConstraint("child_id", "family", name="uq_kls_shown_child_family"),  # NULL for lessons
+        UniqueConstraint("id", "child_id", "package_code", name="uq_kls_shown_identity"),  # target of kls_event's key
+    )
+
+    id = Column(Integer, primary_key=True)
+    child_id = Column(Integer, ForeignKey("kls_child.id"), nullable=False)
+    package_code = Column(String(64), ForeignKey("kls_package.code"), nullable=False)
+    family = Column(String(20))
+    option_order = Column(JSON)  # CHECK only: option ids in the order this child sees them
+    shown_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class LearningEvent(Base):
+    """Append-only (DATA-2). Stages are computed from these rows, never stored."""
+    __tablename__ = "kls_event"
+    __table_args__ = (
+        # DATA-1: an event cannot point at another child's activity.
+        ForeignKeyConstraint(["shown_id", "child_id", "package_code"],
+                             ["kls_shown.id", "kls_shown.child_id", "kls_shown.package_code"], name="fk_kls_event_shown"),
+        UniqueConstraint("child_id", "seq", name="uq_kls_event_child_seq"),
+        UniqueConstraint("child_id", "idempotency_key", name="uq_kls_event_child_key"),
+        # SES-5: one answer or skip per question shown, whatever the application code does.
+        Index("uq_kls_event_outcome", "shown_id", unique=True,
+              postgresql_where=text("type IN ('answer', 'skip')"), sqlite_where=text("type IN ('answer', 'skip')")),
+    )
+
+    id = Column(Integer, primary_key=True)
+    child_id = Column(Integer, nullable=False)
+    seq = Column(Integer, nullable=False)
+    type = Column(String(10), nullable=False)  # open | finish | hint | answer | skip
+    shown_id = Column(Integer, nullable=False)
+    package_code = Column(String(64), nullable=False)
+    option_id = Column(String(10))
+    correct = Column(Boolean)
+    assisted = Column(Boolean)
+    idempotency_key = Column(String(64))
+    at = Column(DateTime(timezone=True), nullable=False)

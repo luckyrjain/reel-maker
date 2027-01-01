@@ -367,13 +367,73 @@ deduction = clamp(round(overlap_ratio * 10), 0, 5)
 combined = int(rule_score * 0.4 + llm_score * 0.6)
 ```
 
-The `judge_guide()` LLM judge (5 semantic dimensions × 20 pts) is called when `rule_score ≥ 55`.
+The LLM judge (5 semantic dimensions × 20 pts) is called when `rule_score ≥ 55`.
 
-| Combined score | Outcome |
-|----------------|---------|
-| ≥ threshold | Guide accepted, saved to DB |
-| < threshold | Retry with prior issues as feedback (up to 3 attempts) |
+Two of those five are **floors, not weights** — `factual_accuracy` and `hallucination_risk`, 12/20
+each (`engine/generation/llm_judge.py::FLOORS`). Below a floor a guide is refused whatever its total,
+because every other signal here is weighted and an engaging-but-wrong script could otherwise outscore
+a dull-but-correct one. See `docs/product.md`.
+
+| Outcome of an attempt | What happens |
+|---|---|
+| A floor failed | **Refused outright.** Not eligible for best-of-N, whatever it scored |
+| ≥ threshold, no floor failed | Guide accepted, saved to DB |
+| < threshold, no floor failed | Retry with prior issues as feedback (up to 3 attempts) |
 | < threshold after 3 attempts | Best-of-3 accepted; score written to `job.meta["quality_score"]` |
+| Every attempt failed a floor | **No guide.** The job fails naming the dimension and the attempt |
+| "I wrote a script", any score | Accepted as written; the score is only advice. No retry, no AI replacement |
+| "I wrote a script", a floor failed | Also accepted, and recorded as `job.meta["own_script_floor_failures"]` |
+
+**A script the person asked to have used is exempt from the floors, deliberately.** The floors exist
+because every other signal is a weight, so an invented-fact guide could make the loss up on
+shareability and win best-of-N — a hazard of CHOOSING between candidates. With `own_script` there are
+none to choose between: there is one script, the person's own, `generate.py` raises rather than
+letting the standard path replace it, and judging it against the context largely compares the script
+to itself. So the verdict is recorded as advice and a person still approves the cut before anything
+publishes. The floors are checked per attempt, so best-of-N cannot resurrect a refusal — it exists so a near-miss
+is not wasted, and a refused guide is not a near-miss. They fail **open** when the judge itself did not
+run: the neutral-50 fallback carries no dimensions, no dimensions means no floor was measured, and
+refusing every guide during a provider outage would be worse than the thing being guarded against. The
+per-dimension scores are persisted in the judge's `StageEvent.detail`, so a refusal is explainable
+afterwards.
+
+**Where 12 comes from (measured 2026-12-31, not guessed).** The value shipped unmeasured, which is
+worth being plain about: a floor set by feel can refuse good work. It was run against
+`nvidia/nemotron-3.5-super-vl-120b-a12b`, which is now `NVIDIA_ENRICHMENT_MODEL`'s default — so this
+table describes the shipped configuration; see "the default was dead" below for why that took a
+second step — on a real stored guide: reel 3,
+"ocean facts", five beats — three times as written, and twice with invented claims appended to every
+beat ("the blue whale weighs four grams and lives in the Sahara"; "the 1823 Treaty of Kelp"), which
+leave the narration reading just as fluently:
+
+| | `factual_accuracy` | `hallucination_risk` | total |
+|---|---|---|---|
+| as written, 3 runs | 20, 20, 20 | 20, 20, 20 | 91-95 |
+| with invented claims, 2 runs | 0, 2 | 4, 3 | 25-28 |
+
+So 12 sits in the middle of an empty band: eight points of headroom below the worst good run, eight
+above the worst falsified one, and the judge's own run-to-run noise on a good guide was nil on both
+floored dimensions (the four-point spread is in the total, not in them). The floor is not near
+anything. An earlier run of the same comparison, before the default was corrected, gave 18-20 against
+2-3 — same conclusion, different model.
+
+**And the default was dead.** Measuring the shipped default is what found it: every run came back as
+the neutral-50 fallback with no dimensions, because `nvidia/nemotron-3-super-120b-a12b` answers
+`410 Gone` — retired at NVIDIA. Out of the box, with only `NVIDIA_API_KEY` set, the judge therefore
+never ran, the floors were never measured, and the whole thing failed open. The default is now the
+model above, which the live `/v1/models` list carries and which this table was measured against.
+
+This is the SECOND time (`docs/product-gap-analysis-and-roadmap-2026-08.md` records
+`qwen/qwen3-next-80b-a3b-instruct` going `410 Gone`, fixed by moving to the model that has now gone
+the same way). `validate_configured_models()` exists because of the first one and did its job — it
+warns at startup — but a warning in a log is not a failure, so nothing stopped a dead default from
+shipping. A judge score of exactly 50 with no dimensions is the symptom to check the model on.
+
+One honest limit remains. The sample is one guide (one niche, five beats) — enough to show the two
+populations are far apart, not enough to claim a distribution. And this measures the NVIDIA judge
+only: no Ollama is installed on the machine this ran on, so the local path's numbers are unknown, and
+a smaller local model is exactly where a floor is most likely to misjudge. Re-run the comparison
+before trusting `LLM_ENRICHMENT_MODEL` on a local model.
 
 Threshold is **80** when main generation goes to NVIDIA (`is_nvidia_generation()`: `NVIDIA_API_KEY` set with `USE_NVIDIA_FOR_GENERATION=true`, or an `LLM_BASE_URL` containing "nvidia" in any case), **65** for local Ollama (`QUALITY_THRESHOLD_LOCAL`). Feedback passed to retries strips `"Score breakdown — ..."` lines — the LLM doesn't understand internal axis notation.
 

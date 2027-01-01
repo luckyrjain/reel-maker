@@ -4,7 +4,8 @@ Docs: https://developers.facebook.com/docs/instagram-api/guides/content-publishi
 Instagram's API requires a publicly reachable HTTPS video_url — it fetches the
 file itself rather than accepting an upload body, so this only works when
 settings.public_base_url points at a real public address serving
-GET /api/cuts/{id}/video. Publishing rides on the connected Facebook Page's
+GET /api/cuts/{id}/video. That route needs the operator login, so Instagram gets a
+signed link that expires after an hour (api/auth.py). Publishing rides on the connected Facebook Page's
 access token (credential.token_blob) and the linked Instagram Business Account
 ID (credential.provider_account_id), both set during OAuth (api/oauth.py
 InstagramOAuth.discover_account, api/routers/credentials.py).
@@ -12,6 +13,7 @@ InstagramOAuth.discover_account, api/routers/credentials.py).
 import time
 
 from api import platform_http
+from api.auth import signed_video_path
 from api.config import settings
 from engine.publish.base import Publisher, PublishResult
 
@@ -29,7 +31,7 @@ class InstagramPublisher(Publisher):
             )
         access_token = credential.token_blob
         ig_user_id = credential.provider_account_id
-        video_url = f"{settings.public_base_url.rstrip('/')}/api/cuts/{cut.id}/video"
+        video_url = f"{settings.public_base_url.rstrip('/')}{signed_video_path(cut.id)}"
 
         creation_id = self._create_container(ig_user_id, access_token, video_url, caption or "")
         self._wait_until_ready(creation_id, access_token)

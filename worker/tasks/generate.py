@@ -27,7 +27,7 @@ from engine.generation.llm import (
     unwrap_json_list,
 )
 from engine.generation.metered_llm import enforce_budget, metered_call
-from engine.generation.llm_judge import judge_guide
+from engine.generation.llm_judge import judge
 from engine.generation.niche import clean_niche, is_football_niche, structured_path_niche
 from engine.generation.postprocess import clean_guide
 from engine.generation.prompt import build_messages, build_visuals_messages
@@ -79,22 +79,44 @@ def _combined_score(
     db=None,
     reel_id: int | None = None,
     attempt: int | None = None,
-) -> tuple[int, list[str]]:
-    """Return (combined_score, all_issues). Calls LLM judge when rule score is strong enough."""
+) -> tuple[int, list[str], list[str]]:
+    """Return (combined_score, all_issues, floor_failures).
+
+    Calls the LLM judge when the rule score is strong enough. `floor_failures` is the non-waivable
+    part: every other signal here is a WEIGHT, so a guide that invents facts can make the loss up on
+    shareability. A dimension below its floor (engine/generation/llm_judge.py::FLOORS) means the
+    guide is refused outright, whatever the total — see docs/product.md.
+    """
     if rule < _JUDGE_RULE_MIN:
-        return rule, rule_issues
+        return rule, rule_issues, []     # the judge never ran, so no floor was measured
     enrichment_llm = get_enrichment_provider()
     if db and reel_id:
-        def judge(m):
-            score, reasons = judge_guide(context, guide, m)
-            m.score = score
-            m.detail["reasons"] = reasons
-            return score, reasons
-        llm_score, llm_issues = metered_call(db, reel_id, "judge", enrichment_llm, judge, attempt=attempt)
+        def run_judge(m):
+            judgement = judge(context, guide, m)
+            m.score = judgement.score
+            m.detail["reasons"] = judgement.issues
+            if judgement.dimensions is not None:
+                m.detail["dimensions"] = judgement.dimensions
+            else:
+                # The judge ran and came back with nothing to score: unreachable, or a model the
+                # provider has retired. The floors FAIL OPEN there by design, so the guide is not
+                # refused — but a neutral 50 with no dimensions is otherwise indistinguishable from
+                # a guide the judge measured and liked, and the only symptom is a suspiciously round
+                # score. This is what makes it diagnosable. (The shipped NVIDIA default answered
+                # `410 Gone` for a while precisely like this; see docs/evaluation.md.)
+                m.detail["floors_unmeasured"] = True
+            failures = judgement.floor_failures()
+            if failures:
+                m.detail["floor_failures"] = failures
+            return judgement
+        judgement = metered_call(db, reel_id, "judge", enrichment_llm, run_judge, attempt=attempt)
     else:
-        llm_score, llm_issues = judge_guide(context, guide, enrichment_llm)
-    combined = int(rule * 0.4 + llm_score * 0.6)
-    return combined, rule_issues + llm_issues
+        judgement = judge(context, guide, enrichment_llm)
+    combined = int(rule * 0.4 + judgement.score * 0.6)
+    failures = judgement.floor_failures()
+    # The floor's own reason goes in the issues too: a refusal the operator cannot explain is not
+    # much better than the bad guide it replaced.
+    return combined, rule_issues + judgement.issues + failures, failures
 
 
 
@@ -112,11 +134,11 @@ def _stubs_to_platform_guide(
     beats = []
     for s in stubs:
         vd = visuals.get(s.index, "")
-        if _is_degenerate_visual(vd):
+        if _is_degenerate_visual(vd) and not s.visual:
             vd = _fallback_visual(s, niche)
         # If this beat has a known player, ensure their name leads the visual direction.
         # The evaluator and asset sourcer both rely on finding the name in visual_direction.
-        if s.player and vd:
+        if s.player and vd and not s.visual:
             name_parts = s.player.lower().split()
             if not any(p in vd.lower() for p in name_parts):
                 words = (s.player + " " + vd).split()
@@ -227,8 +249,10 @@ def _fallback_caption_hashtags(reel_niche: str | None) -> tuple[str, list[str]]:
 
 
 def _generate_from_structured_script(
-    reel, cuts, llm, db, target_lengths: dict, stubs: list[BeatStub], context: str
+    reel, cuts, llm, db, target_lengths: dict, stubs: list[BeatStub], context: str,
+    own_script: bool = False,
 ) -> MasterGuide:
+    """`own_script`: the person said "I wrote a script", so no sentence or beat is added to it."""
     enrichment_llm = get_enrichment_provider()
     niche = structured_path_niche(reel.niche)
 
@@ -238,10 +262,11 @@ def _generate_from_structured_script(
         m.detail["shallow_beats"] = shallow_before
         m.detail["enriched_beats"] = shallow_before - sum(1 for s in stubs if _is_shallow_beat(s, niche))
 
-    metered_call(db, reel.id, "enrich", enrichment_llm, enrich)
+    if not own_script:
+        metered_call(db, reel.id, "enrich", enrichment_llm, enrich)
 
     conflict_visual: dict[int, str] = {}
-    if not _has_conflict_beat(stubs):
+    if not own_script and not _has_conflict_beat(stubs):
         result = metered_call(db, reel.id, "enrich_conflict", enrichment_llm,
                               lambda m: _make_conflict_stub(context, m, index=len(stubs) - 1))
         if result:
@@ -297,6 +322,9 @@ def _generate_from_structured_script(
     for idx, cv in conflict_visual.items():
         if not visuals.get(idx):
             visuals[idx] = cv
+
+    # What the script itself says to show ("[Visual: …]") comes before any suggestion.
+    visuals.update({s.index: s.visual for s in stubs if s.visual})
 
     caption, hashtags = metered_call(
         db, reel.id, "caption_hashtags", enrichment_llm,
@@ -444,6 +472,7 @@ class _GenerationContext:
     axis_multipliers: dict[str, float] | None
     quality_threshold: int
     llm: Any
+    own_script: bool = False   # "I wrote a script": use the person's words, add nothing, never replace them
 
 
 class GuideResult(NamedTuple):
@@ -470,19 +499,37 @@ def _try_structured_path(ctx: _GenerationContext, stubs: list[BeatStub]) -> Guid
     try:
         guide = _generate_from_structured_script(
             ctx.reel, ctx.cuts, ctx.llm, ctx.db, ctx.target_lengths, stubs,
-            context=ctx.effective_context,
+            context=ctx.effective_context, own_script=ctx.own_script,
         )
-        clean_guide(guide, ctx.voiceover_mode)
+        clean_guide(guide, ctx.voiceover_mode, ctx.own_script)
         rule_s, rule_i = score_guide(ctx.effective_context, guide, ctx.max_target, ctx.axis_multipliers)
-        score, issues = _combined_score(
+        score, issues, floor_failures = _combined_score(
             rule_s, rule_i, guide, ctx.effective_context,
             db=ctx.db, reel_id=ctx.reel.id, attempt=1,
         )
         # Record path only after structured path succeeds
         ctx.job.meta = {**(ctx.job.meta or {}), "path": "structured", "stub_count": len(stubs) if stubs else 0}
         ctx.db.commit()
-        # Fall through to standard path if quality is too low
-        if score < ctx.quality_threshold:
+        # A non-waivable floor failed: a guide that invents facts is not improved by having scored
+        # well elsewhere, so fall through to the standard path and let it write a different one.
+        #
+        # NOT for a script the person asked to have used. The floors exist because every other
+        # signal is a WEIGHT, so an invented-fact guide could make the loss up on shareability and
+        # win best-of-N — that is a hazard of CHOOSING between candidates, and here there are none
+        # to choose between: there is one script, the person's own, and `own_script` further up this
+        # function raises rather than letting the standard path replace it. Judging it against the
+        # context also compares the script largely to itself. So the verdict is recorded as advice
+        # (`own_script_floor_failures`, and it is already in `issues`) and a person still approves
+        # the cut before anything publishes.
+        if floor_failures and not ctx.own_script:
+            ctx.job.meta = {**(ctx.job.meta or {}), "structured_score": score,
+                            "structured_fallback": True, "structured_floor_failures": floor_failures}
+            return GuideResult(None, score, issues, None)
+        if floor_failures:
+            ctx.job.meta = {**(ctx.job.meta or {}), "own_script_floor_failures": floor_failures}
+        # Fall through to the standard path if quality is too low, but never for a script that the
+        # person asked to have used: for that one the score is only advice.
+        if score < ctx.quality_threshold and not ctx.own_script:
             ctx.job.meta = {**(ctx.job.meta or {}), "structured_score": score, "structured_fallback": True}
             return GuideResult(None, score, issues, None)
         return GuideResult(guide, score, issues, None)
@@ -512,6 +559,8 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
     feedback: list[str] = list(ctx.active_notes)
     best_guide: MasterGuide | None = None
     best_score = 0
+    best_was_judged = True
+    all_floor_failures: list[tuple[int, list[str]]] = []
     last_exc: Exception | None = None
     last_score = 0
     last_issues: list[str] = []
@@ -556,27 +605,61 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
         metered_call(ctx.db, ctx.reel.id, "enrich", get_enrichment_provider(), enrich, attempt=attempt + 1)
 
         rule_s, rule_i = score_guide(ctx.effective_context, candidate, ctx.max_target, ctx.axis_multipliers)
-        last_score, last_issues = _combined_score(
+        last_score, last_issues, floor_failures = _combined_score(
             rule_s, rule_i, candidate, ctx.effective_context,
             db=ctx.db, reel_id=ctx.reel.id, attempt=attempt + 1,
         )
+        if floor_failures:
+            all_floor_failures.append((attempt + 1, floor_failures))
+        # An empty `floor_failures` means one of two different things: measured and clean, or never
+        # measured, because `_combined_score` returns early below `_JUDGE_RULE_MIN` and the judge is
+        # the only thing that scores the floored dimensions. Carried separately so an unjudged
+        # candidate cannot read as a clean one.
+        #
+        # This covers the rule-score case only. A judge that RAN and failed (outage, retired model)
+        # also yields no dimensions, and `_combined_score` cannot say so without a fourth return
+        # value that 25 test sites unpack — so that case is recorded on the judge's own StageEvent
+        # (`detail["floors_unmeasured"]`) instead of here. Widening the return is the better fix and
+        # is a follow-up, not a thing to fake with a string.
+        judged = rule_s >= _JUDGE_RULE_MIN
 
-        if last_score >= ctx.quality_threshold:
+        if last_score >= ctx.quality_threshold and not floor_failures:
             guide = candidate
             break
 
-        # Track best-of-N so we can accept it if all retries fail
-        if last_score > best_score:
+        # Track best-of-N so we can accept it if all retries fail. A candidate that failed a floor
+        # is NOT a candidate: best-of-N exists to avoid wasting a near-miss, not to resurrect a
+        # guide that was refused. Three attempts that all fail a floor must produce no guide.
+        if last_score > best_score and not floor_failures:
             best_score = last_score
             best_guide = candidate
+            best_was_judged = judged
 
         feedback = ctx.active_notes + [i for i in last_issues if not i.startswith("Score breakdown")]
         last_exc = None
 
-    # Accept best-of-N rather than failing when nothing clears the threshold
+    # Accept best-of-N rather than failing when nothing clears the threshold.
     if guide is None and best_guide is not None:
         guide = best_guide
         last_score = best_score
+        if not best_was_judged:
+            # Accepted WITHOUT the floors ever being measured: every attempt scored below
+            # `_JUDGE_RULE_MIN`, so the judge was never asked and the floored dimensions were never
+            # checked. Deliberately not a refusal — a weak guide is editable and a person approves
+            # every cut before anything publishes — but it must not be recorded as having passed.
+            ctx.job.meta = {**(ctx.job.meta or {}), "floors_unmeasured": True}
+
+    # Every attempt refused by a floor: fail with the reason, rather than shipping the least-bad of
+    # three guides that were each refused. This is the one failure mode best-of-N must not paper
+    # over — see docs/product.md ("Factual accuracy and groundedness are floors, not weights").
+    if guide is None and all_floor_failures:
+        detail = "; ".join(
+            f"attempt {n}: {', '.join(reasons)}" for n, reasons in all_floor_failures
+        )
+        raise ValueError(
+            f"No attempt met the non-waivable quality floors after {len(all_floor_failures)} "
+            f"attempt(s) — {detail}. Edit the context so the claims are traceable to it, and retry."
+        )
 
     # Owned by the STANDARD path only, matching the original inline nesting exactly (it
     # sat inside `if guide is None:`, never reached on a direct structured-path success) --
@@ -682,17 +765,24 @@ def generate_guide(self, db, job, reel):
     llm = get_llm_provider()
     quality_threshold = QUALITY_THRESHOLD if is_nvidia_generation() else QUALITY_THRESHOLD_LOCAL
 
+    forced_path = (job.meta or {}).get("generation_path", "auto")
+    own_script = forced_path == "structured"   # "I wrote a script"
+
     ctx = _GenerationContext(
         db=db, job=job, reel=reel, cuts=cuts, platforms=platforms,
         target_lengths=target_lengths, max_target=max_target, voiceover_mode=voiceover_mode,
         effective_context=effective_context, active_notes=active_notes,
         axis_multipliers=settings.evaluator_axis_weight_multipliers or None,
-        quality_threshold=quality_threshold, llm=llm,
+        quality_threshold=quality_threshold, llm=llm, own_script=own_script,
     )
 
     # ── Structured-script fast path ──────────────────────────────────────
-    forced_path = (job.meta or {}).get("generation_path", "auto")
-    stubs = script_parser.parse(effective_context)
+    if own_script:
+        stubs = script_parser.parse(reel.context, own_script=True)
+        if stubs is None:
+            raise ValueError("Your script is too short for a reel: write at least three sentences.")
+    else:
+        stubs = script_parser.parse(effective_context)
     # resolve_generation_path() (shared with the pre-generation cost
     # estimate, which has no stubs to check) decides via is_structured()
     # alone. is_structured() is a cheaper header-count check that parse()
@@ -710,6 +800,8 @@ def generate_guide(self, db, job, reel):
     result = _try_structured_path(ctx, stubs) if use_structured else GuideResult(None, 0, [], None)
 
     # ── Standard LLM path (unstructured context or fallback) ─────────────
+    if result.guide is None and own_script:
+        raise result.exc or ValueError("Your script could not be turned into a reel.")
     if result.guide is None:
         result = _run_standard_path_attempts(ctx, stubs)
 

@@ -37,8 +37,8 @@ git clone <repo-url> reel-maker
 cd reel-maker
 
 python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"     # [dev] adds pytest
-.venv/bin/pip install edge-tts        # voiceover — see TTS note below
+.venv/bin/pip install -c constraints.txt -e ".[dev]"     # [dev] adds pytest
+.venv/bin/pip install -c constraints.txt edge-tts        # voiceover — see TTS note below
 ```
 
 ### 2. Configure environment
@@ -50,16 +50,17 @@ cp .env.example .env
 Open `.env` and fill in at minimum:
 
 ```env
+APP_PASSWORD=                  # required, 16+ characters; the app refuses every request without it
 PEXELS_API_KEY=your_key_here
 NVIDIA_API_KEY=your_key_here   # optional; falls back to local Ollama when blank
 ```
 
-Everything else has working defaults for local dev. See [Publishing setup](#publishing-setup) below before you try to connect YouTube/Instagram.
+Generate `APP_PASSWORD` with `python -c "import secrets; print(secrets.token_urlsafe(24))"`. The browser asks for it once; any username works. Everything else has working defaults for local dev. See [Publishing setup](#publishing-setup) below before you try to connect YouTube/Instagram.
 
 ### 3. Start infrastructure
 
 ```bash
-docker compose up -d       # starts Postgres on :5432 and Redis on :6379
+docker compose up -d postgres redis   # Postgres on :5432 and Redis on :6379 (this machine only)
 ```
 
 ### 4. Run database migrations
@@ -80,8 +81,8 @@ A smaller model works if VRAM is tight — change `LLM_MODEL` in `.env`. The 3.2
 
 ## Running the app
 
-Tasks are routed to two named queues, so a worker started without `-Q` consumes
-**nothing**. Open **four terminal tabs** from the project root (five with local Ollama):
+Tasks are routed to three named queues, so a worker started without `-Q` consumes
+**nothing**. Open **four terminal tabs** (API, two workers, beat) from the project root (one more each for local Ollama and the learning app):
 
 **Tab 1 — API server**
 ```bash
@@ -103,7 +104,12 @@ Tasks are routed to two named queues, so a worker started without `-Q` consumes
 .venv/bin/celery -A worker.celery_app beat -l info
 ```
 
-**Tab 5 — LLM** (skip if using NVIDIA NIM)
+**Tab 5 — Lesson worker** (only for the kids learning app)
+```bash
+.venv/bin/celery -A worker.celery_app worker -Q learning -c 2 -l info
+```
+
+**Tab 6 — LLM** (skip if using NVIDIA NIM)
 ```bash
 ollama serve
 ```
@@ -112,9 +118,9 @@ Open `http://localhost:8000` in your browser.
 
 ### Alternative: everything in Docker
 
-`docker-compose.yml` also defines `api`, `worker-generation`, `worker-rendering`,
+`docker-compose.yml` also defines `api`, `worker-generation`, `worker-learning`, `worker-rendering`,
 and `beat` services (in addition to `postgres`/`redis`) — one image
-(`Dockerfile`), built once, run four ways via `command:` overrides. This is a
+(`Dockerfile`), built once, run five ways via `command:` overrides. This is a
 real deploy path, not just the dev database:
 
 ```bash
@@ -127,10 +133,22 @@ docker compose run --rm api alembic upgrade head   # once, before first `up` —
 docker compose up -d
 ```
 
+The containers start again by themselves after a restart. Use a current Docker (28 or later): older ones can let
+other computers in the same network reach ports that are meant for this computer only.
+
 `http://localhost:8000` as above. `ollama serve` still runs on the host (skip
 entirely if using NVIDIA NIM) — it isn't containerized here, since most local
 setups already run it that way. The image installs `edge-tts` for you, so
 voiceover works out of the box in Docker without a separate install step.
+
+---
+
+## Kids learning app
+
+The same installation can make short lessons for a child of 7 to 9: a video, questions and a paper activity on a topic you
+choose or from a list. An AI writes and checks them, a parent approves each one, and the child uses them on a tablet through a
+separate app that has no way to the internet. Start with [the family trial, step by step](docs/learning-trial.md). The rules
+are in [the build spec](docs/specs/2026-12-learning-p0-build-spec.md).
 
 ---
 
@@ -142,11 +160,11 @@ voiceover works out of the box in Docker without a separate install step.
 2. Set a **niche** (e.g. `personal finance`).
 3. Choose **platforms** — YouTube Shorts and Instagram Reels are checked by default; TikTok is selectable too, but publishing isn't implemented for it (render/review only — see [Publishing](#publishing) below).
 4. Choose **voiceover mode**: `Voiceover` (AI voice), `Music only`, or `Silent`.
-5. Pick a **voice** (voiceover mode only) from a curated list of edge-tts neural voices (British/American/Australian/Irish/Indian, male/female) — or leave it on `Default` (`en-GB-RyanNeural`). This only applies when `TTS_PROVIDER=edge`; Kokoro always uses its own default voice.
+5. Pick a **voice** (voiceover mode only) from a curated list of edge-tts neural voices (British/American/Australian/Irish/Indian, male/female) — or leave it on `Default` (`EDGE_VOICE` in `.env`, else `en-GB-RyanNeural`). This only applies when `TTS_PROVIDER=edge`; Kokoro always uses its own default voice.
 6. Pick a **text color** for on-screen captions from a curated list (white/yellow/cyan/red/orange/black) — or leave it on `Default` (white).
 7. Choose a **target length**: 30s, 45s, 60s, 75s, or 90s.
-8. Choose a **generation path**: `Auto-detect`, `I wrote a script` (fast structured path, ~90 s), or `Generate from topic` (full LLM, 2–5 min).
-9. Click **Generate guide**.
+8. Choose **how the script is written**: `Decide for me`, `I wrote the script: use my words` (your words are used exactly as you wrote them, about 90 s; `[Visual: …]` lines say what to show and are not spoken), or `Write the script for me` (the full LLM path, 2–5 min).
+9. Click **Write the script**.
 
 The input is first scored for engagement potential (0–100) and enriched by an LLM if it scores below 60 — skipped automatically when you supply a structured script, since enrichment would drift off topic.
 
@@ -166,16 +184,17 @@ Click **Render** on any cut. The worker will:
 1. Source visuals per beat through a fallback chain: Wikipedia player/subject photos (when a full name is named in the visual direction) → Pexels stock footage → HuggingFace-generated video → HuggingFace-generated image → a black frame as a last resort (see [AI-generated asset fallback](#ai-generated-asset-fallback-huggingface) below)
 2. Synthesize voiceover (requires optional TTS install — see below)
 3. Mix in background music from your local library, if configured (see [Background music](#background-music-local-library))
-4. Composite clips, text overlays, and audio with MoviePy; a beat naming two people (two resolved photos) renders as a side-by-side 2-up collage instead of cycling sequentially
-5. Export a 1080×1920 MP4 at 30 fps, plus a `.srt` caption file (see [Captions](#captions--subtitles))
+4. Change the footage every 2 to 4 seconds, with up to six different clips for one beat
+5. Composite clips, text overlays, and audio with MoviePy; a beat naming two people (two resolved photos) renders as a side-by-side 2-up collage instead of cycling sequentially
+6. Export a 1080×1920 MP4 at 30 fps, plus a `.srt` caption file (see [Captions](#captions--subtitles))
 
-A progress bar polls every 3 seconds. When rendering completes, an inline video player appears, with **Download MP4** and (when captions were produced) **Download captions (.srt)** links underneath. If any beat found no real footage/photo anywhere in the fallback chain, a warning banner lists which beats rendered as a black frame.
+A progress bar polls every 3 seconds. When rendering completes, the whole cut card is replaced with its editable form — caption, hashtags, the beat table, the hook-variant buttons and the thumbnail picker — around an inline video player, with **Download MP4** and (when captions were produced) **Download captions (.srt)** links underneath. If any beat found no real footage/photo anywhere in the fallback chain, a warning banner lists which beats played as a black screen and tells you to rewrite that scene's visual direction.
 
 The render also samples 4 thumbnail candidate frames and, if the guide cleared the quality gate, generates 3 alternate hook-line variants — both pickable from the `in_review` card (see below).
 
 ### Re-render
 
-Renders can be triggered again from the `in_review` state — click **Re-render** below the video player. This re-sources footage (reusing any beat whose `visual_direction` hasn't changed) and re-runs the full compositing pipeline. A re-render replaces the thumbnail candidates and any picked hook variant's effect wholesale, same as the video file itself.
+Renders can be triggered again from `in_review` (click **Re-render** below the video player) or after a failure. This re-sources footage (reusing any beat whose `visual_direction` hasn't changed) and re-runs the full compositing pipeline. A re-render replaces the thumbnail candidates and any picked hook variant's effect wholesale, same as the video file itself.
 
 ### Pick a thumbnail or hook variant
 
@@ -187,17 +206,19 @@ Both actions are gated to `in_review` — they're not available once a cut is ap
 
 ### Edit and approve
 
-While `in_review`, the caption, hashtags, and every beat field (duration, voiceover script, visual direction, on-screen text) are editable inline. Click **Save changes** to persist an edit, then **Approve ✓** when the cut is ready to render into a final video (or publish, if it's already rendered how you want).
+Before the first render, while `in_review`, or after a failure, the caption, hashtags, and every beat field (duration, voiceover script, visual direction, on-screen text) are editable inline. Click **Save changes** to persist an edit, then **Approve** when the cut is ready to render into a final video (or publish, if it's already rendered how you want). Approve asks for confirmation, since an approved cut is not editable — but it is reversible: **Back to review** returns it to `in_review`, up until something has actually been posted.
+
+Each platform gets its own copy of the script, so an edit here applies to this version only. **Copy to the others** writes this version's script, caption and hashtags onto the reel's other versions, skipping any that are already approved or published.
 
 ### Publishing
 
-Once a cut is `approved`, click **Publish**. The worker will:
+Once a cut is `approved`, click **Publish** (it asks for confirmation — this app cannot take a post down again). The worker will:
 1. Enforce the `safe_to_publish` gate — any bound asset (typically a Wikipedia photo without a clear license) blocks the publish with an actionable error instead of risking a copyright issue.
 2. Check that the rendered video still matches the cut's current pinned assets and current guide content (a guide edit or re-pin followed by a failed re-render is caught here rather than silently shipping a stale video).
 3. Upload via the platform's publisher (YouTube Data API resumable upload, or Instagram Graph API container create/poll/publish) using a caption built from the saved caption plus a Wikipedia attribution block, if any assets need it.
 4. Commit the platform's post ID the moment the upload succeeds — a retried publish on an already-posted cut finalizes without re-uploading.
 
-A cut that fails to publish lands in `failed` with the real error shown on the card; "Retry publish" tries again without re-rendering (unless the video is now stale relative to the guide, in which case you're asked to re-render first). **TikTok publishing is not implemented on purpose** — `TikTokPublisher.publish()` raises an explicit error; TikTok cuts can be rendered and reviewed but must be uploaded to the platform manually. Once published, the cut card shows views/likes/comments, refreshed automatically every 6 hours (`pull_publish_metrics`) once the platform allows it; before the first pull it shows "checked every 6h".
+A reel whose generation failed shows the error and a **Write the script again** button, which re-runs enrichment and generation with the same settings rather than making you re-paste the context. A cut that fails to publish lands in `failed` with the real error shown on the card; "Retry publish" tries again without re-rendering (unless the video is now stale relative to the guide, in which case you're asked to re-render first). **TikTok publishing is not implemented on purpose** — `TikTokPublisher.publish()` raises an explicit error; TikTok cuts can be rendered and reviewed but must be uploaded to the platform manually. Once published, the cut card shows views/likes/comments, refreshed automatically every 6 hours (`pull_publish_metrics`) once the platform allows it; before the first pull it shows "checked every 6h".
 
 #### Publishing setup
 
@@ -205,8 +226,8 @@ Publishing to YouTube or Instagram needs OAuth app credentials, connected from *
 
 1. **YouTube** — register an app at [console.cloud.google.com](https://console.cloud.google.com), enable the YouTube Data API v3, and add `{PUBLIC_BASE_URL}/api/credentials/youtube/callback` as an authorized redirect URI. Set `YOUTUBE_OAUTH_CLIENT_ID` / `YOUTUBE_OAUTH_CLIENT_SECRET` in `.env`.
 2. **Instagram** — register an app at [developers.facebook.com](https://developers.facebook.com). You need a Facebook Page linked to an Instagram Business/Creator account. Add `{PUBLIC_BASE_URL}/api/credentials/instagram/callback` as a valid OAuth redirect URI. Set `META_OAUTH_APP_ID` / `META_OAUTH_APP_SECRET` in `.env`.
-3. **`PUBLIC_BASE_URL`** must be a real, publicly reachable **HTTPS** URL, not `localhost` — it's used both to build the OAuth redirect URI above and, for Instagram specifically, as the base of the video URL Instagram's Graph API fetches directly from your server (Instagram does not accept an uploaded video body the way YouTube does). For local development, tunnel your server with something like `ngrok http 8000` and set `PUBLIC_BASE_URL` to the generated HTTPS URL.
-4. Click **Connect** next to each provider on the Connected accounts page to run the OAuth flow; **Disconnect** removes the stored credential. A connected card shows the account label and token expiry when known.
+3. **`PUBLIC_BASE_URL`** must be a real, publicly reachable **HTTPS** URL, not `localhost` — it's used both to build the OAuth redirect URI above and, for Instagram specifically, as the base of the video URL Instagram's Graph API fetches directly from your server (Instagram does not accept an uploaded video body the way YouTube does). For local development, tunnel your server with something like `ngrok http 8000` and set `PUBLIC_BASE_URL` to the generated HTTPS URL. A tunnel makes the login page reachable by anyone, so close it when you are not publishing. Only two things work through it without the login: the OAuth callback, and a signed video link that expires after an hour.
+4. Click **Connect** next to each provider on the Connected accounts page to run the OAuth flow; **Disconnect** removes the stored credential (it asks first — reconnecting needs the whole sign-in flow again). A connected card shows the account label and token expiry when known.
 5. Credentials are encrypted at rest with `CREDENTIALS_KEY` (a Fernet key) — see the config reference below. Without it, tokens are stored as plaintext with a warning (fine for local dev, not for anything shared).
 
 ### Insights
@@ -219,7 +240,7 @@ The **Insights** page (linked in the top nav, `/api/insights`) has three section
 
 ### Reel list and pipeline panel
 
-`GET /api/reels` lists every reel with status, per-cut platform badges, latest quality score, and max views. Clicking into a reel (`GET /api/reels/{id}`) shows a pipeline cost/latency/quality panel sourced from `StageEvent` rows (one per LLM stage, however many calls it made, plus each render's composite stage and every asset-generation call and publish-adjacent call this reel has made), followed by each cut's card.
+`GET /api/reels` lists every reel with status, per-cut platform badges, latest quality score, and max views, filterable by status (`?status=failed`) so a reel that needs attention is findable without reading the whole list. Clicking into a reel (`GET /api/reels/{id}`) shows a pipeline cost/latency/quality panel sourced from `StageEvent` rows (one per LLM stage, however many calls it made, plus each render's composite stage and every asset-generation call and publish-adjacent call this reel has made), followed by each cut's card.
 
 ---
 
@@ -239,6 +260,8 @@ at an adjusted speaking rate (clamped ±25%) when a beat's measured duration dri
 from its target.
 
 Per-reel voice selection (the **Voice** dropdown on the create-reel form) only applies to the `edge` provider — its curated voice IDs (e.g. `en-US-JennyNeural`) are a different namespace than Kokoro's (e.g. `af_heart`), so a chosen edge voice is never forwarded to Kokoro.
+
+On-screen captions show every spoken word, each piece on its own word times from edge-tts. If you write your own on-screen lines for a beat, those are shown instead.
 
 **Kokoro** (`TTS_PROVIDER=kokoro`) is an alternative local neural TTS with higher quality, but
 requires **Python < 3.13**:
@@ -314,8 +337,8 @@ All values are read from `.env` (or environment variables). Defaults below are t
 | `LLM_ENRICHMENT_MODEL` | `qwen3:14b` | Local model for enrichment + quality judge |
 | `NVIDIA_API_KEY` | *(empty)* | When set, enrichment + judge calls route to NVIDIA NIM instead of local Ollama |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | NVIDIA NIM API base URL |
-| `NVIDIA_ENRICHMENT_MODEL` | `nvidia/nemotron-3-super-120b-a12b` | Hosted enrichment/judge model |
-| `NVIDIA_GENERATION_MODEL` | `nvidia/nemotron-3-super-120b-a12b` | Hosted generation model |
+| `NVIDIA_ENRICHMENT_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Hosted enrichment/judge model |
+| `NVIDIA_GENERATION_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Hosted generation model |
 | `USE_NVIDIA_FOR_GENERATION` | `false` | Route main guide generation to NVIDIA NIM too (higher measured quality, 81/100 vs 50/100) |
 | `TTS_PROVIDER` | `edge` | `edge` (needs `edge-tts`), `kokoro` (Python < 3.13), or `silent` |
 | `ASSET_STORE_DIR` | `./data/assets` | Where footage clips, photos, and TTS cache are stored |
@@ -332,6 +355,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 | `NVIDIA_PRICE_PER_1M_INPUT_TOKENS` | `0.0` | USD per 1M input tokens for NVIDIA NIM cost tracking — set from your real billing plan |
 | `NVIDIA_PRICE_PER_1M_OUTPUT_TOKENS` | `0.0` | USD per 1M output tokens for NVIDIA NIM cost tracking |
 | `CREDENTIALS_KEY` | *(empty)* | Fernet key encrypting `credentials.token_blob`/`refresh_token_blob`; plaintext with a warning when blank |
+| `APP_PASSWORD` | _(blank)_ | **Required.** Login for the whole web app, 16+ characters. API and workers must share it |
 | `PUBLIC_BASE_URL` | `http://localhost:8000` | Publicly reachable HTTPS URL for this server — builds the OAuth redirect URI and, for Instagram, the video URL it fetches. Required for real OAuth/Instagram publishing — see Publishing setup above |
 | `YOUTUBE_OAUTH_CLIENT_ID` | *(empty)* | YouTube Data API OAuth client ID |
 | `YOUTUBE_OAUTH_CLIENT_SECRET` | *(empty)* | YouTube Data API OAuth client secret |
@@ -344,7 +368,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (5033 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (6066 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)
@@ -358,4 +382,4 @@ All values are read from `.env` (or environment variables). Defaults below are t
 .venv/bin/alembic upgrade head
 ```
 
-See [`docs/architecture.md`](docs/architecture.md) for a full technical deep-dive, [`docs/api.md`](docs/api.md) for every HTTP endpoint, [`docs/data-model.md`](docs/data-model.md) for the full schema and state machines, and [`docs/roadmap.md`](docs/roadmap.md) for what's shipped vs. not yet wired in.
+See [`docs/architecture.md`](docs/architecture.md) for a full technical deep-dive, [`docs/api.md`](docs/api.md) for every HTTP endpoint, [`docs/data-model.md`](docs/data-model.md) for the full schema and state machines, [`docs/roadmap.md`](docs/roadmap.md) for what's shipped, and [`docs/backlog.md`](docs/backlog.md) for what is known and not fixed.

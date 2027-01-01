@@ -464,7 +464,8 @@ def _publish_setup(factory):
     db.add(reel)
     db.flush()
     cut = models.Cut(reel_id=reel.id, platform=models.CutPlatform.youtube_shorts,
-                     status=models.CutStatus.publishing, video_path="/v.mp4", caption="cap")
+                     status=models.CutStatus.publishing, video_path="/v.mp4", caption="cap",
+                     approved_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
     db.add(cut)
     db.flush()
     db.add(models.Credential(provider="youtube", token_blob="tok"))
@@ -565,14 +566,19 @@ def client():
     fastapi_app.dependency_overrides.clear()
 
 
-def _make_cut(session_factory, status, video_path="/data/videos/1/youtube_shorts.mp4"):
+def _make_cut(session_factory, status, video_path="/data/videos/1/youtube_shorts.mp4",
+              approved=True):
+    """`approved=True` by default: these tests are about publish retries, which only exist for a cut
+    that was approved. A failed RE-RENDER reaching the same status is the case approved=False
+    models, and tests/test_cuts_publish_router.py covers it."""
     db = session_factory()
     try:
         reel = models.Reel(context="x", status=models.ReelStatus.guide_ready)
         db.add(reel)
         db.flush()
         cut = models.Cut(reel_id=reel.id, platform=models.CutPlatform.youtube_shorts,
-                         status=status, video_path=video_path)
+                         status=status, video_path=video_path,
+                         approved_at=datetime(2026, 1, 1, tzinfo=timezone.utc) if approved else None)
         db.add(cut)
         db.commit()
         return cut.id
@@ -612,7 +618,7 @@ def test_failed_unposted_cut_has_both_buttons(client):
     html = client.get(f"/api/reels/{reel_id}").text
     assert f'hx-post="/api/cuts/{cut_id}/render"' in html
     assert f'hx-post="/api/cuts/{cut_id}/publish"' in html
-    assert "ships the last successfully" in html
+    assert "sends the last video that" in html
 
 
 @pytest.mark.parametrize("minutes, reaped", [(239.5, False), (240.5, True)])

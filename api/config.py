@@ -1,7 +1,14 @@
+import re
+
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
+    # Login for the whole web app (api/auth.py). Blank or under 16 characters means every
+    # request is refused — there is no unauthenticated mode.
+    app_password: str = ""
+
     # Explicit +psycopg2 driver — the project depends on psycopg2-binary specifically,
     # not psycopg (v3). A bare "postgresql://" scheme leaves SQLAlchemy to pick a
     # default dialect, and newer SQLAlchemy releases default that to psycopg (v3) if
@@ -21,16 +28,31 @@ class Settings(BaseSettings):
     # Get a key at build.nvidia.com. Leave blank to use local Ollama.
     nvidia_api_key: str = ""
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
-    nvidia_enrichment_model: str = "nvidia/nemotron-3-super-120b-a12b"
+    nvidia_enrichment_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     # Set to route main guide generation through NVIDIA NIM instead of local Ollama.
     # Recommended: same model as enrichment, or a capable alternative.
-    nvidia_generation_model: str = "nvidia/nemotron-3-super-120b-a12b"
+    nvidia_generation_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     use_nvidia_for_generation: bool = False
 
     # "edge" (edge-tts, default) | "kokoro" (Python <3.13) | "silent" (no audio)
     tts_provider: str = "edge"
+    # The voice of reels that did not choose one; a name from engine/render/tts.py::CURATED_EDGE_VOICES.
+    edge_voice: str = ""
     asset_store_dir: str = "./data/assets"
     video_store_dir: str = "./data/videos"
+    # Pictures and audio of learning packages, named by SHA-256 (engine/learning/packages.py).
+    learning_media_dir: str = "./data/learning"
+    # Daily backups, and the key of each child's part of them (engine/learning/backup.py). Two
+    # separate folders: whoever copies the backups must not get the keys with them.
+    learning_backup_dir: str = "./data/learning-backups"
+    learning_keys_dir: str = "./data/learning-keys"
+    # Where the lesson-video fonts live. The Dockerfile and CI install them here; point it elsewhere
+    # on a machine whose fonts are somewhere else (see engine/learning/lesson_video.py).
+    learning_fonts_dir: str = "/usr/share/fonts/truetype"
+    # The only host name the child app answers to (api/child_app.py), e.g. "my-computer.local".
+    learning_child_host: str = "localhost"
+    # Decides when a new learning day starts.
+    household_timezone: str = "Asia/Kolkata"
 
     pexels_api_key: str = ""
     # Reserved for a future Pixabay source — Pixabay's public REST API has only
@@ -106,6 +128,16 @@ class Settings(BaseSettings):
     # field — pydantic-settings parses it from its env var as JSON, e.g.
     # EVALUATOR_AXIS_WEIGHT_MULTIPLIERS='{"insight": 0.5}'.
     evaluator_axis_weight_multipliers: dict[str, float] = {}
+
+    # Set by docker-compose.yml: inside a container "localhost" is the container, and the computer has this name. So an
+    # Ollama that runs on the computer is found with the same .env as without Docker.
+    computer_from_container: str = ""
+
+    @model_validator(mode="after")
+    def _ollama_on_this_computer(self):
+        if self.computer_from_container:
+            self.llm_base_url = re.sub(r"^(https?://)(?:localhost|127\.0\.0\.1)(?=[:/]|$)", rf"\g<1>{self.computer_from_container}", self.llm_base_url)
+        return self
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 

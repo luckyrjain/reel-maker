@@ -1,0 +1,104 @@
+/* The child's whole design system. No JavaScript anywhere in this app, and nothing is loaded from
+   outside it, so every state below has to be reachable with CSS alone. */
+:root {
+    --paper: #fbf8f1; --card: #fff; --edge: #d9d2c3;
+    --ink: #1f2933; --ink-2: #52606d; --ink-3: #44546a;
+    --go: #0b5394; --go-soft: #e6f0fa;          /* blue means forward, and only forward */
+    --right: #1b7f3b; --right-soft: #eefaf0;
+    --try: #0b5394; --try-soft: #eef4fb;         /* a wrong answer is blue, never red */
+    --alarm: #b42318; --alarm-soft: #fdecea;
+    --hint: #8a6d00; --hint-soft: #fff8e1;
+    --focus: #d9480f;
+    --tap: 52px; --tap-row: 60px;
+    --radius: 12px; --radius-sm: 10px; --radius-card: 14px;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1.25rem/1.5 system-ui, sans-serif; }
+main { max-width: 720px; margin: 0 auto; padding: 24px 20px 32px; }
+h1 { font-size: 1.9rem; line-height: 1.25; margin: 0 0 16px; }
+h1.scene { font-size: 1.6rem; }
+h2 { font-size: 1.4rem; margin: 0 0 12px; }
+h3 { font-size: 1.25rem; margin: 0 0 12px; }
+a { color: var(--go); }
+.kind { margin: 0 0 8px; color: var(--ink-2); font-size: 1rem; }
+.card { background: var(--card); border: 2px solid var(--edge); border-radius: var(--radius-card); padding: 20px; margin: 0 0 20px; }
+.notice { background: var(--alarm-soft); border: 2px solid var(--alarm); border-radius: var(--radius-sm); padding: 12px 16px; }
+.hint { background: var(--hint-soft); border: 2px solid var(--hint); border-radius: var(--radius-sm); padding: 12px 16px; margin: 0 0 20px; }
+img { display: block; max-width: 100%; max-height: 45vh; margin: 0 auto 20px; background: var(--card); border-radius: var(--radius-sm); }
+audio { display: block; width: 100%; margin: 0 0 20px; }
+video { display: block; width: 100%; max-width: 100%; margin: 0 0 20px; border-radius: var(--radius-sm); background: #000; }
+
+button, .button { display: inline-block; min-height: var(--tap); padding: 12px 28px; border: 2px solid var(--go); border-radius: var(--radius);
+    background: var(--go); color: #fff; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+.quiet { background: var(--card); color: var(--ink-3); border-color: #7b8794; }
+:focus-visible { outline: 4px solid var(--focus); outline-offset: 3px; }
+/* A tap must answer back. Without this, iOS paints its own grey rectangle over the rounded corners
+   and the only sign a tap registered is the page navigating. */
+button, .button, .options label { -webkit-tap-highlight-color: transparent; transition: transform .08s, background-color .12s; }
+button:active, .button:active { transform: scale(.97); }
+.options label:active { background: var(--try-soft); }   /* a token, so dark mode overrides it too */
+button:disabled { opacity: .55; cursor: not-allowed; }
+
+.options { display: grid; gap: 20px; margin: 0 0 20px; padding: 0; list-style: none; }
+.options label, .options li { display: flex; align-items: center; gap: 14px; min-height: var(--tap-row); padding: 12px 16px; background: var(--card);
+    border: 2px solid #7b8794; border-radius: var(--radius); }
+.options label { cursor: pointer; }
+.options label:has(:checked) { border-color: var(--go); border-width: 4px; background: var(--go-soft); }
+.options input { flex: none; width: 26px; height: 26px; }
+.options img { max-height: 160px; margin: 8px 0 0; }
+
+/* The answer moment. A child who reads slowly must see how it went before decoding the sentence. */
+.outcome { border-width: 3px; }
+.outcome--right { border-color: var(--right); background: var(--right-soft); animation: pop .45s cubic-bezier(.2, 1.4, .4, 1); }
+.outcome--try { border-color: var(--try); background: var(--try-soft); }
+.outcome--shown { border-color: var(--go); background: var(--go-soft); }
+.outcome .mark { font-size: 2.2rem; line-height: 1; margin-right: 8px; }
+.outcome--right .mark { color: var(--right); }
+.outcome--try .mark, .outcome--shown .mark { color: var(--go); }
+@keyframes pop { 0% { transform: scale(.94); } 60% { transform: scale(1.02); } 100% { transform: scale(1); } }
+.recap { margin: 0 0 12px; color: var(--ink-2); font-size: 1.15rem; }
+
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 20px 0; }
+.actions a:not(.button) { display: inline-flex; align-items: center; min-height: var(--tap); padding: 12px 8px; }
+/* Leaving, and giving up, each sit well clear of the buttons they used to be mis-tapped for. */
+.leave { margin: 36px 0 0; }
+.leave a { display: inline-block; min-height: 48px; padding: 12px 16px; }
+.give-up { margin: 40px 0 0; }
+.give-up button { min-height: 48px; padding: 12px 20px; font-size: 1rem; }
+
+.steps { display: flex; gap: 8px; list-style: none; padding: 0; margin: 0 0 16px; }
+.steps li { width: 14px; height: 14px; border-radius: 50%; background: var(--edge); }
+.steps li.is-done { background: var(--go); }
+.steps li.is-now { background: var(--go); box-shadow: 0 0 0 4px var(--go-soft); }
+
+.journal { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 8px; }
+.journal li { display: flex; align-items: center; gap: 12px; background: var(--card); border: 2px solid var(--edge);
+    border-radius: var(--radius); padding: 10px 16px; min-height: var(--tap); }
+.journal li::before { content: "★"; color: var(--right); font-size: 1.4rem; }
+
+.inline { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 20px; }
+.code, select { min-height: var(--tap); padding: 8px 14px; font: inherit; border: 2px solid #7b8794; border-radius: var(--radius-sm); background: var(--card); }
+.code { display: block; width: 100%; max-width: 320px; margin: 6px 0 16px; letter-spacing: .15em; text-transform: uppercase; }
+
+/* The submit stays in reach: with a picture and three 60px options, it used to sit below the fold,
+   so the child had to scroll past what they had just tapped to confirm it. */
+form .options + button[type="submit"] { position: sticky; bottom: 12px; width: 100%; box-shadow: 0 4px 16px rgb(11 83 148 / .25); }
+
+@media (prefers-reduced-motion: reduce) {
+    button, .button, .options label { transition: none; }
+    button:active, .button:active { transform: none; }
+    .outcome--right { animation: none; }
+}
+@media (prefers-contrast: more) {
+    .card, .options label, .code, select { border-width: 3px; }
+    :focus-visible { outline-width: 5px; }
+}
+@media (prefers-color-scheme: dark) {
+    :root { --paper: #1b1d21; --card: #24272c; --edge: #4a515b; --ink: #f0ede6; --ink-2: #c3cbd6; --ink-3: #9ecbf5;
+        --go: #7fb3e8; --go-soft: #1d3a56; --right: #6fd08c; --right-soft: #15321f; --try-soft: #1d3a56;
+        --alarm: #ff9d93; --alarm-soft: #3a1c19; --hint: #e8c547; --hint-soft: #332b10; --focus: #ffa94d; }
+    body { background: var(--paper); color: var(--ink); }
+    button, .button { background: #1d4f7c; color: #fff; border-color: var(--go); }
+    .quiet { background: var(--card); color: var(--go); }
+}

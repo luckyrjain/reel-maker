@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% import "media.html" as m %}
+{% block title %}Part {{ screen }} of {{ activity.scenes|length }}: {{ activity.name }}{% endblock %}
+{% block main %}
+<p class="kind">{{ activity.name }} · part {{ screen }} of {{ activity.scenes|length }}</p>
+{# How far along am I: the one thing a child wants to know, and it was the smallest grey line on the page. #}
+<ol class="steps" aria-label="Part {{ screen }} of {{ activity.scenes|length }}">
+    {% for i in range(1, activity.scenes|length + 1) %}
+    <li class="{{ 'is-done' if i < screen else ('is-now' if i == screen else '') }}"></li>
+    {% endfor %}
+</ol>
+<h1 class="scene">{{ scene.text }}</h1>
+{{ m.media(scene.media) }}
+<nav class="actions" aria-label="Lesson">
+    {% if screen > 1 %}<a class="button quiet" href="/activities/{{ activity.code }}?screen={{ screen - 1 }}">Back</a>{% endif %}
+    {% if screen < activity.scenes|length %}<a class="button" href="/activities/{{ activity.code }}?screen={{ screen + 1 }}">Next</a>
+    {% else %}<form method="post" action="/activities/{{ activity.code }}/finish"><button type="submit">Finish</button></form>{% endif %}
+</nav>
+{# Leaving sits on its own line: reaching for Back and hitting Stop dropped the child out mid-lesson. #}
+<p class="leave"><a href="/home">Stop for now</a></p>
+{% endblock %}

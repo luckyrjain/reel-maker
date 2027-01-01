@@ -9,14 +9,16 @@ FROM python:3.12-slim
 # optional [captions] extra is installed, by Whisper transcription too — not a Python
 # dependency, must come from the OS package manager. Matches .github/workflows/ci.yml's
 # own ffmpeg install exactly, so what passes CI is what this image runs.
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+#
+# fonts-*: the letters and the drawings of the lesson videos (engine/learning/lesson_video.py).
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-sil-andika fonts-dejavu-core fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 # Copy dependency manifests first so `pip install` is cached across rebuilds that only
 # touch application code — the common case during iteration.
-COPY pyproject.toml ./
+COPY pyproject.toml constraints.txt ./
 COPY api ./api
 COPY worker ./worker
 COPY engine ./engine
@@ -26,7 +28,7 @@ COPY engine ./engine
 # api/config.py) but isn't in pyproject.toml's own dependency list, matching this
 # repo's documented local setup (`pip install edge-tts` as a separate step, CLAUDE.md's
 # Commands section) exactly rather than inventing a second install path just for Docker.
-RUN pip install --no-cache-dir . && pip install --no-cache-dir edge-tts
+RUN pip install --no-cache-dir -c constraints.txt . edge-tts
 
 COPY migrations ./migrations
 COPY alembic.ini ./

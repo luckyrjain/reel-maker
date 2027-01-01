@@ -1,0 +1,86 @@
+"""What still stands between this installation and a child using it (ticket B9, spec section 18).
+
+Only what the app can see for itself. The rest, such as a real tablet and a practice restore, is a
+list for the parent in docs/learning-trial.md.
+"""
+from collections import Counter
+from typing import NamedTuple
+
+from sqlalchemy.orm import Session
+
+from api.config import settings
+from api.models import LearningChild, LearningPackage
+from engine.learning import backup, children, clock, packages, play
+
+CHECKS_NEEDED = {"ACQUIRE": 5, "TRANSFER": 3, "DELAYED": 3}  # for each skill (section 14)
+
+
+class Check(NamedTuple):
+    title: str
+    problems: list[str]
+
+
+def _content(released: list[LearningPackage]) -> list[str]:
+    problems = []
+    for skill, name in play.SKILL_NAMES.items():
+        mine = [p for p in released if p.skill == skill]
+        have = Counter(p.role for p in mine if p.type == "CHECK")
+        missing = [f"{n - have[role]} {play.ROLE_NAMES[role]} question{'s' * (n - have[role] > 1)}" for role, n in CHECKS_NEEDED.items() if have[role] < n]
+        if not any(p.type == "LESSON" and p.theme == "neutral" for p in mine):
+            missing.insert(0, "the lesson")
+        if missing:
+            problems.append(f"{name} still needs {', '.join(missing)}.")
+    return problems
+
+
+def _files(released: list[LearningPackage]) -> list[str]:
+    problems = []
+    for p in released:
+        code = packages.short_code(p.code)
+        if not packages.every_part_has_audio(p.content):
+            problems.append(f"{p.skill} {code} has no recording.")
+        try:
+            for item in packages.media_items(p.content):
+                packages.read_media(item["sha256"])
+        except packages.PackageError as e:
+            problems.append(f"{p.skill} {code}: {e}")
+    return problems
+
+
+def _backups(db: Session) -> list[str]:
+    problems = ["There is no backup from today or yesterday."] if backup.is_late() else []
+    return problems + [f"The spare key of {c.alias} is not stored yet."
+                       for c in db.query(LearningChild).filter(LearningChild.key_saved_at.is_(None)).order_by(LearningChild.id)]
+
+
+def _child(db: Session) -> list[str]:
+    active = db.query(LearningChild).filter(LearningChild.status == "active", LearningChild.age_band == children.AGE_BAND)
+    if not active.first():
+        return ["No child aged 7 to 9 is active."]
+    return [f"No device is connected for {c.alias}." for c in active.order_by(LearningChild.id)
+            if not any(clock.aware(d.expires_at) > clock.now() for d in children.devices(db, c.id))]
+
+
+def released_without_teacher(db: Session) -> int:
+    return sum("educator" not in packages.approvals(db, code) for (code,) in
+               db.query(LearningPackage.code).filter(LearningPackage.status == "released"))
+
+
+def report(db: Session) -> list[Check]:
+    released = sorted(db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(LearningPackage.family),
+                      key=lambda p: packages.skill_order(p.skill))
+    return [
+        Check("All six skills are complete and released", _content(released)),
+        # P0-41. release() already insists on this: here it is read back from what is stored.
+        Check("Every released item was checked by someone else and approved by a parent", [
+            f"{p.skill} {packages.short_code(p.code)} was not." for p in released
+            if not packages.may_be_released(p.skill, packages.approvals(db, p.code))] if released else ["Nothing is released yet."]),
+        Check("Every released item can be heard and its files are intact",
+              _files(released) if released else ["Nothing is released yet."]),
+        Check("Backups work and the spare keys are stored", _backups(db)),
+        # The operator reads this in a browser, so it names what to do, not the variable to set.
+        Check("The tablet can reach this computer", [] if settings.learning_child_host.lower() != "localhost" else [
+            "This computer is still set to 'localhost', which a tablet cannot reach. Whoever set this up "
+            "needs to give it a name on your home network."]),
+        Check("A child and a device are connected", _child(db)),
+    ]

@@ -3,16 +3,18 @@
    whole card can be swapped in-place without a full page reload. #}
 
 {% set st = cut.status.value %}
-{% set editable = st == "in_review" %}
+{% set reviewing = st == "in_review" %}
+{% set editable = cut.guide and not cut.platform_post_id and st in ("draft", "in_review", "failed") %}
 {% set active_job = active_job|default(none) %}
 {% set failed_job = failed_job|default(none) %}
+{% set sibling_count = sibling_count|default(0) %}
 
 <div id="cut-card-{{ cut.id }}" class="cut-card">
 
   {# ── Header ── #}
   <div class="cut-header">
     <span class="platform-badge">{{ cut.platform.value.replace("_", " ") }}</span>
-    <span class="badge badge-{{ st }}">{{ st }}</span>
+    <span class="badge badge-{{ st }}">{{ st|status_label }}</span>
     {% if cut.guide %}
     <span style="color:#6b7280;font-size:0.8rem;">
       {{ cut.guide.beats | length }} beats · {{ cut.guide.target_length_s }}s target
@@ -24,9 +26,11 @@
 
   {% if editable %}
 
-  {% if cut.hook_variants %}
-  <div class="hook-variants" style="margin-bottom:4px;">
-    <span class="field-label" style="display:block;margin-bottom:4px;">Hook alternates</span>
+  {# `reviewing`: swapping the opening line is gated to in_review, so offering it elsewhere is a
+     button that 409s. The group/label is what lets a screen reader announce these as one set. #}
+  {% if reviewing and cut.hook_variants %}
+  <div class="hook-variants" style="margin-bottom:4px;" role="group" aria-labelledby="hooks-{{ cut.id }}">
+    <span class="field-label" style="display:block;margin-bottom:4px;" id="hooks-{{ cut.id }}">Other opening lines <span class="field-hint">(click one to replace the current opening)</span></span>
     <div style="display:flex;flex-direction:column;gap:4px;">
     {% for variant in cut.hook_variants %}
       <button type="button" class="btn-hook-variant"
@@ -63,42 +67,55 @@
     <div>
       <h3 style="margin-bottom:8px;">Edit beats</h3>
       <table class="beat-table">
+        <caption class="visually-hidden">Scenes in this version, editable</caption>
         <thead>
           <tr>
-            <th>#</th><th>Type</th><th>Dur. (s)</th>
-            <th>Voiceover script</th>
-            <th>Visual direction <span class="field-hint">(footage search)</span></th>
-            <th>On-screen text <span class="field-hint">(one line each)</span></th>
+            <th scope="col">#</th><th scope="col">Type</th><th scope="col">Dur. (s)</th>
+            <th scope="col">Voiceover script</th>
+            <th scope="col">Visual direction <span class="field-hint">(footage search)</span></th>
+            <th scope="col">On-screen text <span class="field-hint">(one line per row, up to 5)</span></th>
           </tr>
         </thead>
         <tbody>
         {% for beat in cut.guide.beats %}
         <tr>
-          <td>{{ loop.index }}</td>
-          <td><span class="beat-type beat-{{ beat.type }}">{{ beat.type }}</span></td>
+          <th scope="row">{{ loop.index }}</th>
+          <td><span class="beat-type beat-{{ beat.type }}">{{ beat.type|beat_type_label }}</span></td>
           <td>
             <input name="beat_{{ loop.index0 }}_duration_s"
-                   type="number" step="0.5" min="1" max="30"
+                   type="number" step="any" min="1" max="30"
                    class="field-input field-sm" style="width:60px;"
+                   aria-label="Scene {{ loop.index }} length in seconds"
                    value="{{ beat.duration_s }}">
           </td>
           <td>
             <textarea name="beat_{{ loop.index0 }}_vo_script"
-                      rows="3" class="field-input field-sm">{{ beat.vo_script }}</textarea>
+                      rows="3" class="field-input field-sm"
+                      aria-label="Scene {{ loop.index }} voiceover script">{{ beat.vo_script }}</textarea>
           </td>
           <td>
             <input name="beat_{{ loop.index0 }}_visual_direction"
-                   class="field-input field-sm" value="{{ beat.visual_direction }}">
+                   class="field-input field-sm"
+                   aria-label="Scene {{ loop.index }} visual direction"
+                   value="{{ beat.visual_direction }}">
           </td>
           <td>
             <textarea name="beat_{{ loop.index0 }}_on_screen_text"
                       rows="3" class="field-input field-sm"
-                      placeholder="One line per row (max 3)">{{ beat.on_screen_text | join('\n') }}</textarea>
+                      aria-label="Scene {{ loop.index }} on-screen text, one line per row"
+                      placeholder="One line per row (up to 5)">{{ beat.on_screen_text | join('\n') }}</textarea>
           </td>
         </tr>
         {% endfor %}
         </tbody>
+        <tfoot>
+          {# Duration fit is a scored axis and the operator was adding six numbers up on paper. #}
+          <tr><td colspan="6" class="field-hint">
+            {{ cut.guide.beats | map(attribute="duration_s") | sum }}s of {{ cut.guide.target_length_s }}s target
+          </td></tr>
+        </tfoot>
       </table>
+      <p class="field-hint">Leave the on-screen text as it is to show every spoken word, in time with the voice. Lines you write yourself are shown exactly as written.</p>
     </div>
     {% endif %}
 
@@ -106,6 +123,23 @@
       <button type="submit" class="btn-save">Save changes</button>
     </div>
   </form>
+
+  {# Each platform has its own copy of the script, so one typo used to be two or three identical
+     edits by hand — and fixing only the first shipped platforms that disagree. #}
+  {# `reviewing`, like the hook variants above: copy-guide is refused outside in_review, and every
+     cut is `draft` WITH a guide straight after generation — so this button was live on the first
+     screen the operator sees, where htmx does not swap the 409 and the click does nothing. #}
+  {% if sibling_count and reviewing %}
+  <p class="field-hint" style="margin-top:10px;">
+    This reel has {{ sibling_count + 1 }} versions, each with its own copy of the script — edits here
+    apply to this one only.
+    <button class="btn-save" style="margin-left:6px;"
+        hx-post="/api/cuts/{{ cut.id }}/copy-guide"
+        hx-confirm="Copy this script, caption and hashtags onto the reel's other {{ sibling_count }} version{{ 's' if sibling_count != 1 }}? Any that are already approved or published are left alone."
+        hx-target="#cut-card-{{ cut.id }}"
+        hx-swap="outerHTML">Copy to the others</button>
+  </p>
+  {% endif %}
 
   {% else %}
   {# ── Read-only caption / hashtags / beats ── #}
@@ -123,17 +157,18 @@
   {% if cut.guide and cut.guide.beats %}
   <h3>Production guide</h3>
   <table class="beat-table">
+    <caption class="visually-hidden">Scenes in this version</caption>
     <thead>
       <tr>
-        <th>#</th><th>Type</th><th>Dur.</th>
-        <th>Voiceover</th><th>Visual direction</th><th>On-screen text</th>
+        <th scope="col">#</th><th scope="col">Type</th><th scope="col">Dur.</th>
+        <th scope="col">Voiceover</th><th scope="col">Visual direction</th><th scope="col">On-screen text</th>
       </tr>
     </thead>
     <tbody>
     {% for beat in cut.guide.beats %}
     <tr>
-      <td>{{ loop.index }}</td>
-      <td><span class="beat-type beat-{{ beat.type }}">{{ beat.type }}</span></td>
+      <th scope="row">{{ loop.index }}</th>
+      <td><span class="beat-type beat-{{ beat.type }}">{{ beat.type|beat_type_label }}</span></td>
       <td style="white-space:nowrap;">{{ beat.duration_s }}s</td>
       <td class="vo">{{ beat.vo_script or "—" }}</td>
       <td class="visual">{{ beat.visual_direction }}</td>
@@ -157,40 +192,46 @@
       src="/api/cuts/{{ cut.id }}/video"
       controls playsinline loop
       style="width:100%;max-width:280px;border-radius:10px;display:block;"
-    ></video>
+    >{% if cut.subtitle_path %}
+      <track kind="captions" srclang="en" label="English" src="/api/cuts/{{ cut.id }}/captions.vtt" default>
+    {% endif %}</video>
     <p style="font-size:0.8rem;color:#6b7280;margin-top:6px;">
       {{ "%.1f" | format(cut.duration_s or 0) }}s ·
-      <a href="/api/cuts/{{ cut.id }}/video" download style="color:#6366f1;">Download MP4</a>
+      <a href="/api/cuts/{{ cut.id }}/video" download style="color:var(--accent-ink);">Download MP4</a>
       {% if cut.subtitle_path %}
-      · <a href="/api/cuts/{{ cut.id }}/subtitles" download style="color:#6366f1;">Download captions (.srt)</a>
+      · <a href="/api/cuts/{{ cut.id }}/subtitles" download style="color:var(--accent-ink);">Download captions (.srt)</a>
       {% endif %}
     </p>
     {% endif %}
 
     {% if cut.black_frame_beat_indices %}
     <p class="error" style="margin-top:6px;">
-      ⚠ Beat{{ "s" if cut.black_frame_beat_indices | length > 1 else "" }}
-      {{ cut.black_frame_beat_indices | map("string") | join(", ") }}
-      rendered with no footage found (black frame) — Wikipedia, Pexels, and the
-      HuggingFace fallbacks all came up empty. Check API keys/quota, or edit that
-      beat's visual direction and re-render.
+      ⚠ Scene{{ "s" if cut.black_frame_beat_indices | length > 1 else "" }}
+      {# 1-based: the column of scenes beside this is numbered from 1, and the stored indices are
+         not. Telling someone to fix "scene 2" when they must edit the third row is worse than
+         saying nothing. #}
+      {% for i in cut.black_frame_beat_indices %}{{ i + 1 }}{{ ", " if not loop.last }}{% endfor %}
+      played as a black screen: no photo or footage could be found for it. Rewrite that
+      scene's visual direction with a more common subject and re-render. If every scene
+      is black, the media service keys or quota may have run out.
     </p>
     {% endif %}
 
     {% if cut.thumbnail_candidates %}
     <div class="thumbnail-candidates" style="margin-top:8px;">
-      <span class="field-hint" style="display:block;margin-bottom:4px;">Thumbnail</span>
+      <span class="field-hint" style="display:block;margin-bottom:4px;">Thumbnail <span class="field-hint">(click a frame to use it)</span></span>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
       {% for candidate in cut.thumbnail_candidates %}
         {% set chosen = candidate == cut.thumbnail_path %}
-        {% if editable %}
+        {% if reviewing %}
         <button type="button" class="btn-thumbnail{{ ' chosen' if chosen else '' }}"
+            aria-pressed="{{ 'true' if chosen else 'false' }}"
             hx-post="/api/cuts/{{ cut.id }}/thumbnail"
             hx-vals='{"index": {{ loop.index0 }} }'
             hx-target="#cut-card-{{ cut.id }}"
-            hx-swap="outerHTML"
-            style="padding:0;border:2px solid {{ '#6366f1' if chosen else 'transparent' }};border-radius:6px;line-height:0;">
-          <img src="/api/cuts/{{ cut.id }}/thumbnail/{{ loop.index0 }}" alt="Thumbnail candidate {{ loop.index }}"
+            hx-swap="outerHTML">
+          <img src="/api/cuts/{{ cut.id }}/thumbnail/{{ loop.index0 }}"
+               alt="Frame {{ loop.index }}{{ ' (in use)' if chosen else '' }}"
                style="width:64px;height:114px;object-fit:cover;border-radius:4px;display:block;">
         </button>
         {% else %}
@@ -204,7 +245,7 @@
     {% endif %}
 
     {% if st == "in_review" %}
-    <div id="render-section-{{ cut.id }}" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center;">
+    <div id="render-section-{{ cut.id }}" role="status" aria-live="polite" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center;">
       <button class="btn-render"
           hx-post="/api/cuts/{{ cut.id }}/render"
           hx-target="#render-section-{{ cut.id }}"
@@ -213,25 +254,37 @@
       </button>
       <button class="btn-approve"
           hx-post="/api/cuts/{{ cut.id }}/approve"
+          hx-confirm="Approve this version? The caption, scenes, opening line and thumbnail cannot be edited again until you send it back to review."
           hx-target="#cut-card-{{ cut.id }}"
           hx-swap="outerHTML">
-        Approve ✓
+        Approve
       </button>
     </div>
 
     {% elif st == "approved" %}
-    <div id="publish-section-{{ cut.id }}" style="margin-top:10px;">
-      <p class="success" style="margin-bottom:8px;">Approved ✓ — ready to publish.</p>
+    <div id="publish-section-{{ cut.id }}" role="status" aria-live="polite" style="margin-top:10px;">
+      <p class="success" style="margin-bottom:8px;">Approved — ready to publish.</p>
+      <p style="margin-bottom:8px;"><button class="btn-save"
+          hx-post="/api/cuts/{{ cut.id }}/unapprove"
+          hx-target="#cut-card-{{ cut.id }}"
+          hx-swap="outerHTML">Back to review</button></p>
+      {% if cut.platform.value == "tiktok" %}
+      <p class="field-hint">TikTok has no automatic publishing yet. Download the MP4 above and upload
+        it in the TikTok app.</p>
+      {% else %}
       <button class="btn-approve"
           hx-post="/api/cuts/{{ cut.id }}/publish"
+          hx-confirm="Publish to {{ cut.platform.value|platform_label }} now? This app cannot take the post down again."
           hx-target="#publish-section-{{ cut.id }}"
           hx-swap="innerHTML">
         Publish
       </button>
+      {% endif %}
     </div>
 
     {% elif st == "scheduled" %}
-    <p style="color:#5b21b6;font-size:0.85rem;margin-top:10px;">Scheduled for publishing.</p>
+    <p style="color:#5b21b6;font-size:0.85rem;margin-top:10px;">Marked as scheduled, but nothing in this
+      app can schedule a publish yet — use Publish to post it now.</p>
 
     {% elif st == "publishing" %}
     {% if active_job %}
@@ -247,7 +300,13 @@
     <p class="success" style="margin-top:10px;">
       Published ✓
       {% if cut.published_at %} — {{ cut.published_at.strftime("%Y-%m-%d %H:%M") }} UTC{% endif %}
-      {% if cut.platform_post_id %}<span class="field-hint">({{ cut.platform_post_id }})</span>{% endif %}
+      {% if cut.platform_post_id %}
+      {% if cut.platform.value == "youtube_shorts" %}
+      · <a href="https://www.youtube.com/watch?v={{ cut.platform_post_id }}" target="_blank" rel="noopener">View on YouTube</a>
+      {% else %}
+      <span class="field-hint code-ref">({{ cut.platform_post_id }})</span>
+      {% endif %}
+      {% endif %}
     </p>
     {% if cut.metrics_updated_at %}
     <div class="engagement-stats">
@@ -282,18 +341,23 @@
       Failed. Retry render if the guide or footage needs regenerating, or retry
       publish directly if the rendered video is fine.
       {% endif %}
-      {% if cut.video_path and not cut.platform_post_id %}
-      <span class="field-hint">"Retry publish" ships the last successfully
-      rendered video — if you edited the guide since then and a re-render just
-      failed, publishing is blocked until you re-render (the video wouldn't
-      reflect those edits). If the failure was a timeout while uploading,
-      check the platform first: the upload may already have gone through, and
-      retrying would post it twice.</span>
-      {% endif %}
     </p>
+    {% if cut.video_path and not cut.platform_post_id and cut.approved_at %}
+    <p class="error" style="margin-bottom:8px;"><strong>Before retrying publish:</strong> if the
+      failure was a timeout during upload, open the platform and check — the upload may already have
+      gone through, and retrying would post it a second time.</p>
+    <p class="field-hint" style="margin-bottom:8px;">"Retry publish" sends the last video that
+      rendered successfully. If you edited the script after that, publishing stays blocked until a
+      re-render succeeds.</p>
+    {% endif %}
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      {% if cut.video_path and not cut.approved_at and not cut.platform_post_id %}
+      <p class="field-hint" style="width:100%;margin-bottom:8px;">The last video that rendered
+        successfully is still here, but this version has not been approved — re-render, review it,
+        and approve it before publishing.</p>
+      {% endif %}
       {% if not cut.platform_post_id %}
-      <div id="render-section-{{ cut.id }}">
+      <div id="render-section-{{ cut.id }}" role="status" aria-live="polite">
         <button class="btn-render"
             hx-post="/api/cuts/{{ cut.id }}/render"
             hx-target="#render-section-{{ cut.id }}"
@@ -302,10 +366,19 @@
         </button>
       </div>
       {% endif %}
-      {% if cut.video_path %}
-      <div id="publish-section-{{ cut.id }}">
+      {# `approved_at`, not just a video: `failed` is reached by a failed RE-RENDER too, and that cut
+         still points at the previous render's file and may never have been approved at all. The
+         route refuses it either way; offering the button would just produce a 409 alert. #}
+      {% if cut.video_path and not cut.approved_at %}
+      <p class="error" style="margin-bottom:8px;">This version has not been approved, so it cannot be
+        published. A re-render that failed leaves the previous video here; review it and approve it
+        if it is the one you want.</p>
+      {% endif %}
+      {% if cut.video_path and cut.approved_at %}
+      <div id="publish-section-{{ cut.id }}" role="status" aria-live="polite">
         <button class="btn-approve"
             hx-post="/api/cuts/{{ cut.id }}/publish"
+            hx-confirm="{% if cut.platform_post_id %}Record the post that already went live? Nothing is uploaded.{% else %}Publish to {{ cut.platform.value|platform_label }} now? Check the platform first — a timed-out upload may already be live, and this would post it again.{% endif %}"
             hx-target="#publish-section-{{ cut.id }}"
             hx-swap="innerHTML">
           Retry publish
@@ -315,7 +388,7 @@
     </div>
 
     {% elif cut.guide %}
-    <div id="render-section-{{ cut.id }}" style="margin-top:12px;">
+    <div id="render-section-{{ cut.id }}" role="status" aria-live="polite" style="margin-top:12px;">
       <button class="btn-render"
           hx-post="/api/cuts/{{ cut.id }}/render"
           hx-target="#render-section-{{ cut.id }}"
@@ -325,7 +398,13 @@
     </div>
 
     {% else %}
-    <p style="color:#9ca3af;font-size:0.85rem;margin-top:10px;">Generate a guide first.</p>
+    <p class="field-hint" style="margin-top:10px;">
+      {%- if cut.reel and cut.reel.status.value in ("enriching", "generating") -%}
+      Waiting for the script…
+      {%- else -%}
+      No script yet.
+      {%- endif -%}
+    </p>
     {% endif %}
 
   </div>

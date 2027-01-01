@@ -1,6 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Form
 from fastapi.responses import HTMLResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session, joinedload
 from typing import Annotated, Optional
 
@@ -14,10 +13,10 @@ from engine.analytics.reel_performance import performance_for, quality_from
 from engine.generation.estimate import estimate_generation
 from engine.render.compositor import CURATED_TEXT_COLORS
 from engine.render.tts import CURATED_EDGE_VOICES
+from api.templating import templates
 from worker.tasks.enrich_context import enrich_context
 
 router = APIRouter()
-templates = Jinja2Templates(directory="ui/templates")
 
 REEL_LIST_PAGE_SIZE = 50
 _DEFAULT_PLATFORMS = [models.CutPlatform.youtube_shorts, models.CutPlatform.instagram_reels]
@@ -25,6 +24,7 @@ _CURATED_TTS_VOICE_NAMES = {v for v, _ in CURATED_EDGE_VOICES}
 _CURATED_TEXT_COLOR_NAMES = {c for c, _ in CURATED_TEXT_COLORS}
 # The three options of the create-reel form. voiceover_mode is interpolated into every standard-path
 # prompt ("VOICEOVER MODE: ..."), so it is an allowlist, not free text.
+_GENERATION_PATHS = ("auto", "structured", "standard")
 _VOICEOVER_MODES = ("voiceover", "music_only", "silent")
 
 # Stage names excluded from the two headline pipeline-panel sums (total_cost,
@@ -68,6 +68,12 @@ def create_reel(
     # channel, tag characters or not), and the code downstream only knows these three values.
     if voiceover_mode not in _VOICEOVER_MODES:
         voiceover_mode = "voiceover"
+    # Same policy once more, and this is the field with the most behind it: "structured" is what sets
+    # `own_script`, which skips the quality-threshold fallback AND turns the non-waivable judge floors
+    # into advice (worker/tasks/generate.py). It was the only field here that gated a safety check and
+    # the only one with no allowlist; an unrecognized value used to be stored verbatim in job.meta.
+    if generation_path not in _GENERATION_PATHS:
+        generation_path = "auto"
 
     # Invisible Unicode tag characters (engine/hidden_text.py) are readable by the LLM that receives
     # the context and niche in nearly every prompt, so they never reach the table: this is the one
@@ -119,8 +125,7 @@ def create_reel(
 
     return templates.TemplateResponse(
         request, "fragments/pipeline_status.html",
-        {"job": job, "reel": reel,
-         "poll_url": f"/api/reels/{reel.id}/active-job-fragment"},
+        {"job": job, "reel": reel},
     )
 
 
@@ -142,15 +147,23 @@ def estimate_reel(
 def list_reels(
     request: Request,
     page: int = 1,
+    status: str = "",
     db: Session = Depends(get_db),
 ):
     page = max(page, 1)
     offset = (page - 1) * REEL_LIST_PAGE_SIZE
 
-    total = db.query(models.Reel).count()
+    # Failed and abandoned reels accumulate forever at 50 a page, so finding the one that needs
+    # attention meant reading the whole list. An unrecognized value is dropped rather than 422'd —
+    # a stale bookmark should show the list, not an error (the `tts_voice` policy).
+    wanted = status if status in models.ReelStatus.__members__ else ""
+
+    def scope(query):
+        return query.filter(models.Reel.status == models.ReelStatus[wanted]) if wanted else query
+
+    total = scope(db.query(models.Reel)).count()
     reels = (
-        db.query(models.Reel)
-        .options(joinedload(models.Reel.cuts))
+        scope(db.query(models.Reel).options(joinedload(models.Reel.cuts)))
         .order_by(models.Reel.created_at.desc())
         .offset(offset)
         .limit(REEL_LIST_PAGE_SIZE)
@@ -167,6 +180,8 @@ def list_reels(
             "has_next": offset + REEL_LIST_PAGE_SIZE < total,
             "has_prev": page > 1,
             "total": total,
+            "status": wanted,
+            "statuses": list(models.ReelStatus.__members__),
         },
     )
 
@@ -196,10 +211,9 @@ def active_job_fragment(reel_id: int, request: Request, db: Session = Depends(ge
     if not job:
         raise HTTPException(status_code=404, detail="No jobs for reel")
 
-    poll_url = f"/api/reels/{reel_id}/active-job-fragment"
     return templates.TemplateResponse(
         request, "fragments/pipeline_status.html",
-        {"job": job, "reel": reel, "poll_url": poll_url},
+        {"job": job, "reel": reel},
     )
 
 
@@ -249,6 +263,29 @@ def _pipeline_summary(db: Session, reel_id: int) -> dict:
     }
 
 
+def active_job_for_reel(db: Session, reel: models.Reel) -> models.Job | None:
+    """The in-flight enrich/generate Job behind a reel that is still being prepared.
+
+    `active_job_for_cut()`'s reel-level sibling, and the same gap: the whole
+    pipeline_status.html polling chain only ever lived in the DOM of the tab that submitted the
+    create form, so opening a reel from the list — or bookmarking it, or refreshing — showed a
+    frozen page for the longest operation in the product (a generate can run for minutes), with
+    every cut printing "Generate a guide first" about the guide being written right then.
+    """
+    if reel.status.value not in ("enriching", "generating"):
+        return None
+    return (
+        db.query(models.Job)
+        .filter(
+            models.Job.reel_id == reel.id,
+            models.Job.type.in_([models.JobType.enrich, models.JobType.generate]),
+            models.Job.status.in_([models.JobStatus.pending, models.JobStatus.running]),
+        )
+        .order_by(models.Job.created_at.desc(), models.Job.id.desc())
+        .first()
+    )
+
+
 def latest_failed_job_for_reel(db: Session, reel: models.Reel) -> models.Job | None:
     """`latest_failed_job_for_cut()`'s reel-level sibling (api/routers/cuts.py) — a
     `"failed"` reel (an enrich/generate job failure rolls the reel back via
@@ -280,6 +317,53 @@ def latest_failed_job_for_reel(db: Session, reel: models.Reel) -> models.Job | N
     )
 
 
+@router.post("/reels/{reel_id}/regenerate", response_class=HTMLResponse)
+def regenerate_reel(reel_id: int, request: Request, db: Session = Depends(get_db)):
+    """Run enrichment and generation again for a reel that failed.
+
+    `REEL_TRANSITIONS` has allowed `failed -> draft` all along and no endpoint ever used it, so the
+    most expensive and most failure-prone stage in the app was the one with no retry: a transient 429
+    from the model host meant going back to the form and re-pasting the whole context, often a
+    40-line script, and paying for the entire pipeline again.
+
+    Takes the same `generation_path` the original run used, so a retry is a retry rather than a
+    quietly different request. Reuses the reel's stored context; nothing about the reel is edited
+    here, and the cuts (still `draft`, since a failed generation never produced a guide to render)
+    are left exactly as they are.
+    """
+    reel = db.get(models.Reel, reel_id, with_for_update=True)
+    if not reel:
+        raise HTTPException(status_code=404, detail="Reel not found")
+    if reel.status.value != "failed":
+        raise HTTPException(
+            status_code=409, detail=f"Can only retry a failed reel, not one that is '{reel.status.value}'"
+        )
+
+    previous = (
+        db.query(models.Job)
+        .filter(models.Job.reel_id == reel.id, models.Job.type == models.JobType.enrich)
+        .order_by(models.Job.created_at.desc(), models.Job.id.desc())
+        .first()
+    )
+    path = (previous.meta or {}).get("generation_path", "auto") if previous else "auto"
+
+    transition(reel, "draft", REEL_TRANSITIONS)
+    transition(reel, "enriching", REEL_TRANSITIONS)
+    job = models.Job(
+        type=models.JobType.enrich,
+        reel_id=reel.id,
+        status=models.JobStatus.pending,
+        progress=0,
+        meta={"generation_path": path},
+    )
+    enqueue_job(db, job, enrich_context, what="job")
+
+    return templates.TemplateResponse(
+        request, "fragments/pipeline_status.html",
+        {"job": job, "reel": reel},
+    )
+
+
 @router.get("/reels/{reel_id}", response_class=HTMLResponse)
 def reel_detail(reel_id: int, request: Request, db: Session = Depends(get_db)):
     reel = db.get(models.Reel, reel_id)
@@ -296,10 +380,15 @@ def reel_detail(reel_id: int, request: Request, db: Session = Depends(get_db)):
     failed_jobs = {cut.id: latest_failed_job_for_cut(db, cut) for cut in cuts}
     # See latest_failed_job_for_reel()'s docstring — same fix, reel level.
     failed_reel_job = latest_failed_job_for_reel(db, reel)
+    # See active_job_for_reel()'s docstring — the same fix one level up, so a reel still being
+    # written shows its real progress instead of a static page.
+    reel_job = active_job_for_reel(db, reel)
     return templates.TemplateResponse(
         request, "reel.html",
         {
             "reel": reel, "cuts": cuts, "active_jobs": active_jobs,
-            "failed_jobs": failed_jobs, "failed_reel_job": failed_reel_job, **pipeline,
+            "failed_jobs": failed_jobs, "failed_reel_job": failed_reel_job,
+            "reel_job": reel_job,
+            **pipeline,
         },
     )

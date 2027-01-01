@@ -1,4 +1,6 @@
 """Shared pytest fixtures."""
+import os
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -27,6 +29,26 @@ def db_session():
         yield db
     finally:
         db.close()
+
+
+TEST_PASSWORD = "test-password-0123456789"
+
+
+@pytest.fixture(autouse=True)
+def _operator_login(request, monkeypatch):
+    """Set a password, and log every TestClient in, except in `real_auth` tests."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr("api.config.settings.app_password", TEST_PASSWORD)
+    if request.node.get_closest_marker("real_auth"):
+        return
+    original = TestClient.__init__
+
+    def logged_in(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        self.auth = ("operator", TEST_PASSWORD)
+
+    monkeypatch.setattr(TestClient, "__init__", logged_in)
 
 
 @pytest.fixture(autouse=True)
@@ -93,3 +115,81 @@ def _permissive_image_check(request, monkeypatch):
         return
     monkeypatch.setattr("engine.render.media_policy.image_ok", lambda source: True)
 
+
+
+# ── the lesson fonts ─────────────────────────────────────────────────────────
+#
+# A lesson video is drawn with Pillow, so it needs a letter font (Andika or DejaVu) and the CBDT
+# build of NotoColorEmoji. The Dockerfile and ci.yml install both; macOS ships neither, and
+# Homebrew's noto-color-emoji is the COLRv1 build, which Pillow loads happily and then draws
+# nothing from (see lesson_video._emoji_path, which probes a real glyph rather than trusting a
+# filename). Point LEARNING_FONTS_DIR at a directory holding them to run these here.
+#
+# Without this, 147 tests FAILED rather than skipped, and make_lesson.py's own handler reported the
+# FontMissing through the router as "the background worker could not be reached" — the wrong cause,
+# which has already cost one wrong diagnosis. A suite that is red for a reason nobody can act on
+# stops being read.
+#
+# Only a test that ACTUALLY TRIED TO DRAW is skipped. Three cheaper designs were tried first and
+# each over-skipped, every time by a margin only measurable by diffing the pass list before and
+# after — not by reading the code:
+#
+#   - skipping the five affected FILES cost 262 tests that need no font at all;
+#   - calling `pytest.skip` from the patched font functions cost 20 more: `Skipped` raised inside a
+#     request unwinds through TestClient's anyio portal and leaves it unusable ("This portal is not
+#     running" at teardown, which CI reports as a failure), so route-driven tests had to be skipped
+#     before the request — i.e. whether or not they drew;
+#   - patching `_drawing` as well cost the three tests that assert a value is NOT drawable, which it
+#     answers without any font.
+#
+# So the patched functions raise the real `FontMissing`, exactly as production does, and record that
+# they were reached. The failure becomes a skip at REPORT time, which is outside the request and so
+# harmless to the portal. The flag is what makes this work where the exception does not survive:
+# `make_lesson.run` stamps the lesson row and the router turns it into a page, so by the time the
+# test fails there is no exception left to inspect — but the flag was set at the moment of use.
+_FONT_WAS_NEEDED: list[str] = []
+
+
+@pytest.fixture(autouse=True)
+def _note_when_a_test_needs_the_lesson_fonts(monkeypatch):
+    from engine.learning import lesson_video
+
+    _FONT_WAS_NEEDED.clear()
+    if lesson_video.fonts_available():
+        return
+    # A skip that can hide ~165 tests must not be able to hide them WHERE THEY ARE MEANT TO RUN. CI
+    # and the container install the fonts, so their absence there is a broken image, not a
+    # developer's laptop — fail loudly rather than going green on nothing.
+    if os.environ.get("CI"):
+        raise RuntimeError(
+            f"the lesson fonts are missing from {lesson_video._FONTS} in CI — the image or the "
+            "install step is broken. These tests must not be skipped here."
+        )
+
+    def _missing(*_args, **_kwargs):
+        _FONT_WAS_NEEDED.append("yes")
+        raise lesson_video.FontMissing(
+            f"the lesson fonts are not in {lesson_video._FONTS} (Andika/DejaVu + the CBDT build of "
+            "NotoColorEmoji). Run this in the container, or set LEARNING_FONTS_DIR."
+        )
+
+    # NOT `_drawing`: it answers None for anything that is not a single emoji BEFORE touching a
+    # font, and falls through to `_emoji_font` when it does need one.
+    monkeypatch.setattr(lesson_video, "_font", _missing)
+    monkeypatch.setattr(lesson_video, "_emoji_font", _missing)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Turn a failure the missing fonts caused into a skip, once the test itself is over."""
+    outcome = yield
+    report = outcome.get_result()
+    # "setup" as well as "call": several of these build their lesson in a FIXTURE, so the font is
+    # reached before the test body runs and the result is an error rather than a failure.
+    if report.when in ("setup", "call") and report.failed and _FONT_WAS_NEEDED:
+        report.outcome = "skipped"
+        report.longrepr = (
+            str(item.fspath), (item.location[1] or 0) + 1,
+            "this test draws a lesson, and the lesson fonts are not installed "
+            "(set LEARNING_FONTS_DIR, or run it in the container)",
+        )

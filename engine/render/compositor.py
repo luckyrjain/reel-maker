@@ -12,6 +12,8 @@ import math
 import os
 import re
 import subprocess
+import tempfile
+import uuid
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
@@ -26,6 +28,8 @@ from moviepy import (
 )
 from moviepy.audio.fx import AudioFadeIn, AudioFadeOut
 from PIL import Image, ImageDraw, ImageFont
+
+from engine.render import shots
 
 _log = logging.getLogger(__name__)
 
@@ -220,6 +224,17 @@ def _ffmpeg_font() -> str:
     return ""
 
 
+def _fit_font_size(line: str) -> int:
+    """The normal size, or smaller for a line (capitals, mostly) that would not fit the width."""
+    font = _ffmpeg_font()
+    if not font:
+        return _FONT_SIZE
+    from PIL import ImageFont
+    width = ImageFont.truetype(font, _FONT_SIZE).getlength(line)
+    limit = TARGET_W * 0.95
+    return _FONT_SIZE if width <= limit else max(1, int(_FONT_SIZE * limit / width))
+
+
 def _escape_drawtext(text: str) -> str:
     """Escape text for FFmpeg drawtext filter.
 
@@ -289,6 +304,22 @@ def _build_beat_transcripts(beat_vo_paths: list[Path | None]) -> list:
         transcribe_audio(vp) if vp and vp.exists() else None
         for vp in beat_vo_paths
     ]
+
+
+def _build_spoken_captions(beats: list[dict], durations: list[float],
+                           vo_paths: list[Path | None], transcripts: list) -> list[list]:
+    """Captions of what is said, per beat; [] for a beat whose on-screen lines the operator wrote
+    (or that has none), which keeps those lines. Beat-relative, like `transcripts`."""
+    from engine.render.spoken_captions import is_automatic, load_words, spoken_captions
+    result: list[list] = []
+    for beat, duration, vo_path, tr in zip(beats, durations, vo_paths, transcripts):
+        vo = beat.get("vo_script")
+        if not is_automatic(vo, beat.get("on_screen_text")):
+            result.append([])
+            continue
+        words = load_words(vo_path) or ([(w.text, w.start_s) for w in tr.words] if tr else [])
+        result.append(spoken_captions(vo, duration, words))
+    return result
 
 
 _FONT_SIZE = 60
@@ -364,6 +395,7 @@ def _build_text_filter(
     beat_durations: list[float],
     beat_transcripts: list[list | None] | None = None,
     text_color: str = DEFAULT_TEXT_COLOR,
+    spoken: list[list] | None = None,
 ) -> str:
     """
     Build an FFmpeg drawtext filter chain.
@@ -371,6 +403,9 @@ def _build_text_filter(
     Each on_screen_text line is shown sequentially for its proportional share
     of the beat's duration (duration / n lines). When Whisper transcripts are
     available, _whisper_timestamps() maps lines to word-level timestamps instead.
+
+    `spoken` (see _build_spoken_captions()) replaces a beat's lines with captions of what is
+    said, already timed relative to the beat.
     """
     if text_color not in _CURATED_TEXT_COLOR_NAMES:
         text_color = DEFAULT_TEXT_COLOR   # defense in depth — see CURATED_TEXT_COLORS' docstring
@@ -381,7 +416,8 @@ def _build_text_filter(
 
     for bi, (beat, duration) in enumerate(zip(beats, beat_durations)):
         lines = (beat.get("on_screen_text") or [])[:5]
-        if not lines:
+        cues = spoken[bi] if spoken else []
+        if not lines and not cues:
             t_start += duration
             continue
 
@@ -390,7 +426,9 @@ def _build_text_filter(
                        if beat_transcripts and bi < len(beat_transcripts)
                        else None)
 
-        if transcripts and len(transcripts) >= n:
+        if cues:
+            timed = [(c.text, t_start + c.start_s, t_start + c.end_s) for c in cues]
+        elif transcripts and len(transcripts) >= n:
             timed = _whisper_timestamps(lines, transcripts, t_start, duration)
         else:
             # Word-count proportional: longer sentences stay on screen longer.
@@ -416,7 +454,7 @@ def _build_text_filter(
                 f":text='{escaped}'"
                 f":expansion=none"
                 f"{font_clause}"
-                f":fontsize={_FONT_SIZE}:fontcolor={text_color}"
+                f":fontsize={_fit_font_size(line)}:fontcolor={text_color}"
                 f":shadowcolor=black@0.85:shadowx=2:shadowy=2"
                 f":x=(w-text_w)/2:y={_TEXT_Y}"
             )
@@ -471,6 +509,16 @@ def _build_collage_clip(media_paths: list[Path | None], duration_s: float, stack
     return CompositeVideoClip([left, right], size=(TARGET_W, TARGET_H), bg_color=(0, 0, 0))
 
 
+def _build_footage_clip(clips: list[Path], duration_s: float, stack: ExitStack):
+    """The beat's footage as one file of shots (see shots.py), read by one VideoFileClip. The folder is
+    put on `stack` before the reader, so the reader is closed first."""
+    folder = stack.enter_context(tempfile.TemporaryDirectory(prefix="shots_", ignore_cleanup_errors=True))
+    joined = Path(folder) / "beat.mp4"
+    shots.build(clips, duration_s, joined, width=TARGET_W, height=TARGET_H, fps=FPS)
+    reader = stack.enter_context(_closing(VideoFileClip(str(joined), audio=False)))
+    return reader.subclipped(0, duration_s)
+
+
 def _build_beat_clip(
     media_paths: list[Path | None],
     duration_s: float,
@@ -490,6 +538,13 @@ def _build_beat_clip(
 
     if not media_paths:
         media_paths = [None]
+
+    # Footage: a new shot every few seconds. Two clips of footage take turns; only two photos (two people
+    # named in one beat) are shown side by side.
+    # A clip that is gone from the disk is left out, as long as another one is there.
+    there = [p for p in media_paths if p is not None and p.exists()]
+    if there and all(p.suffix.lower() not in _IMAGE_EXTS for p in there):
+        return _build_footage_clip(there, duration_s, stack)
 
     # Exactly 2 items -> side-by-side collage, both playing the full beat
     # duration. This branch must stay AFTER the duration floor and the
@@ -642,7 +697,17 @@ def composite_cut(
     beat_durations: list[float] = []
     t = 0.0
     final = None
-    notxt_path = output_path.with_suffix(".notxt.mp4")
+    # Both intermediates are named per ATTEMPT, not per cut. The job fencing in
+    # worker/tasks/common.py keeps a superseded run from writing the database, but it says nothing
+    # about the filesystem: the reaper can resume a stale `render` job while the original process is
+    # still alive (a false-positive staleness detection is a documented, non-exotic case), and two
+    # renders of one cut sharing a fixed temp name is exactly the bug asset_sourcer._tmp_path_for
+    # already exists to prevent — one writer's os.replace finding the other's file gone.
+    attempt = uuid.uuid4().hex[:8]
+    notxt_path = output_path.with_suffix(f".{attempt}.notxt.mp4")
+    # Named per attempt, so unlike the old fixed name nothing ever overwrites it: both intermediates
+    # have to be removed on EVERY exit, not just the ffmpeg-exit-code path (see the finally below).
+    tmp_path = output_path.with_suffix(f".{attempt}.tmp.mp4")
 
     # `stack` owns closing every real VideoFileClip/AudioFileClip opened
     # anywhere in this render, at whatever depth — _build_beat_clip() and its
@@ -723,10 +788,10 @@ def composite_cut(
             beat_transcripts: list[list | None] = [
                 (tr.words or None) if tr else None for tr in transcripts
             ]
-            text_filter = _build_text_filter(beats, beat_durations, beat_transcripts, text_color)
+            spoken = _build_spoken_captions(beats, beat_durations, beat_vo_paths, transcripts)
+            text_filter = _build_text_filter(beats, beat_durations, beat_transcripts, text_color, spoken)
             # Write to a temp path first; atomic replace so a killed process never
             # leaves a half-written servable file.
-            tmp_path = output_path.with_suffix(".tmp.mp4")
             ffmpeg_args = _build_ffmpeg_args(
                 notxt_path, tmp_path, text_filter,
                 music_path=music_path, has_vo_audio=bool(vo_tracks),
@@ -734,7 +799,6 @@ def composite_cut(
             )
             result = subprocess.run(ffmpeg_args, capture_output=True)
             if result.returncode != 0:
-                tmp_path.unlink(missing_ok=True)
                 raise RuntimeError(
                     f"FFmpeg text/audio pass failed (exit {result.returncode}):\n"
                     + result.stderr.decode(errors="replace")
@@ -760,7 +824,7 @@ def composite_cut(
             cue_offset = 0.0
             for bi, (beat, duration) in enumerate(zip(beats, beat_durations)):
                 tr = transcripts[bi] if bi < len(transcripts) else None
-                beat_segments = tr.segments if tr else []
+                beat_segments = spoken[bi] or (tr.segments if tr else [])
                 if not beat_segments:
                     beat_segments = _proportional_caption_cues(beat.get("vo_script", ""), duration)
                 for cue in beat_segments:
@@ -776,6 +840,7 @@ def composite_cut(
             subtitle_path = srt_writer.write_srt(srt_cues, output_path.with_suffix(".srt"))
         finally:
             notxt_path.unlink(missing_ok=True)
+            tmp_path.unlink(missing_ok=True)   # a no-op once os.replace moved it
             try:
                 final.close()
             except Exception:

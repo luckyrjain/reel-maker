@@ -712,3 +712,67 @@ def test_render_cut_records_every_render_artifact_column():
     assert cut.rendered_guide_fingerprint == hashlib.sha256(
         json.dumps(_GUIDE, sort_keys=True).encode()
     ).hexdigest()[:64]
+
+
+def test_each_beat_is_asked_for_enough_clips_for_its_length():
+    from worker.tasks.render import render_cut
+
+    job, cut, reel = _job(), _cut(), _reel()
+    guide = cut.guide
+    cut.guide = {**guide, "beats": [{**b, "duration_s": s} for b, s in zip(guide["beats"], (3.0, 9.0, 30.0))]}
+    db = MagicMock()
+    db.get.side_effect = lambda model, _id: job if model is models.Job else (cut if model is models.Cut else reel)
+    with (
+        patch("worker.tasks.common.SessionLocal", return_value=db),
+        patch("worker.tasks.render.get_asset_sourcer"),
+        patch("worker.tasks.render.get_wiki_sourcer"),
+        patch("worker.tasks.render.get_hf_sourcer"),
+        patch("worker.tasks.render.get_hf_video_sourcer"),
+        patch("worker.tasks.render.get_tts_provider"),
+        patch("worker.tasks.render.resolve_or_reuse", return_value=[(MagicMock(), None)]) as resolve,
+        patch("worker.tasks.render.record_stage"),
+        patch("worker.tasks.render.composite_cut", return_value=(42.0, ["thumb.jpg"], _FAKE_SRT_PATH)),
+    ):
+        render_cut(1)
+    assert [(c.kwargs["shots"], c.kwargs["min_duration_s"]) for c in resolve.call_args_list] == [
+        (1, 3.0), (3, 4.0), (6, 4.0)]
+
+
+def test_every_beat_gets_its_first_clip_before_any_beat_gets_more():
+    from engine.render import safe_fetch
+    from worker.tasks.render import render_cut
+
+    job, cut, reel = _job(), _cut(), _reel()
+    guide = cut.guide
+    cut.guide = {**guide, "beats": [{**b, "duration_s": s} for b, s in zip(guide["beats"], (9.0, 30.0, 3.0))]}
+    db = MagicMock()
+    db.get.side_effect = lambda model, _id: job if model is models.Job else (cut if model is models.Cut else reel)
+    asked, now = [], [0.0]
+
+    def resolve(db, cut, beat_index, first_only, **kwargs):
+        asked.append((beat_index, first_only, safe_fetch._asset_deadline_at.get() - now[0]))
+        now[0] += 100.0
+        if beat_index == 1:
+            return [(None, None)]                       # nothing found: not looked up (and paid for) again
+        return [(MagicMock(), Path(f"{beat_index}-{n}.mp4")) for n in range(1 if first_only else 3)]
+
+    with (
+        patch("worker.tasks.common.SessionLocal", return_value=db),
+        patch("worker.tasks.render.get_asset_sourcer"),
+        patch("worker.tasks.render.get_wiki_sourcer"),
+        patch("worker.tasks.render.get_hf_sourcer"),
+        patch("worker.tasks.render.get_hf_video_sourcer"),
+        patch("worker.tasks.render.get_tts_provider"),
+        patch("worker.tasks.render.resolve_or_reuse", side_effect=resolve),
+        patch("worker.tasks.render.record_stage"),
+        patch("worker.tasks.render.composite_cut", return_value=(42.0, ["thumb.jpg"], _FAKE_SRT_PATH)) as composite,
+        patch.object(safe_fetch, "_monotonic", lambda: now[0]),
+        patch("worker.tasks.render.heartbeat") as beat,
+    ):
+        render_cut(1)
+    progress = [c.args[2] for c in beat.call_args_list]
+    assert progress == [26, 43, 60, 63, 70]
+    assert asked == [(0, True, 1200.0), (1, True, 1100.0), (2, True, 1000.0), (0, False, 900.0)]
+    assert composite.call_args.kwargs["beat_video_paths"] == [
+        [Path("0-0.mp4"), Path("0-1.mp4"), Path("0-2.mp4")], [None], [Path("2-0.mp4")]]
+    assert cut.black_frame_beat_indices == [1]

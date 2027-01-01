@@ -5,6 +5,9 @@ what it deliberately does not do. It is not a wishlist; every requirement below 
 the actual code or in `CLAUDE.md`/`docs/roadmap.md`. For module-level detail see
 `docs/architecture.md`; for the engineering rationale behind major decisions see `docs/design.md`.
 
+It covers reels only. The kids learning app in the same repository has its own requirements:
+`docs/specs/2026-12-learning-p0-build-spec.md`.
+
 ---
 
 ## Problem statement
@@ -54,7 +57,7 @@ content team or a managed platform.
 
 `POST /api/reels` (`ui/templates/index.html`, the home page). The operator pastes either loose
 topic context or a structured script (≥3 ALL-CAPS section headers, auto-detected, or explicitly
-forced via the "Generation path" dropdown: `auto` / `structured` / `standard`), picks a niche,
+forced via the "How the script is written" dropdown: `auto` / `structured` / `standard`), picks a niche,
 target platforms (YouTube Shorts / Instagram Reels checked by default; TikTok available for
 render/review only, publishing not implemented), voiceover mode, and optionally a per-reel TTS
 voice and on-screen text color (both from curated lists).
@@ -149,6 +152,8 @@ causing topic drift — see CLAUDE.md's topic-fence notes).
   frame (flagged, never a silent failure).
 - Assets are pinned per beat and reused across re-renders unless `visual_direction` actually
   changed (fingerprinted).
+- Footage changes every 2 to 4 seconds: up to six different clips for one beat, and no clip in two beats
+  while there are others.
 - A beat naming exactly two subjects renders as a 2-up side-by-side collage; 1 or 3+ uses
   sequential Ken Burns sub-clips.
 
@@ -161,7 +166,8 @@ causing topic drift — see CLAUDE.md's topic-fence notes).
 - Four thumbnail candidates sampled per render; the operator picks one.
 
 **Review / edit**
-- Every beat field, caption, and hashtags are editable in `in_review`; an edit only dirties the
+- Every beat field, caption, and hashtags are editable in `draft`, `in_review` and `failed` (never once
+  posted); an edit only dirties the
   stored guide (and the publish-time staleness fingerprint) when the normalized value actually
   changed.
 - Re-render only re-resolves beats whose `visual_direction` changed.
@@ -216,6 +222,7 @@ causing topic drift — see CLAUDE.md's topic-fence notes).
   enclosing job but still needs an honest, queryable failure signal.
 
 **Security**
+- Every page needs the login (`APP_PASSWORD`), except the OAuth callback and a signed, expiring video link.
 - OAuth tokens (`Credential.token_blob`/`refresh_token_blob`) are encrypted at rest (Fernet);
   plaintext storage with a warning is the deliberate dev-mode fallback, not production behavior.
 - Per-reel TTS voice and on-screen text color are both curated-list selections, not free text —
@@ -259,8 +266,8 @@ is not yet built" — these are the real, currently-documented gaps, not an inve
   sample was judged the same overfitting risk `PerformanceNote`s were designed to avoid on the
   prompt side.
 - **Logo/watermark overlay and per-channel presets** — Phase 6 creative-range items not started.
-- **Auth/rate-limiting scope decision** — the one remaining open item under Phase 7 production
-  hardening.
+- **Request limits** — the app has a login for one person (`APP_PASSWORD`) and no rate limit.
+- Smaller defects: `docs/backlog.md`.
 
 ---
 

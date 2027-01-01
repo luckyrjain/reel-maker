@@ -1,0 +1,24 @@
+{# The whole content of one package. `src(sha256)` supplies the media URL. Shared by the parent's
+   preview and the teacher's pack, so both see the same thing (a printed pack has no sound or video). #}
+{% macro media(items, src, max_height=300) %}
+{% for m in items %}
+{% if m.kind == "image" %}<img src="{{ src(m.sha256) }}" alt="{{ m.alt }}" style="max-width:100%;max-height:{{ max_height }}px;display:block;margin:6px auto;">
+<p class="form-hint" style="margin:0;">Picture description: {{ m.alt }} · Rights: {{ m.rights }}</p>
+{% elif m.kind == "video" %}<video controls playsinline preload="metadata" src="{{ src(m.sha256) }}" style="max-width:100%;display:block;margin:6px auto;background:#000;"></video>
+<p class="form-hint" style="margin:0;">Video: {{ m.alt }} · Rights: {{ m.rights }}</p>
+{% else %}<audio controls src="{{ src(m.sha256) }}"></audio><p class="form-hint" style="margin:0;">Recording: {{ m.alt }} · Rights: {{ m.rights }}</p>{% endif %}
+{% endfor %}
+{% endmacro %}
+{% macro content(c, src) %}
+{% if c.type == "LESSON" %}
+{% for s in c.scenes %}
+<div class="item"><p class="form-hint" style="margin:0;">Screen {{ loop.index }} · {{ s.kind|replace("_", " ") }}</p>
+{{ media(s.media, src) }}<p>{{ s.text }}</p>{% if s.narration != s.text %}<p class="form-hint" style="margin:0;">Read aloud: {{ s.narration }}</p>{% endif %}</div>
+{% endfor %}
+{% else %}
+<div class="item"><p><strong>{{ c.prompt }}</strong></p>{{ media(c.media, src) }}
+<ul style="list-style:none;padding:0;">{% for o in c.options %}<li style="padding:3px 8px;{% if o.option_id == c.correct_option_id %}background:#dcfce7;font-weight:600;{% endif %}">{{ o.text }}{% if o.option_id == c.correct_option_id %} ✓ correct{% endif %}{{ media(o.media, src, 150) }}</li>{% endfor %}</ul>
+<p>Hint: {{ c.hint }}</p><p>Explanation: {{ c.explanation }}</p><p class="form-hint" style="margin:0;">Read aloud: {{ c.narration }}</p>
+{% if c.covers %}<p class="form-hint" style="margin:0;">Proves: {{ c.covers|join(", ") }}</p>{% endif %}</div>
+{% endif %}
+{% endmacro %}

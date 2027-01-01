@@ -50,6 +50,7 @@ One row per platform per reel. All generated content for a platform lives here.
 | `subtitle_path` | varchar(500), nullable | Absolute path to the SRT caption file `composite_cut()` writes alongside the MP4 (Whisper `.segments`, or the proportional vo_script-sentence-split fallback when Whisper isn't installed). `None` when the render produced nothing to caption (e.g. silent voiceover_mode) or the cut predates this feature. Written by `render_output.record()` (called from `render_cut`), replaced wholesale on re-render — see `engine/render/srt.py`. |
 | `duration_s` | float | Actual rendered duration in seconds |
 | `status` | enum `CutStatus` | See state machine |
+| `approved_at` | timestamptz | Set by Approve, cleared by Back-to-review, by a new render and by an edit. Publishing requires it: `status` alone cannot say whether a `failed` cut was ever approved, since that state is reached both by a failed publish and by a failed re-render (migration `0023`) |
 | `published_at` | timestamptz | Set when publish completes |
 | `platform_post_id` | varchar(255) | YouTube video ID or IG media ID |
 | `views` | integer | Latest pull from `pull_publish_metrics()`; `null` until first pull |
@@ -221,6 +222,27 @@ Deliberately **not** automated few-shot injection of raw past-reel content — s
 
 ---
 
+## Learning tables
+
+The kids learning app (`docs/specs/2026-12-learning-p0-build-spec.md`) keeps its own tables, all named `kls_…`. None of them points at a reel or a cut.
+
+| Table | Holds | Points at |
+|---|---|---|
+| `kls_package` | One lesson or question. `code`, the primary key, is the SHA-256 of `content`, which never changes. `status`: `draft`, `approved`, `released`, `revoked` | – |
+| `kls_approval` | Who approved one package: `parent`, `educator`, `elder`, `ai_check`, or `ai_failed` (which allows nothing). One of each role per package | `kls_package` |
+| `kls_lesson` | One run that makes a lesson: `skill`, `version`, the `draft`, the parent's `note`, `status` (`queued`, `working`, `ready`, `failed`), `step`, `error`, and `run`, which stops a replaced run from writing. `more` = only new questions for a lesson in use | – |
+| `kls_course` | A subject taught in chapters: `area` (none for the parent's own), `planned_level`, `active`, `wanted_at` ("Make this next"), `next_try` | – |
+| `kls_chapter` | One lesson of a course: `level`, `position`, `title`, `brief`, `skill` once it is being made, `skipped`, `tries`, `next_try` | `kls_course` |
+| `kls_studio` | One row: whether lessons are made by themselves (`on`), how many should wait (`stock`), and the state of the worker (`busy_until`, `failures`, `wait_until`, `error`) | – |
+| `kls_child` | A nickname, never a name; age band, `status`, the parent's next pick, and which backup key is used | `kls_package` |
+| `kls_pairing_code`, `kls_device` | One-use codes and connected devices. Only SHA-256 hashes are stored | `kls_child` |
+| `kls_shown` | Each lesson or question a child has been sent, with the order of the options | `kls_child`, `kls_package` |
+| `kls_event` | What the child did (`open`, `finish`, `hint`, `answer`, `skip`). Only added to. Stages are worked out from it and never stored | `kls_shown` |
+
+`PACKAGE_TRANSITIONS` in `api/state.py` holds the moves of a package: `draft → approved → released → revoked`, back from `released` to `approved` after a restore, and back from `approved` to `draft` when an AI check adds a note or a failure. `revoked` is final.
+
+---
+
 ## Entity relationships
 
 ```
@@ -297,6 +319,8 @@ draft ──► rendering ──► in_review ──► rendering  (re-render)
 | `failed` | `approved` | Publish retry — `trigger_publish()` auto-resets `failed` → `approved` (no re-render needed: bad credentials, network error, a safety/staleness gate), or reaper rollback after a failed publish job |
 
 `"failed"` is deliberately ambiguous between a failed render and a failed publish — see `api/state.py::CUT_TRANSITIONS`'s own comment. Which retry target applies is decided by which endpoint the operator hits, not tracked on the Cut itself. `latest_failed_job_for_cut()` (`api/routers/cuts.py`) surfaces the real `job.error` for whichever failure actually happened, regardless of this ambiguity.
+
+The guide, caption and hashtags can be edited in `draft`, `in_review` and `failed`, as long as the cut was never posted. An edit does not change the status.
 
 ---
 

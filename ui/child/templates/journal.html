@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Things I have done{% endblock %}
+{% block main %}
+<h1>Things I have done</h1>
+{% for day, names in days %}
+<h2>{{ "Today" if day == today else ("Yesterday" if day == yesterday else day.strftime("%A") ~ " " ~ day.day ~ " " ~ day.strftime("%B")) }}</h2>
+<ul class="journal">{% for name in names %}<li>{{ name }}</li>{% endfor %}</ul>
+{% else %}<p>Your list starts after your first go.</p>{% endfor %}
+{% if activity %}
+<h2>Coming up next</h2>
+<section class="card">
+    <h3>{{ activity|name_of }}</h3>
+    {# Showing what is next and making the child walk back home to start it was a dead end. #}
+    <form method="post" action="/activities/{{ activity.code }}/open"><button type="submit">Start this</button></form>
+</section>
+{% endif %}
+<p><a class="button quiet" href="/home">My page</a></p>
+{% endblock %}

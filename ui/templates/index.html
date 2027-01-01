@@ -3,19 +3,20 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Reel Maker</title>
-    <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
+    <title>New reel — Reel Maker</title>
+    {# Vendored, not from a CDN: this is a local-first tool, so an offline machine or an unpkg
+       outage used to kill every htmx interaction on the page silently. #}
+    <script src="/static/htmx.min.js"></script>
     <script src="/static/htmx-errors.js"></script>
     <link rel="stylesheet" href="/static/main.css">
 </head>
 <body>
     <main>
-        <div class="page-nav">
-            <a href="/api/reels">All reels →</a>
-            <a href="/api/insights">Insights →</a>
-            <a href="/api/credentials">Connected accounts →</a>
-        </div>
-        <h1>Reel Maker</h1>
+        {% include "fragments/nav.html" %}
+        <h1>New reel</h1>
+        <p class="form-hint" style="margin-bottom:20px;">Paste a script, or just notes. The app writes
+            the script if you haven't, finds the footage, records the voiceover, and hands you a
+            vertical video to review before anything is published.</p>
 
         <form hx-post="/api/reels"
               hx-target="#result"
@@ -24,7 +25,7 @@
 
             <label>
                 Context
-                <textarea name="context" rows="14"
+                <textarea name="context" rows="14" aria-describedby="context-hint"
                           hx-post="/api/reels/estimate"
                           hx-trigger="load, keyup delay:500ms changed, change"
                           hx-target="#cost-estimate"
@@ -47,10 +48,10 @@ Punchy closing line. Subscribe / comment / share prompt.
 [Visual: Team or subject celebration]"
                           required></textarea>
             </label>
-            <p class="form-hint">
-                3+ ALL-CAPS section headers → fast structured path (~60–120 s).
-                Unstructured text → standard LLM path (~2–5 min, up to 3 retries).
-                Include full subject names so player photos are auto-sourced.
+            <p class="form-hint" id="context-hint">
+                Write 3 or more ALL-CAPS section headers and the app follows your script (about 1–2
+                minutes). Plain notes and it writes the script for you (2–5 minutes). Include full
+                names so photos can be found automatically.
             </p>
 
             <label>
@@ -116,27 +117,27 @@ Punchy closing line. Subscribe / comment / share prompt.
                 </label>
 
                 <label style="flex:1;min-width:160px;">
-                    Generation path
+                    How the script is written
                     <select name="generation_path"
                             hx-post="/api/reels/estimate"
                             hx-trigger="change"
                             hx-target="#cost-estimate"
                             hx-swap="outerHTML"
                             hx-include="closest form">
-                        <option value="auto" selected>Auto-detect</option>
-                        <option value="structured">I wrote a script (fast, ~90s)</option>
-                        <option value="standard">Generate from topic (full LLM)</option>
+                        <option value="auto" selected>Decide for me</option>
+                        <option value="structured">I wrote the script: use my words (about 90 seconds)</option>
+                        <option value="standard">Write the script for me (2–5 minutes)</option>
                     </select>
                 </label>
             </div>
 
             <div id="cost-estimate" class="cost-estimate"></div>
 
-            <button type="submit">Generate guide</button>
-            <span id="spinner" class="htmx-indicator">Generating…</span>
+            <button type="submit">Write the script</button>
+            <span id="spinner" class="htmx-indicator">Starting…</span>
         </form>
 
-        <div id="result" style="margin-top: 28px;"></div>
+        <div id="result" role="status" aria-live="polite" style="margin-top: 28px;"></div>
     </main>
 </body>
 </html>

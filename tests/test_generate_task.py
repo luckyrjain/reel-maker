@@ -1,4 +1,5 @@
 """Tests for the generate_guide task's failure handling — missing rows and retries."""
+from contextlib import ExitStack
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -578,8 +579,8 @@ def test_seeded_performance_notes_survive_past_attempt_1_on_retry():
 
     def _combined_score_side_effect(rule_s, rule_i, guide, context, db=None, reel_id=None, attempt=None):
         if attempt == 1:
-            return 30, ["Weak hook — add a question or direct address"]
-        return 90, []
+            return 30, ["Weak hook — add a question or direct address"], []
+        return 90, [], []
 
     with (
         patch("engine.observability.paid_call_count", return_value=0),
@@ -633,7 +634,7 @@ def test_active_performance_notes_text_is_correctly_extracted_and_seeded():
             return_value=[{"role": "system", "content": "x"}],
         ) as mock_build_messages,
         patch("worker.tasks.generate.score_guide", return_value=(0, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("worker.tasks.generate._enrich_standard_path_guide"),
         patch("worker.tasks.generate.generate_hook_variants", return_value=[]),
         patch("worker.tasks.generate._generate_caption_hashtags", return_value=("", [])),
@@ -690,7 +691,7 @@ def test_structured_path_success_does_not_nameerror_on_performance_notes():
         patch("worker.tasks.generate.resolve_generation_path", return_value="structured"),
         patch("worker.tasks.generate._generate_from_structured_script", return_value=structured_guide),
         patch("worker.tasks.generate.score_guide", return_value=(90, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("worker.tasks.generate.generate_hook_variants", return_value=[]),
         patch("worker.tasks.generate.build_messages") as mock_build_messages,
     ):
@@ -700,6 +701,73 @@ def test_structured_path_success_does_not_nameerror_on_performance_notes():
     assert job.status == models.JobStatus.done
     assert job.meta.get("performance_note_ids") == [7]
     assert job.meta.get("quality_score") == 90
+
+
+# ── the non-waivable floors, across the retry loop ───────────────────────────
+
+def _floor_ctx(floors):
+    """A context whose every attempt scores 100 and fails a floor: the score must not buy it off."""
+    reel = _reel()
+    llm = MagicMock()
+    llm.complete.return_value = _valid_guide_raw()
+    return _generation_context(reel, MagicMock(), llm=llm), (100, floors, floors)
+
+
+def _floor_patches(stack, scored):
+    """Enter the shared patches and return the caption-regeneration mock the tests assert on."""
+    for p in (
+        patch("engine.observability.paid_call_count", return_value=0),
+        patch("worker.tasks.generate.score_guide", return_value=(100, [])),
+        patch("worker.tasks.generate._combined_score", return_value=scored),
+        patch("worker.tasks.generate._enrich_standard_path_guide"),
+        patch("worker.tasks.generate.build_messages", return_value=[{"role": "system", "content": "x"}]),
+    ):
+        stack.enter_context(p)
+    return stack.enter_context(patch("worker.tasks.generate._maybe_regenerate_caption_hashtags"))
+
+
+def test_three_attempts_that_all_fail_a_floor_produce_no_guide():
+    """The failure mode best-of-N must not paper over.
+
+    Best-of-N exists so a near-miss is not wasted. A guide refused for inventing facts is not a
+    near-miss, and three of them are not three chances to ship one — so the task fails with the
+    reason rather than accepting the highest-scoring refusal."""
+    from worker.tasks.generate import _run_standard_path_attempts
+
+    ctx, scored = _floor_ctx(["factual accuracy scored 4/20, below the floor of 12"])
+    with ExitStack() as stack:
+        caption = _floor_patches(stack, scored)
+        with pytest.raises(ValueError, match="non-waivable quality floors"):
+            _run_standard_path_attempts(ctx, stubs=None)
+
+    caption.assert_not_called()   # nothing was accepted, so nothing should be polished
+
+
+def test_the_floor_failure_says_which_attempt_and_which_dimension():
+    """A refusal the operator cannot explain is not much better than the bad guide it replaced."""
+    from worker.tasks.generate import _run_standard_path_attempts
+
+    ctx, scored = _floor_ctx(["hallucination risk scored 3/20, below the floor of 12"])
+    with ExitStack() as stack:
+        _floor_patches(stack, scored)
+        with pytest.raises(ValueError) as caught:
+            _run_standard_path_attempts(ctx, stubs=None)
+
+    message = str(caught.value)
+    assert "attempt 1" in message and "attempt 3" in message
+    assert "hallucination risk scored 3/20" in message
+
+
+def test_a_guide_that_clears_the_floors_is_still_accepted():
+    """The control: the floors must refuse bad guides, not every guide."""
+    from worker.tasks.generate import _run_standard_path_attempts
+
+    ctx, _ = _floor_ctx([])
+    with ExitStack() as stack:
+        _floor_patches(stack, (100, [], []))
+        result = _run_standard_path_attempts(ctx, stubs=None)
+
+    assert result.guide is not None and result.score == 100
 
 
 def test_structured_path_success_does_not_regenerate_caption_hashtags_a_second_time():
@@ -748,7 +816,7 @@ def test_structured_path_success_does_not_regenerate_caption_hashtags_a_second_t
         patch("worker.tasks.generate.resolve_generation_path", return_value="structured"),
         patch("worker.tasks.generate._generate_from_structured_script", return_value=structured_guide),
         patch("worker.tasks.generate.score_guide", return_value=(90, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("worker.tasks.generate.generate_hook_variants", return_value=[]),
         patch("worker.tasks.generate.build_messages") as mock_build_messages,
         patch("worker.tasks.generate._generate_caption_hashtags") as mock_caption,
@@ -821,7 +889,7 @@ def test_stale_structured_fallback_does_not_leak_into_a_clean_success():
         patch("worker.tasks.generate.resolve_generation_path", return_value="structured"),
         patch("worker.tasks.generate._generate_from_structured_script", return_value=structured_guide),
         patch("worker.tasks.generate.score_guide", return_value=(90, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("worker.tasks.generate.generate_hook_variants", return_value=[]),
         patch("worker.tasks.generate.build_messages") as mock_build_messages,
     ):
@@ -876,8 +944,8 @@ def test_genuine_structured_fallback_still_recorded_after_the_strip():
 
     def _combined_score_side_effect(rule_s, rule_i, guide, context, db=None, reel_id=None, attempt=None):
         if attempt == 1:
-            return 30, ["Weak hook — add a question or direct address"]
-        return 90, []
+            return 30, ["Weak hook — add a question or direct address"], []
+        return 90, [], []
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
@@ -1102,7 +1170,7 @@ def test_hidden_text_in_a_stored_note_never_reaches_the_generation_prompt():
             return_value=[{"role": "system", "content": "x"}],
         ) as mock_build_messages,
         patch("worker.tasks.generate.score_guide", return_value=(0, [])),
-        patch("worker.tasks.generate._combined_score", return_value=(90, [])),
+        patch("worker.tasks.generate._combined_score", return_value=(90, [], [])),
         patch("worker.tasks.generate._enrich_standard_path_guide"),
         patch("worker.tasks.generate.generate_hook_variants", return_value=[]),
         patch("worker.tasks.generate._generate_caption_hashtags", return_value=("", [])),
@@ -1114,3 +1182,152 @@ def test_hidden_text_in_a_stored_note_never_reaches_the_generation_prompt():
     assert mock_build_messages.call_args_list[0].kwargs.get("prior_feedback") == ["Real advice."]
     assert job.meta["performance_note_ids"] == [41, 42]
 
+
+
+# ── the floors on the structured path, and the "I wrote a script" carve-out ───
+
+def _structured_floor_patches(stack, scored):
+    """Everything _try_structured_path calls out to, so only its own branching is under test."""
+    for p in (
+        patch("worker.tasks.generate.heartbeat"),
+        patch("worker.tasks.generate._generate_from_structured_script",
+              return_value=MagicMock(niche="football", cuts=[MagicMock(beats=[])])),
+        patch("worker.tasks.generate.clean_guide"),
+        patch("worker.tasks.generate.score_guide", return_value=(100, [])),
+        patch("worker.tasks.generate._combined_score", return_value=scored),
+    ):
+        stack.enter_context(p)
+
+
+def test_a_floor_failure_on_an_auto_detected_structured_guide_falls_through():
+    """The structured path is the DEFAULT for a pasted script, and nothing tested its floor gate:
+    replacing the whole condition with `if False:` left 180 tests passing."""
+    from worker.tasks.generate import _try_structured_path
+
+    floors = ["factual accuracy scored 4/20, below the floor of 12"]
+    ctx = _generation_context(_reel(), MagicMock(), own_script=False)
+    with ExitStack() as stack:
+        _structured_floor_patches(stack, (100, floors, floors))
+        result = _try_structured_path(ctx, stubs=[])
+
+    assert result.guide is None, "a floor failure must not be accepted, whatever it scored"
+    assert ctx.job.meta["structured_fallback"] is True
+    assert ctx.job.meta["structured_floor_failures"] == floors
+
+
+def test_a_floor_failure_on_a_script_the_person_wrote_is_kept_as_advice():
+    """The deliberate carve-out, which had no test in either direction.
+
+    The floors exist to stop a wrong guide WINNING against alternatives. With "I wrote a script"
+    there are none — `generate_guide` raises rather than letting the standard path replace the
+    person's words — so the verdict is recorded and the guide is kept. Falling through here would
+    silently replace what they wrote, which is the one thing that path exists to prevent."""
+    from worker.tasks.generate import _try_structured_path
+
+    floors = ["factual accuracy scored 4/20, below the floor of 12"]
+    ctx = _generation_context(_reel(), MagicMock(), own_script=True)
+    with ExitStack() as stack:
+        _structured_floor_patches(stack, (100, floors, floors))
+        result = _try_structured_path(ctx, stubs=[])
+
+    assert result.guide is not None, "the person's own script must not be thrown away"
+    assert ctx.job.meta["own_script_floor_failures"] == floors
+    assert "structured_fallback" not in ctx.job.meta
+
+
+def test_a_guide_accepted_without_the_judge_ever_running_is_not_recorded_as_clean():
+    """`_combined_score` returns early below `_JUDGE_RULE_MIN` (55) with an EMPTY floor list, because
+    the judge — the only thing that scores the floored dimensions — was never asked. That empty list
+    is indistinguishable from "measured and clean", so a best-of-N guide whose factual accuracy was
+    never checked read as one that had passed.
+
+    Accepting it stays deliberate (a weak guide is editable, and a person approves every cut), but it
+    is now recorded as unmeasured rather than passed."""
+    from worker.tasks.generate import _run_standard_path_attempts
+
+    reel = _reel()
+    llm = MagicMock()
+    llm.complete.return_value = _valid_guide_raw()
+    ctx = _generation_context(reel, MagicMock(), llm=llm)
+    with ExitStack() as stack:
+        # rule 40 < 55: the judge never runs, so _combined_score's real early return fires.
+        for p in (
+            patch("engine.observability.paid_call_count", return_value=0),
+            patch("worker.tasks.generate.score_guide", return_value=(40, ["weak"])),
+            patch("worker.tasks.generate._enrich_standard_path_guide"),
+            patch("worker.tasks.generate.build_messages", return_value=[{"role": "system", "content": "x"}]),
+            patch("worker.tasks.generate._maybe_regenerate_caption_hashtags"),
+        ):
+            stack.enter_context(p)
+        result = _run_standard_path_attempts(ctx, stubs=None)
+
+    assert result.guide is not None, "a weak guide is still accepted and still editable"
+    assert ctx.job.meta["floors_unmeasured"] is True
+
+
+def test_a_judged_guide_accepted_by_best_of_n_is_not_flagged_unmeasured():
+    """The control: above the judge threshold the floors WERE measured and came back clean, so the
+    flag must stay off — otherwise it means nothing."""
+    from worker.tasks.generate import _run_standard_path_attempts
+
+    ctx, _ = _floor_ctx([])
+    with ExitStack() as stack:
+        _floor_patches(stack, (60, [], []))        # judged, clean, below the 65 threshold
+        result = _run_standard_path_attempts(ctx, stubs=None)
+
+    assert result.guide is not None
+    assert "floors_unmeasured" not in (ctx.job.meta or {})
+
+
+def test_a_judge_that_came_back_with_nothing_is_recorded_as_unmeasured(db_session):
+    """The floors fail OPEN when the judge produces no dimensions — an outage, or a model the
+    provider has retired. That is deliberate, but a neutral 50 with no dimensions is otherwise
+    indistinguishable from a guide the judge measured and liked, and the only symptom is a
+    suspiciously round score. The shipped NVIDIA default answered `410 Gone` for a while and looked
+    exactly like this, which is how it went unnoticed."""
+    from engine.generation.llm_judge import Judgement
+    from worker.tasks.generate import _combined_score
+
+    reel = _reel()
+    db_session.add(models.Reel(context=reel.context, status=models.ReelStatus.generating))
+    db_session.commit()
+    stored = db_session.query(models.Reel).one()
+
+    failed = Judgement(score=50, issues=["judge unavailable"], dimensions=None)
+    with patch("worker.tasks.generate.judge", return_value=failed), \
+         patch("worker.tasks.generate.get_enrichment_provider", return_value=MagicMock(model="m", billing_label="nvidia")), \
+         patch("engine.observability.paid_call_count", return_value=0):
+        score, issues, floors = _combined_score(
+            90, [], MasterGuide.model_validate_json(_valid_guide_raw()), "ctx", db=db_session, reel_id=stored.id, attempt=1,
+        )
+
+    assert floors == [], "it must not refuse the guide — the floors fail open here by design"
+    event = (db_session.query(models.StageEvent)
+             .filter(models.StageEvent.stage == "judge", models.StageEvent.reel_id == stored.id).one())
+    assert event.detail["floors_unmeasured"] is True
+    assert "dimensions" not in event.detail
+
+
+def test_a_judge_that_answered_records_its_dimensions_and_no_unmeasured_flag(db_session):
+    """The control: the flag means nothing if it is not absent when the judge did its job."""
+    from engine.generation.llm_judge import Judgement
+    from worker.tasks.generate import _combined_score
+
+    reel = _reel()
+    db_session.add(models.Reel(context=reel.context, status=models.ReelStatus.generating))
+    db_session.commit()
+    stored = db_session.query(models.Reel).one()
+
+    dims = {"factual_accuracy": 20, "expertise_depth": 20, "natural_speech": 20,
+            "hallucination_risk": 20, "shareability": 20}
+    ok = Judgement(score=100, issues=[], dimensions=dims)
+    with patch("worker.tasks.generate.judge", return_value=ok), \
+         patch("worker.tasks.generate.get_enrichment_provider", return_value=MagicMock(model="m", billing_label="nvidia")), \
+         patch("engine.observability.paid_call_count", return_value=0):
+        _combined_score(90, [], MasterGuide.model_validate_json(_valid_guide_raw()), "ctx",
+                        db=db_session, reel_id=stored.id, attempt=1)
+
+    event = (db_session.query(models.StageEvent)
+             .filter(models.StageEvent.stage == "judge", models.StageEvent.reel_id == stored.id).one())
+    assert event.detail["dimensions"] == dims
+    assert "floors_unmeasured" not in event.detail

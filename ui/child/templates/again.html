@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Watch again{% endblock %}
+{% block main %}
+<h1>Watch again</h1>
+{% for lesson in lessons %}
+<form method="post" action="/activities/{{ lesson.code }}/open"><button type="submit">{{ lesson|name_of }}</button></form>
+{% else %}<p>Your lessons come here when you have finished them.</p>{% endfor %}
+<p><a class="button" href="/home">Home</a></p>
+{% endblock %}

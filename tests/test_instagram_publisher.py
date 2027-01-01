@@ -49,7 +49,9 @@ def test_publish_full_flow_returns_media_id():
 
     create_call = mock_post.call_args_list[0]
     assert create_call.args[0] == "https://graph.facebook.com/v19.0/ig123/media"
-    assert create_call.kwargs["data"]["video_url"] == "https://reels.example.com/api/cuts/42/video"
+    video_url = create_call.kwargs["data"]["video_url"]
+    assert video_url.startswith("https://reels.example.com/api/cuts/42/video?expires=")
+    assert "&signature=" in video_url
     assert create_call.kwargs["data"]["media_type"] == "REELS"
 
     publish_call = mock_post.call_args_list[1]

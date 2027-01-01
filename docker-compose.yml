@@ -1,14 +1,18 @@
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: reelmaker
       POSTGRES_USER: reelmaker
       POSTGRES_PASSWORD: reelmaker
+    # Loopback only: these services have no real password, and a bare "5432:5432"
+    # publishes them to every device on the network.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks: [default, child_only]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U reelmaker"]
       interval: 5s
@@ -17,21 +21,22 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 5
 
-  # api / worker-generation / worker-rendering / beat all build from the same image
-  # (Dockerfile) — see its own comment for why one image, not four. Each overrides
+  # api / worker-generation / worker-learning / worker-rendering / beat all build from the same image
+  # (Dockerfile) — see its own comment for why one image, not five. Each overrides
   # `command:` for its role; `environment:` is repeated per service rather than
   # factored into a single `x-app-env` YAML anchor so `docker compose config` stays
   # simple to read for anyone debugging one service's env in isolation.
   #
-  # Migrations are NOT run automatically by any of these services — with 4 worker
+  # Migrations are NOT run automatically by any of these services — with several worker
   # replicas potentially starting at once, baking `alembic upgrade head` into a
   # container's own startup means N containers racing the same migration
   # concurrently. Run it once, explicitly, before first `up` (or after pulling a new
@@ -39,13 +44,25 @@ services:
   #   docker compose run --rm api alembic upgrade head
   api:
     build: .
+    image: reel-maker-app  # one name for all, so that no service is left on an older build
+    restart: unless-stopped
+    # tini as PID 1 reaps orphaned child processes. Without it, any grandchild
+    # process that gets reparented to PID 1 (uvicorn itself never waits on
+    # processes it didn't start) becomes a permanent zombie — and once one
+    # accumulates, the container stops responding to new connections and
+    # can't even be `docker restart`ed (the daemon refuses: "PID is zombie
+    # and can not be killed"), only `docker compose up -d --force-recreate`
+    # or a Docker Desktop restart clears it. Seen twice in practice.
+    init: true
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       DATABASE_URL: postgresql+psycopg2://reelmaker:reelmaker@postgres:5432/reelmaker
       REDIS_URL: redis://redis:6379/0
+      COMPUTER_FROM_CONTAINER: host.docker.internal
     env_file:
       - .env
+    extra_hosts: ["host.docker.internal:host-gateway"]  # an Ollama on this computer
     volumes:
       - ./data:/app/data
     depends_on:
@@ -56,12 +73,39 @@ services:
 
   worker-generation:
     build: .
+    image: reel-maker-app  # one name for all, so that no service is left on an older build
+    restart: unless-stopped
+    init: true  # see api's init comment — same zombie-reaping gap applies to every service here
     command: celery -A worker.celery_app worker -Q generation -c 4 -l info
     environment:
       DATABASE_URL: postgresql+psycopg2://reelmaker:reelmaker@postgres:5432/reelmaker
       REDIS_URL: redis://redis:6379/0
+      COMPUTER_FROM_CONTAINER: host.docker.internal
     env_file:
       - .env
+    extra_hosts: ["host.docker.internal:host-gateway"]  # an Ollama on this computer
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker-learning:
+    build: .
+    image: reel-maker-app  # one name for all, so that no service is left on an older build
+    restart: unless-stopped
+    init: true  # see api's init comment — same zombie-reaping gap applies to every service here
+    # Lessons for the kids learning app: one that the parent asked for, and one that comes by itself.
+    command: celery -A worker.celery_app worker -Q learning -c 2 -l info
+    environment:
+      DATABASE_URL: postgresql+psycopg2://reelmaker:reelmaker@postgres:5432/reelmaker
+      REDIS_URL: redis://redis:6379/0
+      COMPUTER_FROM_CONTAINER: host.docker.internal
+    env_file:
+      - .env
+    extra_hosts: ["host.docker.internal:host-gateway"]  # an Ollama on this computer
     volumes:
       - ./data:/app/data
     depends_on:
@@ -72,6 +116,9 @@ services:
 
   worker-rendering:
     build: .
+    image: reel-maker-app  # one name for all, so that no service is left on an older build
+    restart: unless-stopped
+    init: true  # see api's init comment — ffmpeg subprocesses make this the most likely service to need it
     # --concurrency=1 and worker_max_tasks_per_child=10 (set in worker/celery_app.py,
     # not here) both matter for this queue specifically — see CLAUDE.md's Worker
     # queues section.
@@ -79,8 +126,10 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg2://reelmaker:reelmaker@postgres:5432/reelmaker
       REDIS_URL: redis://redis:6379/0
+      COMPUTER_FROM_CONTAINER: host.docker.internal
     env_file:
       - .env
+    extra_hosts: ["host.docker.internal:host-gateway"]  # an Ollama on this computer
     volumes:
       - ./data:/app/data
     depends_on:
@@ -91,12 +140,17 @@ services:
 
   beat:
     build: .
+    image: reel-maker-app  # one name for all, so that no service is left on an older build
+    restart: unless-stopped
+    init: true  # see api's init comment
     command: celery -A worker.celery_app beat -l info
     environment:
       DATABASE_URL: postgresql+psycopg2://reelmaker:reelmaker@postgres:5432/reelmaker
       REDIS_URL: redis://redis:6379/0
+      COMPUTER_FROM_CONTAINER: host.docker.internal
     env_file:
       - .env
+    extra_hosts: ["host.docker.internal:host-gateway"]  # an Ollama on this computer
     volumes:
       - ./data:/app/data
     depends_on:
@@ -105,5 +159,49 @@ services:
       redis:
         condition: service_healthy
 
+  # The child's app and its HTTPS proxy start only when asked for, because the proxy opens
+  # port 443 to the home network:
+  #   docker compose --profile learning up -d
+  child:
+    build: .
+    image: reel-maker-app  # one name for all, so that no service is left on an older build
+    restart: unless-stopped
+    profiles: ["learning"]
+    init: true  # see api's init comment
+    command: uvicorn api.child_app:app --host 0.0.0.0 --port 8100 --no-access-log
+    # This network has no way out, so nothing about a child can be sent to the internet, whatever
+    # the code does (P0-40). It also means that this port cannot be published: use the proxy.
+    networks: [child_only]
+    # No env file here: this process must not hold the operator's password or API keys.
+    environment:
+      DATABASE_URL: postgresql+psycopg2://reelmaker:reelmaker@postgres:5432/reelmaker
+      LEARNING_CHILD_HOST: ${LEARNING_CHILD_HOST:-localhost}
+      HOUSEHOLD_TIMEZONE: ${HOUSEHOLD_TIMEZONE:-Asia/Kolkata}
+    volumes:
+      - ./data/learning:/app/data/learning:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  proxy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    profiles: ["learning"]
+    networks: [default, child_only]
+    ports:
+      - "443:443"
+    environment:
+      LEARNING_CHILD_HOST: ${LEARNING_CHILD_HOST:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - child
+
+networks:
+  child_only:
+    internal: true
+
 volumes:
   postgres_data:
+  caddy_data:

@@ -2,15 +2,14 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from api.db import get_db
 from api import models
 from api.oauth import InstagramOAuth, SUPPORTED_PROVIDERS, consume_state, get_oauth_provider, new_state
+from api.templating import templates
 
 router = APIRouter()
-templates = Jinja2Templates(directory="ui/templates")
 
 
 def _require_known_provider(provider: str) -> None:

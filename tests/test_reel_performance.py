@@ -98,7 +98,9 @@ def _cell(value, *, thousands=False):
 
 
 def _list_cells(html, reel_id):
-    row = re.search(rf"<tr onclick=\"window.location='/api/reels/{reel_id}'\".*?</tr>", html, re.S)
+    # The row's first cell is a real link now (it used to be a clickable <tr>, unreachable by
+    # keyboard), so find the row by the link it contains.
+    row = re.search(rf'<tr class="reel-row">(?:(?!</tr>).)*?href="/api/reels/{reel_id}".*?</tr>', html, re.S)
     assert row, f"no list row for reel {reel_id}"
     quality, views = re.findall(r'<td class="mono">(.*?)</td>', row.group(0), re.S)
     return quality.strip(), views.strip()
@@ -109,7 +111,8 @@ def _detail_quality(html):
         r'<span class="stat-value">([^<]*)</span>\s*<span class="stat-label">quality score</span>', html,
     )
     assert found, "no quality stat on the detail page"
-    return found.group(1).strip()
+    # The page shows the scale now ("66/100"); these tests are about the figures agreeing.
+    return found.group(1).strip().removesuffix("/100")
 
 
 @pytest.mark.parametrize("name", SCENARIOS)

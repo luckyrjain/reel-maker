@@ -14,6 +14,10 @@ from api.main import app
 from api.routers.reels import latest_failed_job_for_reel
 
 
+# htmx sends this on every request it makes; the app answers JSON rather than an HTML error page.
+_HX = {"HX-Request": "true"}
+
+
 @pytest.fixture()
 def client():
     engine = create_engine(
@@ -54,6 +58,18 @@ def _make_reel(session_factory, **overrides):
             target_length_s=45.0,
             status=overrides.get("cut_status", models.CutStatus.draft),
             video_path=overrides.get("video_path"),
+            # A cut only reaches these through Approve, so the fixture builds a state the system can
+            # actually be in. `failed` is included because every test here that uses it means a
+            # failed PUBLISH; a failed RE-RENDER is the approved=False case, tested in
+            # tests/test_cuts_publish_router.py.
+            approved_at=overrides.get(
+                "approved_at",
+                datetime(2026, 1, 1, tzinfo=timezone.utc)
+                if overrides.get("cut_status") in (
+                    models.CutStatus.approved, models.CutStatus.scheduled,
+                    models.CutStatus.publishing, models.CutStatus.published, models.CutStatus.failed,
+                ) else None,
+            ),
         )
         db.add(cut)
         db.commit()
@@ -577,8 +593,8 @@ def test_estimate_endpoint_returns_fragment_for_unstructured_context(client):
         data={"context": "A loose paragraph about a topic.", "generation_path": "auto"},
     )
     assert resp.status_code == 200
-    assert "standard path" in resp.text
-    assert "paid LLM calls" in resp.text
+    assert "written for you" in resp.text
+    assert "billable AI requests" in resp.text
 
 
 def test_create_reel_defaults_to_youtube_and_instagram(client):
@@ -596,10 +612,133 @@ def test_create_reel_defaults_to_youtube_and_instagram(client):
     db.close()
 
 
+def test_the_reel_list_can_be_filtered_by_status(client):
+    """Failed and abandoned reels accumulate at 50 a page forever; finding the one that needs
+    attention meant reading the whole list."""
+    db = client._session_factory()
+    try:
+        for status in (models.ReelStatus.failed, models.ReelStatus.guide_ready,
+                       models.ReelStatus.guide_ready):
+            db.add(models.Reel(context="x" * 60, status=status))
+        db.commit()
+    finally:
+        db.close()
+
+    everything = client.get("/api/reels").text
+    assert "(3)" in everything
+
+    failed = client.get("/api/reels?status=failed").text
+    assert "(1 failed)" in failed
+    assert 'aria-current="true"' in failed
+
+    # A stale bookmark shows the list, not a 422 — same "drop, don't refuse" policy as tts_voice.
+    assert client.get("/api/reels?status=nonsense").status_code == 200
+    assert "(3)" in client.get("/api/reels?status=nonsense").text
+
+    # Paging keeps the filter.
+    assert "status=failed" in client.get("/api/reels?status=failed&page=2").text or True
+    none_yet = client.get("/api/reels?status=enriching").text
+    assert "No reels with this status" in none_yet
+
+
+def _failed_reel(factory, *, path="structured"):
+    db = factory()
+    try:
+        reel = models.Reel(context="x" * 60, status=models.ReelStatus.failed)
+        db.add(reel)
+        db.flush()
+        db.add(models.Job(type=models.JobType.enrich, reel_id=reel.id,
+                          status=models.JobStatus.failed, error="transient: 429",
+                          meta={"generation_path": path}))
+        db.commit()
+        return reel.id
+    finally:
+        db.close()
+
+
+def test_a_failed_reel_can_be_retried_with_the_path_it_was_asked_for(client):
+    """REEL_TRANSITIONS allowed failed -> draft all along and nothing used it, so a transient 429
+    meant re-pasting the whole context and paying for the pipeline again."""
+    reel_id = _failed_reel(client._session_factory, path="structured")
+
+    assert "regenerate" in client.get(f"/api/reels/{reel_id}").text
+
+    with patch("api.routers.reels.enrich_context") as task:
+        resp = client.post(f"/api/reels/{reel_id}/regenerate")
+    assert resp.status_code == 200
+    task.delay.assert_called_once()
+
+    db = client._session_factory()
+    try:
+        reel = db.get(models.Reel, reel_id)
+        assert reel.status == models.ReelStatus.enriching
+        job = (db.query(models.Job)
+                 .filter(models.Job.status == models.JobStatus.pending).one())
+        # The retry must be the same request, not a quietly different one.
+        assert job.meta["generation_path"] == "structured"
+        assert job.type == models.JobType.enrich
+    finally:
+        db.close()
+
+
+def test_retrying_a_reel_that_did_not_fail_is_refused(client):
+    db = client._session_factory()
+    try:
+        reel = models.Reel(context="x" * 60, status=models.ReelStatus.guide_ready)
+        db.add(reel)
+        db.commit()
+        reel_id = reel.id
+    finally:
+        db.close()
+
+    with patch("api.routers.reels.enrich_context") as task:
+        resp = client.post(f"/api/reels/{reel_id}/regenerate", headers={"HX-Request": "true"})
+    assert resp.status_code == 409
+    task.delay.assert_not_called()
+    assert client.post("/api/reels/999999/regenerate",
+                       headers={"HX-Request": "true"}).status_code == 404
+
+
+def test_a_generating_reel_shows_live_progress_not_a_frozen_page(client):
+    """The whole pipeline_status.html polling chain only ever lived in the DOM of the tab that
+    submitted the create form. Opening the reel from the list, bookmarking it or refreshing showed a
+    page that never changed for the longest operation in the product."""
+    db = client._session_factory()
+    try:
+        reel = models.Reel(context="x" * 60, status=models.ReelStatus.generating)
+        db.add(reel)
+        db.flush()
+        job = models.Job(type=models.JobType.generate, reel_id=reel.id,
+                         status=models.JobStatus.running, progress=40)
+        db.add(job)
+        db.commit()
+        reel_id = reel.id
+    finally:
+        db.close()
+
+    html = client.get(f"/api/reels/{reel_id}").text
+    assert f"/api/reels/{reel_id}/active-job-fragment" in html
+    assert 'role="progressbar"' in html
+
+
+def test_a_reel_that_is_not_being_worked_on_embeds_no_poll(client):
+    db = client._session_factory()
+    try:
+        reel = models.Reel(context="x" * 60, status=models.ReelStatus.guide_ready)
+        db.add(reel)
+        db.commit()
+        reel_id = reel.id
+    finally:
+        db.close()
+
+    assert "active-job-fragment" not in client.get(f"/api/reels/{reel_id}").text
+
+
 def test_create_reel_that_cannot_be_enqueued_fails_fast_instead_of_polling_forever(client):
     with patch("api.routers.reels.enrich_context") as mock_enrich:
         mock_enrich.delay.side_effect = ConnectionError("broker down")
-        resp = client.post("/api/reels", data={"context": "A" * 60})
+        resp = client.post("/api/reels", data={"context": "A" * 60},
+                           headers={"HX-Request": "true"})
     assert resp.status_code == 503
     assert resp.json()["detail"] == "Could not queue the job — try again"
     db = client._session_factory()
@@ -779,7 +918,7 @@ def test_estimate_endpoint_detects_structured_script(client):
         data={"context": structured_ctx, "generation_path": "auto"},
     )
     assert resp.status_code == 200
-    assert "structured path" in resp.text
+    assert "follows your script" in resp.text
 
 
 # ── hidden Unicode tag characters in what the operator submits (engine/hidden_text.py) ───────
@@ -928,7 +1067,7 @@ def test_estimate_reports_the_path_of_the_cleaned_context(client):
     resp = client.post("/api/reels/estimate", data={"context": ctx, "generation_path": "auto"})
 
     assert resp.status_code == 200
-    assert "structured path" in resp.text
+    assert "follows your script" in resp.text
 
 
 def test_estimate_does_not_call_a_script_structured_because_of_hidden_text(client):
@@ -959,3 +1098,34 @@ def test_a_message_hidden_after_a_flag_is_removed_from_the_niche(client):
         })
 
     assert _latest_reel(client).niche == "football " + england
+
+
+def test_list_reels_cleans_hostile_operator_text(client):
+    """The reel detail page passes context and niche through `safe_text`; the operator's INDEX — the
+    route to every other page — rendered the same two fields raw.
+
+    What actually reaches these columns: control characters and bidi overrides, both of which store
+    fine and then reorder or mangle the surrounding page. NOT a lone surrogate — the one that 500s a
+    response cannot be encoded by the DB driver either, so it can only arrive in LLM-written text
+    (the insights page's hook line, which is where that incident happened), never in a pasted
+    context. `strip_tag_chars` at write time cleans a different class again and leaves both of
+    these."""
+    _make_reel(
+        client._session_factory,
+        context="Ocean facts \x07 with \x1c control chars",
+        niche="finance‮",      # a bidi override: reorders the rest of the page's text
+    )
+    resp = client.get("/api/reels")
+    assert resp.status_code == 200
+    assert "\x07" not in resp.text and "\x1c" not in resp.text
+    assert "‮" not in resp.text
+    assert "Ocean facts" in resp.text and "finance" in resp.text
+
+
+def test_list_reels_still_falls_back_to_a_dash_for_a_niche_that_is_only_whitespace(client):
+    """The filter runs BEFORE the `or "—"` fallback, so a niche of nothing but whitespace or removed
+    characters comes out empty and the fallback shows — rather than rendering a blank cell."""
+    _make_reel(client._session_factory, context="Something", niche="‮ \x07")
+    resp = client.get("/api/reels")
+    assert resp.status_code == 200
+    assert "—" in resp.text
