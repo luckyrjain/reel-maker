@@ -119,7 +119,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `platform_http.py` | `get`/`post`/`put` over `httpx` — the one place platform API calls go through (Phase 8i): default timeout 30 s (300 s for the video PUT), `raise_for_status` always, `bearer=` builds `Authorization: Bearer`, an enforced secret-in-URL guard (secret-named query keys, URL userinfo, unparseable URL/params raise `ValueError` before the request), header/bearer/timeout validation, and an allowlisted `server_supplied_url` for the YouTube upload session URL. Imports nothing from `api`/`engine`/`worker` |
 | `schemas.py` | `JobResponse` — the one JSON endpoint's response shape |
 | `templating.py` | The one `Jinja2Templates` for the operator UI and its filters. Each router used to build its own, so a filter registered in one was invisible to the others. Holds the status/platform/beat-type/voiceover label maps: a database enum value (`in_review`, `guide_ready`, `music_only`, `youtube_shorts`) is an identifier, not language, and was the operator's main status signal on every page |
-| `state.py` | `REEL_TRANSITIONS`, `CU6229RANSITIONS` dicts + `transition()` guard; `JOB_IN_FLIGHT` — the owner state each job type rolls back to `failed` |
+| `state.py` | `REEL_TRANSITIONS`, `CUT_TRANSITIONS` dicts + `transition()` guard; `JOB_IN_FLIGHT` — the owner state each job type rolls back to `failed` |
 | `routers/reels.py` | `POST /api/reels`, `POST /api/reels/estimate`, `GET /api/reels`, `GET /api/reels/{id}/active-job-fragment`, `GET /api/reels/{id}` (pipeline cost/latency/quality panel; embeds live render/publish status and failure reasons per cut) |
 | `routers/jobs.py` | `GET /api/jobs/{id}` (JSON) — the only JSON endpoint |
 | `routers/cuts.py` | Render/PATCH/approve/publish/render-status/publish-status, thumbnail-pick and hook-variant-swap endpoints (both share `_cut_card()` with the lifecycle routes — see Key conventions) |
@@ -524,7 +524,7 @@ draft ──► enriching ──► generating ──► guide_ready
                        └──► draft
 ```
 
-### Cut (`CU6229RANSITIONS`)
+### Cut (`CUT_TRANSITIONS`)
 
 ```
 draft ──► rendering ──► in_review ──► approved ──► publishing ──► published
