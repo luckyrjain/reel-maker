@@ -126,7 +126,7 @@ def test_every_check_passes_only_when_its_own_thing_is_in_order(client, device, 
 
     for i, text in ((0, "the lesson"), (3, "1 practice question."), (6, "1 using it in a new way"), (9, "1 remembering it later")):
         db_session.get(LearningPackage, codes[i]).status = "revoked"
-        only("All six skills are complete and released", text)
+        only("Every subject in use is complete", text)
     db_session.query(LearningApproval).filter_by(package_code=codes[5], role="educator").delete()
     only("Every released item was checked by someone else and approved by a parent", P.short_code(codes[5]))
     good = P.media_path(AUDIO["sha256"]).read_bytes()
@@ -149,6 +149,29 @@ def test_every_check_passes_only_when_its_own_thing_is_in_order(client, device, 
     db_session.commit()
     clock.tick(days=2)
     only("Backups work and the spare keys are stored", "today or yesterday")
+
+
+def subjects(db):
+    return problems(db).get("Every subject in use is complete", [])
+
+
+def test_lessons_made_by_the_app_are_enough(db_session):
+    topic = {"topic": "Kites"}
+    roles = ["ACQUIRE"] * 3 + ["TRANSFER", "DELAYED"]
+    codes = go_public(db_session, [spoken(lesson("S01-F90")) | topic] + [
+        spoken(check(f"S01-F{i:02}", role=role, prompt=f"Question {i}?")) | topic for i, role in enumerate(roles, 1)])
+    assert subjects(db_session) == []
+    db_session.get(LearningPackage, codes[1]).status = "revoked"
+    db_session.flush()
+    assert subjects(db_session) == ["Kites still needs 1 practice question."]
+    db_session.get(LearningPackage, codes[0]).status = "revoked"
+    db_session.flush()
+    assert "Kites still needs the lesson, 1 practice question." in subjects(db_session)
+
+
+def test_a_built_in_skill_that_waits_for_one_that_is_missing_is_named(db_session):
+    go_public(db_session, [c for c in everything() if c["skill"] == "M03"])
+    assert subjects(db_session) == ['Add within 100, without carrying waits for "Count to 20", which is not released.']
 
 
 def test_an_item_without_a_recording_is_named(db_session):

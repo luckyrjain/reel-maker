@@ -7,12 +7,5 @@
 <p id="code-help">This tablet needs a code. Nothing you did is lost. A grown-up can get one from
     Children and devices on their own page.</p>
 {% if error %}<p class="notice" role="alert" id="code-error">{{ error }}</p>{% endif %}
-<form method="post" action="/pair">
-    <label for="code">Code</label>
-    <input id="code" name="code" class="code" required maxlength="20"
-           aria-describedby="code-help{% if error %} code-error{% endif %}"
-           {% if error %}aria-invalid="true"{% endif %}
-           autocomplete="off" autocapitalize="characters" spellcheck="false">
-    <button type="submit">Connect</button>
-</form>
+{% include "pair_form.html" %}
 {% endblock %}

@@ -233,7 +233,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6181 tests run by default / 6182 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6191 tests run by default / 6192 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -243,7 +243,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_learning_packages.py` | 152 | `test_job_lifecycle.py` | 133 |
 | `test_sourcer_contracts.py` | 124 | `test_metered_llm.py` | 121 |
 | `test_sourcer_sniffing.py` | 110 | `test_names.py` | 109 |
-| `test_job_claim.py` | 100 | `test_learning_more.py` | 99 |
+| `test_job_claim.py` | 100 | `test_learning_more.py` | 106 |
 | `test_sourcer_selection.py` | 96 | `test_sourcer_ids.py` | 87 |
 | `test_own_script.py` | 86 | `test_crypto.py` | 85 |
 | `test_render_output.py` | 84 | `test_learning_studio.py` | 80 |
@@ -258,7 +258,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_sourcer_pins_and_music.py` | 38 | `test_metered_call_sites.py` | 37 |
 | `test_cuts_publish_router.py` | 52 | `test_correlation.py` | 36 |
 | `test_compositor.py` | 34 | `test_spoken_captions.py` | 32 |
-| `test_enrichment.py` | 32 | `test_child_app.py` | 32 |
+| `test_enrichment.py` | 32 | `test_child_app.py` | 36 |
 | `test_r4_gaps.py` | 30 | `test_generate_task.py` | 30 |
 | `test_proportional_timing.py` | 28 | `test_sourcer_render_budget.py` | 27 |
 | `test_auth.py` | 26 | `test_sourcer_dns.py` | 25 |
@@ -281,7 +281,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_sourcer_tmp_files.py` | 11 | `test_script_parser.py` | 11 |
 | `test_youtube_publisher.py` | 9 | `test_hook_variants.py` | 9 |
 | `test_variants_router.py` | 8 | `test_srt.py` | 8 |
-| `test_music_source.py` | 8 | `test_learning_ready.py` | 8 |
+| `test_music_source.py` | 8 | `test_learning_ready.py` | 10 |
 | `test_estimate.py` | 8 | `test_attribution.py` | 8 |
 | `test_tasks_real_db.py` | 7 | `test_publish_registry.py` | 7 |
 | `test_observability.py` | 7 | `test_instagram_publisher.py` | 7 |

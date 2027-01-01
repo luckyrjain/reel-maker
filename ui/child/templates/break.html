@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Taking a break{% endblock %}
+{% block main %}
+<h1>Taking a break</h1>
+<p>A grown-up has stopped the lessons for now. Nothing is wrong, and nothing you did is lost.</p>
+<p><a class="button" href="/home">Look again</a></p>
+{# Without this the tablet could not be given to another child: the code form is on no other page a
+   connected tablet can reach. #}
+<details class="leave">
+    <summary>For grown-ups</summary>
+    <p id="code-help">Go to Children and devices on your own page to start again. To use this tablet for another child, type a new code here.</p>
+    {% include "pair_form.html" %}
+</details>
+{% endblock %}

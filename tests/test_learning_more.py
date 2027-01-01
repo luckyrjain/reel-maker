@@ -6,7 +6,7 @@ import json
 import httpx
 import pytest
 
-from api.models import LearningChild, LearningCourse, LearningPackage, LearningShown
+from api.models import LearningChapter, LearningChild, LearningCourse, LearningPackage, LearningShown, LearningStudio
 from engine.learning import children
 from engine.learning import courses as C
 from engine.learning import lesson_video as V
@@ -347,6 +347,142 @@ def test_a_subject_that_is_understood_or_has_no_questions_does_not_hold_up_new_l
             clock.tick(hours=25)
         assert play.plan(db_session, child).skills["S01"].independent_at
     assert not next(o for o in play.plan(db_session, child).offers if o.package.skill == "S04").later
+
+
+def writes(writer, n):
+    """What the writer writes next has questions of its own, as no question is asked in two lessons."""
+    roles = ["ACQUIRE"] * 6 + ["TRANSFER"] * 2 + ["DELAYED"] * 2
+    fake = writer({"questions": [question(1000 * n + i, role) for i, role in enumerate(roles)]})
+    fake.drafts = [draft(questions=[question(100 * n + i, role) for i, role in enumerate(roles)])]
+
+
+@pytest.fixture()
+def used_up(client, db_session, writer, device, clock):
+    """Three lessons made here, each watched and with no practice question left, and a fourth one not seen yet."""
+    for n in range(1, 5):
+        writes(writer, n)
+        made(db_session, topic=f"Topic {n}")
+        approve(client, f"S{n:02}")
+    asha, child = device("Asha"), db_session.query(LearningChild).one()
+    for n in range(1, 4):
+        play.pick_next(db_session, child.id, next(o.package.code for o in play.plan(db_session, child).offers if o.package.skill == f"S{n:02}"))
+        learn(asha)
+        clock.tick(hours=1)
+        for p in live(db_session, f"S{n:02}"):
+            if p.role == "ACQUIRE":
+                P.revoke(db_session, p.code, reason="other", commit=False)
+    db_session.commit()
+
+    def held_up():
+        return next(o for o in play.plan(db_session, child).offers if o.package.skill == "S04").later
+    return held_up
+
+
+def test_used_up_questions_hold_up_new_lessons_only_while_more_are_coming(db_session, used_up, clock):
+    assert not used_up()  # the studio is off: nobody makes more
+    db_session.add(LearningStudio(id=1, on=True, stock=5))
+    db_session.flush()
+    assert used_up()  # they will be made by themselves
+    last = M.latest(db_session, "S02")
+    last.more = True
+    for status, step, coming in (("failed", "Stopped", False), ("ready", "Removed", False), ("queued", "", True), ("working", "", True)):
+        last.status, last.step, last.updated_at = status, step, clock()
+        assert used_up() is coming, status
+    db_session.get(LearningStudio, 1).on = False
+    for n in (1, 3):
+        row = M.latest(db_session, f"S{n:02}")
+        row.status, row.updated_at = "working", clock()
+    assert used_up()  # being made, whoever asked for them
+    clock.tick(seconds=M.STALE.total_seconds() + 1)
+    assert not used_up()  # the worker died
+    db_session.get(LearningStudio, 1).on = True
+    for n in (1, 2, 3):
+        row = M.latest(db_session, f"S{n:02}")
+        row.status, row.step, row.version = "ready", "", M.MAX_VERSIONS - M.KEPT_FOR_CHANGES - 1
+    assert used_up()
+    row.version += 1
+    assert not used_up()  # no more can be made of this lesson
+    row.version -= 1
+    assert used_up()
+    db_session.get(LearningStudio, 1).on = False
+    assert not used_up()  # the parent switched it off
+    db_session.get(LearningStudio, 1).on = True
+    later = next(p for p in live(db_session, "S03") if p.role == "DELAYED")
+    P.revoke(db_session, next(p.code for p in live(db_session, "S03") if p.type == "LESSON"), reason="other", commit=False)
+    assert not used_up()  # the lesson itself is stopped: no questions are made for it
+    later.status = "approved"
+    assert not used_up()  # a question for later is no practice
+    next(p for p in live(db_session, "S03") if p.role == "TRANSFER").role = "ACQUIRE"
+    next(p for p in live(db_session, "S03") if p.role == "ACQUIRE").status = "approved"
+    db_session.flush()
+    assert used_up()  # practice waits for the parent
+
+
+def test_new_questions_that_wait_for_the_parent_hold_up_new_lessons_and_come_first(client, db_session, used_up, writer):
+    for n in (1, 2, 3):
+        writes(writer, 10 + n)
+        M.run(db_session, M.request_more(db_session, f"S{n:02}").id)
+    writes(writer, 20)
+    made(db_session, topic="Another")
+    assert used_up()
+    assert studio.waiting(db_session) == ["S01", "S02", "S03", "S05"]
+    writes(writer, 21)
+    made(db_session, topic="Earlier")
+    first = LearningCourse(name="Earlier", planned_level=1)
+    db_session.add(first)
+    db_session.flush()
+    db_session.add(LearningChapter(course_id=first.id, level=1, position=1, title="Earlier", skill="S06"))
+    db_session.add(LearningChapter(course_id=first.id, level=2, position=1, title="Deeper", skill="S03"))
+    db_session.flush()
+    assert studio.waiting(db_session) == ["S01", "S02", "S03", "S05", "S06"]
+    approve(client, "S01")
+    assert used_up()  # now there are questions again, and the child still has to answer them
+
+
+# --- hints and answers can be heard, when they are due --------------------------------------------------------------
+
+def test_the_hint_and_the_answer_are_recorded_and_sent_only_when_due(client, db_session, writer, in_use, voice_and_film, device):
+    asha = device("Asha")
+    learn(asha)
+    code = start(asha)
+    c = P.get_package(db_session, code).content
+    (hint,), (told,) = c["hint_media"], c["explanation_media"]
+    right = c["options"][int(c["correct_option_id"][1]) - 1]["text"]
+    assert P.read_media(hint["sha256"]) == b"ID3" + V.spoken(c["hint"]).encode()
+    heard = P.read_media(told["sha256"]).decode()
+    assert f"The answer is: {right}" in heard and V.spoken(c["explanation"]) in heard
+    parent = client.get(f"{URL}/S01").text
+    assert hint["sha256"] in parent and told["sha256"] in parent
+
+    def sent(item):
+        page = asha.get(f"/activities/{code}").text
+        status = asha.get(f"/media/{item['sha256']}").status_code
+        assert (item["sha256"] in page) == (status == 200)
+        return status == 200
+    assert (sent(hint), sent(told)) == (False, False)
+    asha.post(f"/activities/{code}/hint")
+    assert (sent(hint), sent(told)) == (True, False)
+    asha.post(f"/activities/{code}/skip")
+    assert sent(told)
+
+
+def test_a_question_without_these_recordings_still_works(device, db_session):
+    content(db_session)
+    asha = device("Asha")
+    learn(asha)
+    code = start(asha)
+    asha.post(f"/activities/{code}/hint")
+    assert "A helpful clue." in (page := asha.get(f"/activities/{code}").text) and "<audio" not in page
+    asha.post(f"/activities/{code}/skip")
+    assert "Because of this." in (page := asha.get(f"/activities/{code}").text) and "<audio" not in page
+
+
+@pytest.mark.parametrize("kind", ["image", "video", "captions"])
+def test_a_hint_can_only_be_a_recording(kind):
+    item = {"kind": kind, "sha256": "0" * 64, "alt": "x", "rights": "x"}
+    with pytest.raises(P.PackageError, match="hint_media"):
+        P.validate_content(check() | {"hint_media": [item]})
+    P.validate_content(check() | {"hint_media": [item | {"kind": "audio"}]})
 
 
 def test_a_finished_lesson_can_be_watched_again(device, db_session, clock):

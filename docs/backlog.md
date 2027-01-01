@@ -38,11 +38,7 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | ID | Pr. | What happens | Where | Proven | Idea |
 |---|---|---|---|---|---|
 | K-1 | 1 | The parts below were never tried for real: the AI model writing lessons, the real voice inside them, and an iPad | `docs/learning-trial.md` | – | Do the checks by hand with the first five lessons |
-| K-2 | 2 | A paused child sees "This device needs a code", as if the tablet had lost its connection. | `api/child_app.py` | run | A page of its own |
-| K-3 | 2 | Hints and explanations have no recording, so a child who reads slowly gets no help with them | `make_lesson.py`, player | read | Record them too |
-| K-4 | 2 | "Ready for the trial?" can never be complete with lessons from the app alone: it wants the six built-in skills. | `engine/learning/ready.py` | run | Count what is there |
 | K-5 | 2 | With more than 1,000 items, the forms on "Learning content" fail ("Too many fields"). | `api/routers/learning.py` | run | Send a filter, not each code |
-| K-6 | 2 | A child who gets much wrong still collects open lessons: a subject without questions left does not count for SES-10 | `engine/learning/play.py` | run (simulated) | Count it until the new questions are there |
 | K-7 | 3 | The page for backups says 30 days, but the newest four stay longer. | `learning_backups.html` | read | |
 | K-8 | 3 | An address with `%00` in it gives an error page of the kind "something broke" on PostgreSQL, instead of "not found" | `api/routers/learning.py` | expected | |
 | K-9 | 3 | Dates of devices are not in the household's time zone; the packages table is too wide for a small screen. | templates | read | |
@@ -53,6 +49,7 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | K-15 | 3 | The answer-key AI check is written twice: `from_cut.py` and `make_lesson.py` build the same verdict through different code | `engine/learning/` | read | One path; `packages.ai_check_report()` already shares the envelope |
 | K-14 | 3 | The stop-lesson lock is tested for its order only. The race itself was checked by hand on PostgreSQL | `tests/test_learning_more.py` | – | A PostgreSQL job on GitHub |
 | K-16 | 3 | Making a lesson from a reel: an AI answer without `choices`, or an address in `.env` that is not a web address, still ends in a bare error page | `llm.py` (`complete`), `api/routers/learning.py` | run | Turn an unusable answer into a ValueError; catch `httpx.InvalidURL` |
+| K-17 | 3 | Only questions made from now on have the hint and the answer read aloud. The imported sets and lessons made before have none | `make_lesson.py` | – | "Make more questions" gives new ones with a voice |
 
 Ideas, not defects: a weekly report for the parent, a starting level, harder questions, and things done with the hands as evidence.
 Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-build-spec.md): a teacher for anyone else's child

@@ -66,6 +66,23 @@
     }
    }
   },
+  "recordings": {
+   "type": "array",
+   "items": {
+    "allOf": [
+     {
+      "$ref": "#/$defs/media"
+     },
+     {
+      "properties": {
+       "kind": {
+        "const": "audio"
+       }
+      }
+     }
+    ]
+   }
+  },
   "scene": {
    "type": "object",
    "additionalProperties": false,
@@ -273,6 +290,12 @@
     },
     "explanation": {
      "$ref": "#/$defs/text"
+    },
+    "hint_media": {
+     "$ref": "#/$defs/recordings"
+    },
+    "explanation_media": {
+     "$ref": "#/$defs/recordings"
     },
     "covers": {
      "type": "array",

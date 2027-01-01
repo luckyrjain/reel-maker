@@ -45,6 +45,7 @@ The prerequisites are complete within the set: M01 → M03 → M04, L02 → L04,
 - **PAIR-3** The device receives a random token in a `Secure`, `HttpOnly`, `SameSite=Strict` cookie. Only the token's SHA-256 is stored.
 - **PAIR-4** A token belongs to exactly one child. The child id always comes from the token, never from the request.
 - **PAIR-5** Tokens expire after 90 days. The parent can list devices and revoke one; the next request from it is refused.
+- **PAIR-6** The device of a paused child, or of one outside the age band, shows "Taking a break" on every page, and not the page that asks for a code: nothing is lost and nothing is wrong. A grown-up can type a new code there, to give the tablet to another child.
 
 ### Connecting a tablet
 
@@ -92,13 +93,14 @@ A family can add subjects of its own, such as a hobby, a language or its traditi
 - **TOP-1** A family topic has the skill code `T01` to `T9999`. A school topic that the parent adds has `S01` to `S9999`: for it an AI check counts, as for the six school skills. Every package of both carries its name in `topic`. The six school skills may not have a `topic`.
 - **TOP-2** One code has one name. An import that gives a known code another name is refused, also after its items were revoked: what a child did stays under the code, so another subject needs another number.
 - **TOP-3** Release needs the parent and someone who knows the topic, whom the parent names when approving (stored as `elder`), or an educator. An AI check may be recorded but does not count towards release, and the app refuses "AI" as that person's name. The parent types the name for every item, or once for a page that shows all of them (MAKE-6); it is never filled in. As with an AI check, this is for the family's own child: anyone else's child needs an educator's approval. That it is a person, and that they saw exactly this version, is a procedure, not something the software can prove.
-- **TOP-4** A topic has no prerequisites and is not part of the "six skills" on the Ready page. Everything else is the same: evidence, limits, order, backup. In the order of section 8 topics come after school skills of the same rank, and the parent can move one to the front.
+- **TOP-4** A topic has no prerequisites and has to be complete on the Ready page like any other subject in use: a lesson, and the fewest questions a child can get through with (section 7). Everything else is the same: evidence, limits, order, backup. In the order of section 8 topics come after school skills of the same rank, and the parent can move one to the front.
 
 ### Lessons made by the app
 
 - **MAKE-1** The parent types a topic, its kind (`S` or `T`) and, if wanted, what it should teach. The topic gets a number of its own. It is never used for another once anything was made for it. The topic and the notes go to the AI service set in `.env`, and the lesson's words go to the voice service (section 13). Nothing about a child is sent.
 - **MAKE-2** The AI model writes 4 to 7 scenes, a recap, a paper activity and 10 questions. Code accepts only the expected shape, lengths, letters and slide types, and no dash with spaces around it, or between numbers, in a text that has a number: the voice cannot know whether it is a minus, a "to" or a pause. Between plain numbers before "=" it becomes a minus; anything else goes back to the writer. At least 3 questions for now, 1 in a new situation and 1 for later must remain, because without them a child cannot get through (section 7). For a family topic no drawing of a person is used.
 - **MAKE-3** Code works out every sum of whole numbers that is written out. Then the model answers the questions without the key, and in a third call reads the whole for mistakes. The app compares the answers with the key (APP-4). The same model writes and checks, so it can miss its own mistaken beliefs: the parent is the real check.
+- **MAKE-3a** The voice also reads the hint, and the answer with its explanation ("hint_media" and "explanation_media" in the package, both optional: older questions do not have them).
 - **MAKE-4** A draft with problems is written again, three times at most. A question with a problem is left out while enough others remain. What is still wrong after that is shown to the parent and cannot be released on an AI check.
 - **MAKE-5** "Make it again with this change" makes a new version, with codes of its own, and revokes the one before when the new one is there. If it fails, the version before stays. A lesson in use is not changed: it is stopped, or a new one is made.
 - **MAKE-6** One page shows everything of a lesson that is not revoked, and one approval covers exactly that: if anything came or changed since the page was opened, nothing is approved. Items that may not be released (APP-1, TOP-3) are left out and named. If the lesson itself is one of them, or too few questions would remain, nothing is approved or released, and the parent can ask for a change.
@@ -124,11 +126,11 @@ A family can add subjects of its own, such as a hobby, a language or its traditi
 - **SES-3** At most two `ACQUIRE` checks for one skill are served per learning day.
 - **SES-4** The family counts as seen when the server sends the question, before any answer.
 - **SES-5** One answer is scored per question shown. A repeat of the same `Idempotency-Key` returns the first result; a different second answer gets 409. `Idempotency-Key` is the only duplicate-protection key. The child pages are plain HTML forms, so it is sent as the form field `key`.
-- **SES-6** The correct answer, hint and explanation are never sent before they are due. File names, alt text and page source must not reveal the answer.
+- **SES-6** The correct answer, hint and explanation are never sent before they are due, and neither are their recordings. File names, alt text and page source must not reveal the answer.
 - **SES-7** Asking for a hint marks the answer as assisted. "I don't know" is a skip, not a wrong answer.
 - **SES-8** There is no timer, streak, score or ranking for the child.
 - **SES-9** Every request rechecks that the package is `RELEASED`, the child is active, and the age band is 7–9.
-- **SES-10** No new lesson is offered while three subjects that were taught still have practice questions and are not Independent yet. Otherwise lessons come faster than their questions, and a child is asked weeks after watching. The parent can still put a lesson first.
+- **SES-10** No new lesson is offered while three subjects that were taught still have practice questions and are not Independent yet. Otherwise lessons come faster than their questions, and a child is asked weeks after watching. A subject whose practice questions are used up counts as well while new ones wait for the parent, are being made, or will be made by themselves (MAKE-9). It does not count when a set failed, when the parent removed one, or when nobody makes any. What waits for the parent starts with such questions. The parent can still put a lesson first.
 - **SES-11** A child can watch every finished lesson that is still in use again, from "Watch a lesson again". It does not count as the one new lesson of a sitting. It does count as an explanation for EV-4: "remembering it later" is asked 24 hours after the last time at the earliest, because an answer right after watching shows no memory. A lesson that is open and not finished stays open however long it is on screen.
 
 ## 7. Evidence rules
@@ -367,6 +369,6 @@ Besides the automated tests, `tests/learning_stack.py` runs on GitHub for every 
 
 ## 18. Pilot entry (B9)
 
-The parent opens **Ready for the trial?** on the Learning content page. It checks what the app can see: six complete skills, a check by a teacher or AI (for a family topic, by someone who knows it) and the parent's approval on every released item, a recording and intact files for each, a recent backup, stored spare keys, an address for the tablets, and a connected device.
+The parent opens **Ready for the trial?** on the Learning content page. It checks what the app can see: that every subject in use is complete, a check by a teacher or AI (for a family topic, by someone who knows it) and the parent's approval on every released item, a recording and intact files for each, a recent backup, stored spare keys, an address for the tablets, and a connected device.
 
 The rest is in [`docs/learning-trial.md`](../learning-trial.md): the checks by hand, how to run the trial, when to stop, and what to decide afterwards. The parent signs off by starting it.

@@ -14,7 +14,6 @@ import logging
 import re
 import zipfile
 from dataclasses import dataclass, field
-from datetime import timedelta
 from fractions import Fraction
 from pathlib import Path
 
@@ -35,13 +34,11 @@ VOICE, RATE = "en-IN-NeerjaNeural", "-10%"
 KINDS = {"S": "A school topic", "T": "A family topic: someone who knows it has to check it"}
 WANTED = {"ACQUIRE": 6, "TRANSFER": 2, "DELAYED": 2}   # asked for: two wrong answers must not use up the practice
 PER_VERSION = 12                 # question numbers kept for each version of a lesson
-MAX_VERSIONS = 40
-KEPT_FOR_CHANGES = 10            # of these: sets of new questions must not use up the versions that a correction needs
+MAX_VERSIONS, KEPT_FOR_CHANGES = courses.MAX_VERSIONS, courses.KEPT_FOR_CHANGES
 ATTEMPTS = 3
 LONGEST_WORD = 20
 SPOKEN = 400                     # the schema's limit for what is read aloud on one screen
-MAX_RUNTIME_S = 60 * 60          # three attempts of three calls of up to six minutes, and the video
-STALE = timedelta(seconds=MAX_RUNTIME_S + 300)
+MAX_RUNTIME_S, STALE = courses.MAX_RUNTIME_S, courses.STALE
 SCENES = (4, 7)
 # What the voice and the slides can show. A model sometimes slips in other scripts or symbols.
 _READABLE = re.compile(r"[A-Za-z0-9À-ňŊ-ž .,;:!?'\"“”‘’()&%/+=×÷−–—…°½¼¾₹$<>-]+")
@@ -439,6 +436,12 @@ def _narration(q: dict) -> str:
     return lesson_video.spoken(f"{prompt}{end} {a}. Or: {b}. Or: {c}.")
 
 
+def _told(q: dict) -> str:
+    """What the voice says once the question is answered or skipped. It names the answer, as the page does."""
+    answer = q["options"][q["correct"] - 1]
+    return lesson_video.spoken(f"The answer is: {answer}{'' if answer[-1] in '.?!' else '.'} {q['explanation']}")
+
+
 # --- checking ------------------------------------------------------------------------------------------
 
 def _value(expression: str) -> Fraction | None:
@@ -648,8 +651,8 @@ def bundle(row: LearningLesson, draft: dict, work: Path) -> tuple[bytes, list[st
         media[sha256] = data
         return {"kind": kind, "sha256": sha256, "alt": alt, "rights": rights}
 
-    def read_aloud(text: str) -> dict:
-        return item("audio", _voice(text).read_bytes(), "The words on this screen, read aloud", f"Computer voice {VOICE}, {made}")
+    def read_aloud(text: str, what: str = "The words on this screen") -> dict:
+        return item("audio", _voice(text).read_bytes(), f"{what}, read aloud", f"Computer voice {VOICE}, {made}")
 
     base = {"schema_version": 1, "skill": row.skill, "topic": row.topic}
     contents = []
@@ -658,7 +661,9 @@ def bundle(row: LearningLesson, draft: dict, work: Path) -> tuple[bytes, list[st
         contents.append({"type": "CHECK", **base, "role": q["role"], "family": f"{row.skill}-F{row.version * PER_VERSION + n:02}",
                          "prompt": q["prompt"], "narration": say, "media": [read_aloud(say)],
                          "options": [{"option_id": f"o{i}", "text": text, "media": []} for i, text in enumerate(q["options"], 1)],
-                         "correct_option_id": f"o{q['correct']}", "hint": q["hint"], "explanation": q["explanation"]})
+                         "correct_option_id": f"o{q['correct']}", "hint": q["hint"], "explanation": q["explanation"],
+                         "hint_media": [read_aloud(lesson_video.spoken(q["hint"]), "The hint")],
+                         "explanation_media": [read_aloud(_told(q), "The answer")]})
     if row.more:
         return _zipped(contents, media)
     film = lesson_video.make(draft["scenes"], row.topic, _voice, work / f"{row.skill}-{row.id}.mp4")

@@ -50,7 +50,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 6181 tests across 108 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6191 tests across 108 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below.
                                              # ~189 tests SKIP without the LESSON FONTS -- Andika or DejaVu for
@@ -491,9 +491,10 @@ engine/
                       validation, so a redraft is verified not trusted. A test that drives from_cut() to
                       completion must script TWO replies: the draft and the answer key
     ready.py          What is still missing before a child can start (ticket B9, spec section 18): report() behind GET
-                      /api/learning/ready. It only reads; the checks by hand are in docs/learning-trial.md
+                      /api/learning/ready. It looks at the subjects in use, not at a fixed list. It only reads; the checks by hand are in docs/learning-trial.md
     children.py       Children, pairing codes and devices (ticket B2). Codes and tokens are stored only as SHA-256;
-                      child_for_token() is the only way child-facing code learns which child is asking
+                      child_for_token() is the only way child-facing code learns which child is asking; it raises OnABreak
+                      for a connected device whose child is paused (PAIR-6)
     backup.py         Export, delete, backup, restore (ticket B6, spec section 11). Each child's rows are encrypted with that
                       child's own key, kept in LEARNING_KEYS_DIR, apart from LEARNING_BACKUP_DIR; deleting a child deletes
                       the key, which makes every copy of their old backups unreadable. Tables come from the models: a new
@@ -525,7 +526,8 @@ engine/
                       decides what may come next (spec section 8); next_activity() applies the limits of one sitting.
                       kls_event is append-only; every write locks the child row first. view() is the one place that
                       decides what a page may contain, so the hint, answer and explanation never leave it before they
-                      are due (SES-6)
+                      are due (SES-6); media() does the same for their recordings. _more_are_coming() decides whether a
+                      subject with used-up questions still holds up new lessons (SES-10)
     package.schema.json  The shape of a package (PKG-1); unknown fields are rejected
     (approvals)       release() needs the parent plus a teacher OR an AI check (`ai_check`, APP-4), except for family topics. record_ai_check()
                       compares the checker's blind answers with the key itself. Never store an AI check as an educator.

@@ -144,16 +144,21 @@ def pair(db: Session, code: str) -> str:
     return token
 
 
+class OnABreak(Exception):
+    """The device is connected, but its child is paused or outside the age band (SES-9)."""
+
+
 def child_for_token(db: Session, token: str) -> LearningChild:
     """PAIR-4 and SES-9: the only way child-facing code learns which child is asking."""
     child = None
     if token:
         child = db.query(LearningChild).join(LearningDevice, LearningDevice.child_id == LearningChild.id).filter(
             LearningDevice.token_hash == _hash(token), LearningDevice.revoked_at.is_(None),
-            LearningDevice.expires_at > clock.now(), LearningChild.status == "active",
-            LearningChild.age_band == AGE_BAND).one_or_none()
+            LearningDevice.expires_at > clock.now()).one_or_none()
     if child is None:
         raise LookupError("no such device")
+    if child.status != "active" or child.age_band != AGE_BAND:
+        raise OnABreak
     return child
 
 

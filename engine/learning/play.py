@@ -15,7 +15,7 @@ from datetime import date, timedelta
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from api.models import LearningChild, LearningEvent, LearningPackage, LearningShown
+from api.models import LearningChild, LearningEvent, LearningLesson, LearningPackage, LearningShown, LearningStudio
 from engine.learning import clock, courses, evidence, packages
 from engine.learning.children import get_child
 from engine.learning.clock import aware, learning_day
@@ -200,7 +200,8 @@ def plan(db: Session, child: LearningChild) -> Plan:
         if skills[skill].shown and skills[skill].independent_at is None:
             offer_learning(skill, "In progress")
     # Lessons can come faster than their questions. Without this a child would be asked weeks after watching.
-    unfinished = sum(skills[s].taught and skills[s].independent_at is None and bool(left(s, "ACQUIRE")) for s in names)
+    unfinished = sum(skills[s].taught and skills[s].independent_at is None and (
+        bool(left(s, "ACQUIRE")) or _more_are_coming(db, s)) for s in names)
     for skill in names:
         if not skills[skill].shown:
             offer_learning(skill, "New", later=unfinished >= MAX_IN_PROGRESS)
@@ -210,6 +211,22 @@ def plan(db: Session, child: LearningChild) -> Plan:
         if gap:
             result.gaps[skill] = gap
     return result
+
+
+def _more_are_coming(db: Session, skill: str) -> bool:
+    """SES-10: a child has used up the questions, but new ones wait for the parent, are being made, or will be made by
+    themselves (MAKE-9). A set that failed or that the parent removed does not count: it could be long, or never."""
+    rows = packages.of_skill(db, skill)
+    if packages.can_wait_for_parent(db, [p for p in rows if p.role == "ACQUIRE"]):
+        return True
+    last = db.query(LearningLesson).filter(LearningLesson.skill == skill).order_by(LearningLesson.id.desc()).first()
+    if last is None or not any(p.type == "LESSON" and p.status == "released" for p in rows):
+        return False
+    if last.status in ("queued", "working"):
+        return clock.now() - aware(last.updated_at) <= courses.STALE
+    studio = db.get(LearningStudio, 1)
+    return (skill[0] == "S" and studio is not None and studio.on and last.status == "ready" and last.step != "Removed"
+            and last.version < courses.MAX_VERSIONS - courses.KEPT_FOR_CHANGES)
 
 
 def _gap(state: evidence.Skill, lessons: list[LearningPackage], unseen) -> str | None:
@@ -290,18 +307,24 @@ def view(db: Session, child: LearningChild, code: str) -> dict:
             "options": [{k: by_id[i][k] for k in ("text", "media")} for i in row.option_order]}
     outcome = mine.get("answer") or mine.get("skip")
     if "hint" in mine:
-        page["hint"] = content["hint"]
+        page |= {"hint": content["hint"], "hint_media": content.get("hint_media", [])}
     if outcome:
         page |= {"outcome": outcome.type, "correct": outcome.correct, "explanation": content["explanation"],
+                 "explanation_media": content.get("explanation_media", []),
                  "answer": by_id[content["correct_option_id"]]["text"]}
     return page
 
 
 def media(db: Session, child: LearningChild, sha256: str) -> bytes:
-    """Only media of a released activity this child has been sent."""
-    for package in db.query(LearningPackage).join(LearningShown, LearningShown.package_code == LearningPackage.code).filter(
+    """Only media of a released activity this child has been sent, and of its hint and explanation only when due (SES-6)."""
+    for package, row in db.query(LearningPackage, LearningShown).join(
+            LearningShown, LearningShown.package_code == LearningPackage.code).filter(
             LearningShown.child_id == child.id, LearningPackage.status == "released").order_by(LearningShown.id.desc()):
-        if sha256 in {item["sha256"] for item in packages.media_items(package.content)}:
+        if sha256 not in {item["sha256"] for item in packages.media_items(package.content)}:
+            continue
+        mine = _mine(db, row).keys()
+        if sha256 in {item["sha256"] for item in packages.media_items(
+                package.content, hint="hint" in mine, explanation=bool(mine & set(OUTCOMES)))}:
             return packages.servable_media(db, package.code, sha256)
     raise LookupError("media not found")
 
