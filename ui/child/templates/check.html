@@ -16,12 +16,13 @@
     </h1>
     <p>{% if activity.correct %}You picked{% else %}The answer is{% endif %} <strong>{{ activity.answer }}</strong></p>
     <p>{{ activity.explanation }}</p>
+    {{ m.media(activity.explanation_media) }}
 </section>
 <p><a class="button" href="/home">Next thing</a></p>
 {% else %}
 <h1 class="scene" id="prompt">{{ activity.prompt }}</h1>
 {{ m.media(activity.media) }}
-{% if activity.hint %}<p class="hint"><strong>Hint:</strong> {{ activity.hint }}</p>{% endif %}
+{% if activity.hint %}<div class="hint"><strong>Hint:</strong> {{ activity.hint }}{{ m.media(activity.hint_media) }}</div>{% endif %}
 <form method="post" action="/activities/{{ activity.code }}/answer">
     <input type="hidden" name="key" value="{{ key }}">
     <div class="options" role="radiogroup" aria-labelledby="prompt" aria-required="true">

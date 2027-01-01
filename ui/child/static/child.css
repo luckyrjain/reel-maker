@@ -25,6 +25,7 @@ a { color: var(--go); }
 .card { background: var(--card); border: 2px solid var(--edge); border-radius: var(--radius-card); padding: 20px; margin: 0 0 20px; }
 .notice { background: var(--alarm-soft); border: 2px solid var(--alarm); border-radius: var(--radius-sm); padding: 12px 16px; }
 .hint { background: var(--hint-soft); border: 2px solid var(--hint); border-radius: var(--radius-sm); padding: 12px 16px; margin: 0 0 20px; }
+.hint audio, .outcome audio { margin: 12px 0 0; }
 img { display: block; max-width: 100%; max-height: 45vh; margin: 0 auto 20px; background: var(--card); border-radius: var(--radius-sm); }
 audio { display: block; width: 100%; margin: 0 0 20px; }
 video { display: block; width: 100%; max-width: 100%; margin: 0 0 20px; border-radius: var(--radius-sm); background: #000; }
@@ -64,6 +65,7 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 /* Leaving, and giving up, each sit well clear of the buttons they used to be mis-tapped for. */
 .leave { margin: 36px 0 0; }
 .leave a { display: inline-block; min-height: 48px; padding: 12px 16px; }
+summary { width: fit-content; min-height: 48px; padding: 12px 16px; color: var(--ink-3); cursor: pointer; }
 .give-up { margin: 40px 0 0; }
 .give-up button { min-height: 48px; padding: 12px 20px; font-size: 1rem; }
 

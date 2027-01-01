@@ -202,10 +202,11 @@ def test_history_stays_readable_when_a_topic_is_gone(client, device, db_session)
     assert client.get(f"/api/learning/children/{child.id}/progress").status_code == 200
 
 
-def test_the_ready_page_neither_wants_nor_counts_topics(db_session):
+def test_the_ready_page_wants_questions_for_a_family_topic_and_someone_who_knows_it(db_session):
     out(db_session, kite_lesson())
     found = {c.title: c.problems for c in ready.report(db_session)}
-    assert len(found["All six skills are complete and released"]) == 6
+    (missing,) = found["Every subject in use is complete"]
+    assert missing.startswith("Kites of <b>Oz</b>") and "3 practice questions" in missing
     title = "Every released item was checked by someone else and approved by a parent"
     assert found[title] == []
     db_session.query(LearningApproval).filter_by(role="elder").delete()

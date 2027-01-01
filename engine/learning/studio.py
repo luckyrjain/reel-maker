@@ -171,10 +171,11 @@ def state(db: Session) -> State:
 
 
 def waiting(db: Session) -> list[str]:
-    """Lessons for the parent to look at, in the order in which a child needs them."""
+    """What waits for the parent, in the order in which a child needs them."""
     now, where = state(db), courses.places(db)
     busy = {s for s, r in now.lessons.items() if r.status in ("queued", "working") and not make_lesson.is_stuck(r)}
-    return sorted(now.waiting - busy, key=lambda s: (where.get(s, (0, 0, 0))[1:], packages.skill_order(s)))
+    # Questions for a lesson in use come first: a child has none left, and may get no new lesson meanwhile (SES-10).
+    return sorted(now.waiting - busy, key=lambda s: (s not in now.in_use, where.get(s, (0, 0, 0))[1:], packages.skill_order(s)))
 
 
 def _understood(db: Session) -> list[set[str]]:

@@ -95,9 +95,12 @@ def pack_code(codes: list[str]) -> str:
     return short_code(hashlib.sha256("\n".join(sorted(codes)).encode()).hexdigest())
 
 
-def media_items(content: dict) -> list[dict]:
+def media_items(content: dict, *, hint: bool = True, explanation: bool = True) -> list[dict]:
+    """Every file of a package. The recordings of a question's hint and explanation can be left out: a
+    child gets them only when they are due (SES-6)."""
     holders = content["scenes"] if content["type"] == "LESSON" else [content, *content["options"]]
-    return [item for holder in holders for item in holder["media"]]
+    return [item for holder in holders for item in holder["media"]] + (
+        content.get("hint_media", []) if hint else []) + (content.get("explanation_media", []) if explanation else [])
 
 
 def every_part_has_audio(content: dict) -> bool:
