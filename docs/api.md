@@ -234,7 +234,7 @@ Only overwrites a sibling still in `draft` or `in_review`; an approved, publishi
 
 ### `POST /api/cuts/{cut_id}/publish`
 
-Transition a cut to `publishing` and enqueue `publish_cut`. The three publish-time gates (`assert_safe_to_publish`, `assert_video_matches_pins`, `assert_video_matches_guide` — see `docs/architecture.md`) run inside the task itself, not in this route.
+Transition a cut to `publishing` and enqueue `publish_cut`. The three publish-time gates (`assert_safe_to_publish`, `assert_video_matches_pins`, `assert_video_matches_guide` — see `docs/architecture.md`) run inside the task itself. This route asks the first question too: with a picture that may not be posted it answers `409` and the cut keeps its status.
 
 **Valid from statuses:** `approved`, `scheduled`, `failed` (auto-resets to `approved` first — a publish failure doesn't need a re-render, unlike a render failure).
 

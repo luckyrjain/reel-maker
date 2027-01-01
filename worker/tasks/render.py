@@ -133,6 +133,13 @@ def render_cut(self, db, job, ctx):
                 d["duration_s"] = round(actual + 0.1, 2)
         beat_dicts.append(d)
 
+    # A scene that is gone (a shorter script was copied over this one) is not in this video: its picture must
+    # not stop it from being posted.
+    db.query(models.CutAsset).filter(
+        models.CutAsset.cut_id == cut.id,
+        models.CutAsset.beat_index.not_in([beat.index for beat in beats]),
+    ).delete(synchronize_session=False)
+
     # Update CutAsset timecodes with TTS-accurate start/end values
     beat_start = 0.0
     for bd in beat_dicts:

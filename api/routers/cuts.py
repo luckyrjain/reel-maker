@@ -11,6 +11,7 @@ from api.db import get_db
 from api.enqueue import enqueue_job
 from api.state import CUT_TRANSITIONS, transition
 from engine.generation.guide_edit import replace_beat_vo, set_beat_field
+from engine.publish.gate import unsafe_assets
 from api.templating import templates
 from worker.tasks.publish import publish_cut
 from worker.tasks.render import render_cut
@@ -104,6 +105,7 @@ def _cut_card(request: Request, cut: models.Cut, db: Session) -> HTMLResponse:
             "active_job": active_job_for_cut(db, cut),
             "failed_job": latest_failed_job_for_cut(db, cut),
             "sibling_count": _sibling_count(db, cut),
+            "unsafe": unsafe_assets(db, cut.id),
         },
     )
 
@@ -371,6 +373,13 @@ def trigger_publish(cut_id: int, request: Request, db: Session = Depends(get_db)
     current = cut.status.value
     if current == "publishing":
         raise HTTPException(status_code=409, detail="Publish already in progress")
+    # publish_cut refuses this too. Here it costs nothing: the cut does not go to "failed" first.
+    # An already posted cut only gets recorded, nothing goes out.
+    if not cut.platform_post_id and unsafe_assets(db, cut_id):
+        raise HTTPException(
+            status_code=409,
+            detail="This video shows a picture that may not be posted. The note on this version says which one",
+        )
     if current == "failed":
         # A publish failure (bad credentials, network error) doesn't need a re-render — retry
         # straight from "approved". A RENDER failure reaches the same state, and that cut still

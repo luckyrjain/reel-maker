@@ -23,6 +23,7 @@
     {% else %}
       <p class="field-hint">No preview here.</p>
     {% endif %}
+    {% if clip.blocked %}<p class="field-hint">May not be posted.</p>{% endif %}
     {% if clip.id and not more %}
       <button type="button" class="btn-save" id="another-{{ cut.id }}-{{ scene.position }}-{{ loop.index }}"
           aria-label="Another clip for scene {{ scene.position + 1 }}, clip {{ loop.index }}"

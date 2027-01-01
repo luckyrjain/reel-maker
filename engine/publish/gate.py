@@ -4,7 +4,8 @@ Wikipedia images are often CC-BY-SA (requires attribution) or non-free —
 see asset_sourcer.py's license fetch, which computes safe_to_publish on
 every Asset row. Pexels and HuggingFace-generated assets are always
 safe_to_publish=True. Computing the field is not the same as enforcing it:
-this module is the one place that actually blocks a publish on it.
+this module is the one place that decides it. The task checks it before anything goes out; the cut's card and
+the publish route ask the same question earlier, so that nobody finds out only after approving.
 """
 from api import models
 from engine.render import render_output
@@ -18,7 +19,7 @@ def unsafe_assets(db, cut_id: int) -> list[dict]:
         .filter(models.CutAsset.cut_id == cut_id)
         .all()
     )
-    return [
+    unsafe = [
         {
             "beat_index": cut_asset.beat_index,
             "source": asset.source,
@@ -28,6 +29,7 @@ def unsafe_assets(db, cut_id: int) -> list[dict]:
         for cut_asset, asset in rows
         if not asset.safe_to_publish
     ]
+    return sorted(unsafe, key=lambda u: u["beat_index"])
 
 
 def assert_safe_to_publish(db, cut_id: int) -> None:
@@ -35,7 +37,7 @@ def assert_safe_to_publish(db, cut_id: int) -> None:
     unsafe = unsafe_assets(db, cut_id)
     if unsafe:
         details = "; ".join(
-            f"beat {u['beat_index']}: {u['source']}/{u['source_ref']} ({u['license'] or 'unknown license'})"
+            f"scene {u['beat_index'] + 1}: {u['source']}/{u['source_ref']} ({u['license'] or 'unknown license'})"
             for u in unsafe
         )
         raise ValueError(

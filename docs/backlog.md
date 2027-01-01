@@ -14,7 +14,6 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | ID | Pr. | What happens | Where | Proven | Idea |
 |---|---|---|---|---|---|
 | R-4 | 2 | Ordinary phrases count as people ("Compound Interest", "Black Hole", "Machine Learning") and are looked up on Wikipedia before Pexels | `engine/names.py` | run | Accept a page only if it is about a person |
-| R-5 | 2 | A picture whose licence forbids publishing is reported only when publishing, after approval | `engine/publish/gate.py` | read | Show `unsafe_assets()` on the cut card |
 | R-6 | 2 | The voice speeds up or slows down by up to 25% from beat to beat, to fit a planned length that is then dropped | `synth_to_budget()` | run (stand-in voice) | One speed for the whole reel |
 | R-7 | 2 | Prompts are made for sports: the examples for pictures, the added "conflict" beat ("this squad") and the AI judge ("sports video scripts") | `prompt.py`, `beat_enrichment.py`, `llm_judge.py` | read | Choose the wording by niche |
 | R-9 | 2 | Hindi does not work and nothing says so: empty boxes as captions, English voices only, and vowel signs are removed ("पैसे" becomes "पस") | `tts.py`, `compositor.py` | run | Say so on the form, or support it |
@@ -28,6 +27,7 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | R-19 | 3 | A part that names one person shows one photo for its whole length, however long it is | `resolve_beat_assets()` | read | A closer view every few seconds |
 | R-20 | 3 | On a very slow connection (about 75 seconds or more for each clip, in a reel of 16 parts) the last parts can still stay black, because even one clip for each part does not fit in the 20 minutes for a render | `RENDER_ASSET_BUDGET_S` | run (simulated) | Render again: the clips that came down are kept, so each try gets further |
 | R-22 | 3 | After "Use video clips instead" there is no way back to the photo of a person, except another visual direction | `clip_choice.py` | read | A button for it; the next render must then look for the photo again |
+| R-23 | 3 | Notes about a scene (black screen, licence) count from the number the AI model gave it, the table from its place in the list. If the model does not start at 0, they differ by one | `generate.py` | run | Number the scenes again when a script is saved |
 | R-21 | 3 | A clip on Pexels that never downloads is tried again on every render of a part that is short of clips | `PexelsVideoSource` | run (simulated) | Bounded by the time for extra clips; remember failed clips only if it is seen in practice |
 | R-17 | 3 | The same local Ollama serves reels and lessons: a call may reach its 6-minute limit | `llm.py` | expected | |
 
