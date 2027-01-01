@@ -8,6 +8,8 @@
 {% set active_job = active_job|default(none) %}
 {% set failed_job = failed_job|default(none) %}
 {% set sibling_count = sibling_count|default(0) %}
+{# Pictures whose licence forbids posting. Approving stays possible: a lesson or a video kept at home needs it too. #}
+{% set blocked = unsafe|default(none) and cut.video_path and not cut.platform_post_id and st not in ("rendering", "publishing") %}
 
 <div id="cut-card-{{ cut.id }}" class="cut-card">
 
@@ -229,6 +231,21 @@
     </p>
     {% endif %}
 
+    {% if blocked %}
+    <div class="notice notice--warn" style="margin-top:8px;">
+      <p><strong>This version cannot be posted as it is.</strong></p>
+      <ul>
+      {% for scene, pictures in unsafe|groupby("beat_index") %}
+        <li>Scene {{ scene + 1 }} uses {{ "pictures" if pictures|length > 1 else "a picture" }} that may not be posted
+          (licence: {% for u in pictures|unique(attribute="license") %}{{ (u.license or "unknown")|safe_text }}{{ ", " if not loop.last }}{% endfor %}).</li>
+      {% endfor %}
+      </ul>
+      <p>To post it, {% if st == "approved" %}press “Back to review”. Then {% endif %}pick video clips instead
+        (press “See the clips”), or change the visual direction. Then render again.
+        {% if reviewing %}You can still approve it for use at home.{% endif %}</p>
+    </div>
+    {% endif %}
+
     {% if cut.thumbnail_candidates %}
     <div class="thumbnail-candidates" style="margin-top:8px;">
       <span class="field-hint" style="display:block;margin-bottom:4px;">Thumbnail <span class="field-hint">(click a frame to use it)</span></span>
@@ -275,12 +292,13 @@
 
     {% elif st == "approved" %}
     <div id="publish-section-{{ cut.id }}" role="status" aria-live="polite" style="margin-top:10px;">
-      <p class="success" style="margin-bottom:8px;">Approved — ready to publish.</p>
+      <p class="success" style="margin-bottom:8px;">{{ "Approved for use at home." if blocked else "Approved — ready to publish." }}</p>
       <p style="margin-bottom:8px;"><button class="btn-save"
           hx-post="/api/cuts/{{ cut.id }}/unapprove"
           hx-target="#cut-card-{{ cut.id }}"
           hx-swap="outerHTML">Back to review</button></p>
-      {% if cut.platform.value == "tiktok" %}
+      {% if blocked %}
+      {% elif cut.platform.value == "tiktok" %}
       <p class="field-hint">TikTok has no automatic publishing yet. Download the MP4 above and upload
         it in the TikTok app.</p>
       {% else %}
@@ -350,11 +368,15 @@
       Failed after the video was posted ({{ cut.platform_post_id }}). Retry publish
       to record it — it will not upload again.
       {% else %}
+      {% if blocked %}
+      Failed. Change the picture, then retry render.
+      {% else %}
       Failed. Retry render if the guide or footage needs regenerating, or retry
       publish directly if the rendered video is fine.
       {% endif %}
+      {% endif %}
     </p>
-    {% if cut.video_path and not cut.platform_post_id and cut.approved_at %}
+    {% if cut.video_path and not cut.platform_post_id and cut.approved_at and not blocked %}
     <p class="error" style="margin-bottom:8px;"><strong>Before retrying publish:</strong> if the
       failure was a timeout during upload, open the platform and check — the upload may already have
       gone through, and retrying would post it a second time.</p>
@@ -386,7 +408,7 @@
         published. A re-render that failed leaves the previous video here; review it and approve it
         if it is the one you want.</p>
       {% endif %}
-      {% if cut.video_path and cut.approved_at %}
+      {% if cut.video_path and cut.approved_at and not blocked %}
       <div id="publish-section-{{ cut.id }}" role="status" aria-live="polite">
         <button class="btn-approve"
             hx-post="/api/cuts/{{ cut.id }}/publish"

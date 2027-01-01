@@ -67,7 +67,7 @@ def _wanted(beat: dict) -> int:
 
 def _of_asset(asset: models.Asset) -> dict:
     return {"id": asset.source_ref if asset.source == "pexels" else "", "asset_id": asset.id,
-            "photo": asset.type == "photo"}
+            "photo": asset.type == "photo", "blocked": not asset.safe_to_publish}
 
 
 def scenes(db, cut) -> list[dict]:

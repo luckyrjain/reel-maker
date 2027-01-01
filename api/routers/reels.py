@@ -6,6 +6,7 @@ from typing import Annotated, Optional
 from api.db import get_db
 from api.enqueue import enqueue_job
 from engine.hidden_text import strip_tag_chars
+from engine.publish.gate import unsafe_assets
 from api import models
 from api.routers.cuts import active_job_for_cut, latest_failed_job_for_cut
 from api.state import transition, REEL_TRANSITIONS
@@ -389,6 +390,7 @@ def reel_detail(reel_id: int, request: Request, db: Session = Depends(get_db)):
             "reel": reel, "cuts": cuts, "active_jobs": active_jobs,
             "failed_jobs": failed_jobs, "failed_reel_job": failed_reel_job,
             "reel_job": reel_job,
+            "unsafe_by_cut": {cut.id: unsafe_assets(db, cut.id) for cut in cuts},
             **pipeline,
         },
     )

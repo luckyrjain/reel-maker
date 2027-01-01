@@ -174,7 +174,7 @@ causing topic drift — see CLAUDE.md's topic-fence notes).
 - Hook-variant swap and thumbnail-candidate selection, both gated to `in_review`.
 
 **Publishing**
-- `safe_to_publish` (asset licensing) enforced exactly once, immediately before any platform
+- `safe_to_publish` (asset licensing) enforced immediately before any platform
   call.
 - Two staleness gates (pins fingerprint, guide fingerprint) block a "Retry publish" that would
   ship a video that no longer matches its current pins or guide.

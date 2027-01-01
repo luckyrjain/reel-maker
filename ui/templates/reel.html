@@ -91,6 +91,7 @@
         {% set active_job = active_jobs.get(cut.id) %}
         {% set failed_job = failed_jobs.get(cut.id) %}
         {% set sibling_count = cuts|length - 1 %}
+        {% set unsafe = unsafe_by_cut.get(cut.id) %}
         {% include "fragments/cut_card.html" %}
         {% endfor %}
     </div>

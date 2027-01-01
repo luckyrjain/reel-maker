@@ -14,7 +14,6 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | ID | Pr. | What happens | Where | Proven | Idea |
 |---|---|---|---|---|---|
 | R-4 | 2 | Ordinary phrases count as people ("Compound Interest", "Black Hole", "Machine Learning") and are looked up on Wikipedia before Pexels | `engine/names.py` | run | Accept a page only if it is about a person |
-| R-5 | 2 | A picture whose licence forbids publishing is reported only when publishing, after approval | `engine/publish/gate.py` | read | Show `unsafe_assets()` on the cut card |
 | R-6 | 2 | The voice speeds up or slows down by up to 25% from beat to beat, to fit a planned length that is then dropped | `synth_to_budget()` | run (stand-in voice) | One speed for the whole reel |
 | R-7 | 2 | Prompts are made for sports: the examples for pictures, the added "conflict" beat ("this squad") and the AI judge ("sports video scripts") | `prompt.py`, `beat_enrichment.py`, `llm_judge.py` | read | Choose the wording by niche |
 | R-9 | 2 | Hindi does not work and nothing says so: empty boxes as captions, English voices only, and vowel signs are removed ("पैसे" becomes "पस") | `tts.py`, `compositor.py` | run | Say so on the form, or support it |
@@ -27,7 +26,8 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | R-16 | 3 | A partly failed Wikipedia search is kept until the picture text changes | `resolve_or_reuse()` | read | |
 | R-19 | 3 | A part that names one person shows one photo for its whole length, however long it is | `resolve_beat_assets()` | read | A closer view every few seconds |
 | R-20 | 3 | On a very slow connection (about 75 seconds or more for each clip, in a reel of 16 parts) the last parts can still stay black, because even one clip for each part does not fit in the 20 minutes for a render | `RENDER_ASSET_BUDGET_S` | run (simulated) | Render again: the clips that came down are kept, so each try gets further |
-| R-22 | 3 | After "Use video clips instead" there is no way back to the photo of a person, except another visual direction | `clip_choice.py` | read | A button for it; the next render must then look for the photo again |
+| R-24 | 3 | After "Use video clips instead" there is no way back to the photo of a person, except another visual direction | `clip_choice.py` | read | A button for it; the next render must then look for the photo again |
+| R-25 | 3 | Notes about a scene (black screen, licence) count from the number the AI model gave it, the table from its place in the list. If the model does not start at 0, they differ by one | `generate.py` | run | Number the scenes again when a script is saved |
 | R-21 | 3 | A clip on Pexels that never downloads is tried again on every render of a part that is short of clips | `PexelsVideoSource` | run (simulated) | Bounded by the time for extra clips; remember failed clips only if it is seen in practice |
 | R-22 | 2 | The quality floors are measured only against the NVIDIA judge. No Ollama was installed when they were set, and a smaller local model is where a 12/20 floor is most likely to misjudge | `llm_judge.py`, `docs/evaluation.md` | – | Re-run the comparison in `docs/evaluation.md` on a local model before trusting it |
 | R-23 | 3 | A guide accepted while the judge was FAILING is not marked as unmeasured in `job.meta`: that flag keys on the rule score alone. The judge's own StageEvent does carry it | `generate.py` | read | A fourth return value from `_combined_score`, which 25 test sites unpack |
@@ -63,7 +63,6 @@ Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-b
 |---|---|---|---|---|---|
 | O-1 | 2 | Pillow 11.3.0 has published security problems. MoviePy 2.2.1 does not allow Pillow 12 | `constraints.txt` | read | Follow MoviePy; add `pip-audit` to the checks |
 | O-2 | 2 | The child's app logs in to the database with all rights, although it needs a few tables | `docker-compose.yml` | read | A database user of its own |
-| O-3 | **1** | The NVIDIA key is sent to any `LLM_BASE_URL` with "nvidia" anywhere in it, over plain http too — `http://nvidia.evil.com/v1` and `http://host/nvidia` both get it. Still live on `main` (re-checked 1 Jan 2027); pull request **#63** fixes it and is open, 21 commits behind | `engine/generation/llm.py:95` | run | Finish #63 |
 | O-4 | 2 | The folders with voice recordings and clips only grow (up to six clips for each part of a reel), and so do Docker's logs | `ASSET_STORE_DIR`, `docker-compose.yml` | read | Remove files unused for 90 days; limit the logs |
 | O-9 | 1 | A hosted model that NVIDIA retires takes the whole pipeline down silently, and this has now happened TWICE (`qwen3-next-80b`, then `nemotron-3-super-120b`). `validate_configured_models()` only warns at startup, so a dead default shipped both times | `llm.py`, `api/main.py` | run | Fail startup for an unreachable HOSTED model; keep the warning for local Ollama, which legitimately starts after the API |
 | O-5 | 3 | No limit on the number of requests. The login is one password for one person, by design | `api/auth.py` | read | Only needed if it ever gets public |
