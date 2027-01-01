@@ -651,3 +651,9 @@ def test_a_video_from_before_the_stamp_is_not_called_old(client, pexels):  # noq
     _, cut = _cut(client, [_beat(0, "a river")], "in_review", video_path="/v.mp4")
     assert "does not have your latest changes" not in _show(client, cut).text
     assert pexels.asked == []
+
+
+def test_of_the_old_clips_a_turned_down_one_is_the_last_resort(client, tmp_path):  # noqa: F811
+    db, cut = _cut(client, [_beat(0, "a river", 10.0)])
+    _resolve(db, cut, _Source(tmp_path), _chosen("1", "2", "3"))
+    assert _resolve(db, cut, _Source(tmp_path, broken=["8"]), _chosen("8"), avoid={"1"}) == ["2", "3"]

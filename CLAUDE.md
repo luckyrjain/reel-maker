@@ -49,7 +49,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 6057 tests across 106 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6062 tests across 106 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below.
                                              # ~189 tests SKIP without the LESSON FONTS -- Andika or DejaVu for
@@ -1407,8 +1407,8 @@ tests/
                               literals, `unittest.mock.patch` told apart from `TestClient.patch`; an unresolved name in a
                               patch position is a failure except one allowlisted router helper; a patch of
                               `safe_fetch.now`, directly or through an alias, is rejected; the positive control asserts
-                              the per-form resolved-target counts of the retargeted tree EXACTLY, 262 in all: asset_sourcer
-                              85, media_policy 82, safe_fetch 95), G2 every patch of the three modules is strict (no
+                              the per-form resolved-target counts of the retargeted tree EXACTLY, 263 in all: asset_sourcer
+                              86, media_policy 82, safe_fetch 95), G2 every patch of the three modules is strict (no
                               `raising=False` / `create=True`, also positional) and its target resolves with hasattr, G3
                               production code never captures a seam (module-attribute access, callable seams only
                               called or caught, the five legitimate constant reads pass, no underscore attribute outside

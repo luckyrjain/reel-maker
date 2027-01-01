@@ -93,7 +93,7 @@ G1_EXPECTED_COUNTS = {
     ("asset_sourcer", "f{_LOG}"): 6,
     ("asset_sourcer", "f{_MOD}"): 18,
     ("asset_sourcer", "literal"): 5,
-    ("asset_sourcer", "object:literal"): 54,
+    ("asset_sourcer", "object:literal"): 55,
     ("asset_sourcer", "object:name"): 2,
     ("media_policy", "literal"): 2,
     ("media_policy", "object:literal"): 80,
@@ -113,7 +113,7 @@ def test_G1_positive_control_the_resolver_finds_every_form_on_the_real_tree_exac
         "the per-form figures of resolved patch targets changed; if a test was added or retargeted on purpose, "
         f"update G1_EXPECTED_COUNTS (and spec section 10) to:\n{counts}")
     # the figures are not vacuous: every form the suite uses is represented, per owning module
-    assert sum(counts.values()) == 262
+    assert sum(counts.values()) == 263
     assert {owner for owner, _ in counts} == {"asset_sourcer", "safe_fetch", "media_policy"}
 
 
