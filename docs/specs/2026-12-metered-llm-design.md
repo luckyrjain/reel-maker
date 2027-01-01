@@ -179,7 +179,7 @@ calls count toward the budget. `OllamaProvider` built by hand without a label is
   NVIDIA_API_KEY") follows the provider's billing label instead of its own URL test, so it also names
   NVIDIA_API_KEY for the NIM branch behind a gateway URL without "nvidia" in it (review round 14).
   The "nvidia" URL rule itself is unchanged from main: a case-sensitive substring test (review round
-  13 made it ignore case; round 15 reverted that, see section 7).
+  13 made it ignore case; round 15 reverted that; changed afterwards, see sections 7 and 30).
 - A stage whose provider's `billing_label` is anything but exactly `"ollama"` (missing, a MagicMock,
   empty, or an unknown string) records and is billed as `"nvidia"` (review rounds 2-3: fail closed).
   Production providers always have `"nvidia"` or `"ollama"`.
@@ -279,13 +279,23 @@ suite was 4724 passed and 3 skipped after commit 5, and 4762 tests are selected 
 - The structured path's stages are still not gated by the budget (unchanged).
 - `record_stage` and the budget are still not fenced by the job's claim (unchanged, see the
   reaper-resume note in `generate.py`).
-- Whether `LLM_BASE_URL` is an NVIDIA endpoint is still decided by a case-sensitive substring test
-  on the whole URL, as on main: an upper-case `https://integrate.api.NVIDIA.com/v1` is labelled
-  `ollama` and sent no key, and a local host whose URL contains "nvidia" (`http://nvidia-dgx.lan`) is
-  labelled `nvidia` and, for generation, sent `NVIDIA_API_KEY` (the enrichment fallback sends no key),
-  over plain http too. Making the test case-insensitive
-  (round 13) sent the key to more such hosts, so it was reverted (round 15); the fix is to decide
-  from the parsed host (`nvidia.com` or a subdomain) and require https, a separate change.
+- A hand-set `LLM_BASE_URL` follows two separate rules (changed after this design's branch; before,
+  one case-sensitive substring test on the whole URL decided both, so a local `http://nvidia-dgx.lan`
+  was sent `NVIDIA_API_KEY` over plain http):
+  - label (broad, fail closed): `nvidia` when the URL contains "nvidia" anywhere, in any case. An
+    upper-case NVIDIA URL is no longer labelled `ollama`.
+  - key (narrow, generation only): sent only over `https` to `nvidia.com` or a subdomain of it, parsed
+    by `httpx.URL` (the library that opens the connection); the host must be `[a-z0-9.-]` labels, and a
+    trailing dot or an unparseable URL gets no key.
+  The enrichment fallback still sends no key. The NIM branches are unchanged: `NVIDIA_BASE_URL` is an
+  explicit statement of where the key goes, so it is sent there whatever its host or scheme.
+  Consequences: a gateway or plain-http URL that was set in `LLM_BASE_URL` and relied on the client's
+  key now gets none (the startup model check warns; that warning does not echo the URL); use
+  `NVIDIA_BASE_URL` with `USE_NVIDIA_FOR_GENERATION=true`: generation then takes its model from
+  `NVIDIA_GENERATION_MODEL`, and enrichment/judge calls go to that URL too. A local box whose URL names NVIDIA is still billed as `nvidia` (counts
+  toward the cap, 80 quality threshold), now in any case.
+- A paid endpoint whose hand-set URL does not contain "nvidia" at all (a gateway that adds its own
+  key) cannot be told from a free one by its URL and is labelled `ollama`, as on main.
 
 ## 8. Review round 1
 
@@ -805,3 +815,35 @@ field, the hook-variant stage returning before its call, run against the JSON te
 killed.
 
 After the fixes: 4975 tests selected; 4972 passed and 3 skipped.
+
+## 30. Follow-up: key by parsed host, label by name
+
+The section 7 URL gap, closed on its own branch with the tests written first
+(`tests/test_llm_billing_label.py`: 37 failed on the old code). Fourteen mutants on the two predicates
+and the startup warning (no scheme check, http allowed, plain suffix match, subdomain required or
+refused, `search` for `fullmatch`, the parse error uncaught, a case-sensitive or host-only label, the
+key decided by the label, each condition of the warning dropped): all killed.
+
+After the change: 5011 tests selected; 5008 passed and 3 skipped.
+
+Review round 1 (four personas). Security: clean for the change. Correctness: a non-UTF-8 byte in
+`LLM_BASE_URL` raised `UnicodeEncodeError` out of `get_llm_provider()` (now caught, no key); the warning
+did not name `NVIDIA_GENERATION_MODEL` and overstated what is withheld. Test quality: a hyphen or
+digit in a subdomain, the literal dot in "nvidia.com" and the model checks after the new warning were
+unpinned. Docs: a stale test count, an incomplete gateway workaround, a stale docstring.
+
+Not changed, both older than this branch: the model-availability warning prints `LLM_BASE_URL` with
+any password in it, and an `NVIDIA_API_KEY` with a trailing newline is echoed in that warning's
+"Illegal header value" text.
+
+The fourteen mutants plus six for these fixes: all 20 killed.
+
+After the fixes: 5032 tests selected; 5029 passed and 3 skipped.
+
+Review round 2. Security and correctness: clean (400,000 generated URLs each). Test quality: a
+`validate_configured_models` test failed on any machine with `NVIDIA_API_KEY` set (the new warning
+joined the one it unpacked); `tests/test_llm_provider.py` now clears the key for every test. Docs:
+"out of both factories" above was wrong, and the startup hint called every NVIDIA-labelled URL "a
+hosted endpoint", which a hand-set local URL is not; it now says the URL is billed as NVIDIA.
+
+After the fixes: 5033 tests selected; 5030 passed and 3 skipped.

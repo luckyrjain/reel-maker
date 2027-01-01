@@ -233,7 +233,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-107 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6084 tests run by default / 6085 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+107 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6144 tests run by default / 6145 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -247,7 +247,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_sourcer_selection.py` | 96 | `test_sourcer_ids.py` | 87 |
 | `test_own_script.py` | 86 | `test_crypto.py` | 85 |
 | `test_render_output.py` | 84 | `test_learning_studio.py` | 80 |
-| `test_llm_billing_label.py` | 79 | `test_platform_http_callsites.py` | 77 |
+| `test_llm_billing_label.py` | 138 | `test_platform_http_callsites.py` | 77 |
 | `test_sourcer_api_streaming.py` | 72 | `test_reels_router.py` | 62 |
 | `test_sourcer_cache_and_chain.py` | 56 | `test_sourcer_watchdog.py` | 53 |
 | `test_hidden_text.py` | 53 | `test_maintenance.py` | 52 |
@@ -268,7 +268,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_from_cut.py` | 35 | `test_render_task.py` | 23 |
 | `test_sourcer_soft_limit.py` | 18 | `test_common.py` | 18 |
 | `test_visual_fallback.py` | 17 | `test_metrics_task.py` | 17 |
-| `test_llm_provider.py` | 17 | `test_tts.py` | 16 |
+| `test_llm_provider.py` | 18 | `test_tts.py` | 16 |
 | `test_reel_performance.py` | 16 | `test_guide_edit.py` | 16 |
 | `test_credentials_router.py` | 16 | `test_audio_text_sync.py` | 16 |
 | `test_state.py` | 15 | `test_asset_sourcer_cost.py` | 15 |
@@ -662,8 +662,9 @@ get_llm_provider()
   and USE_NVIDIA_FOR_GENERATION: →  OllamaProvider(NVIDIA_BASE_URL, NVIDIA_GENERATION_MODEL, api_key=key)
   else:                          →  OllamaProvider(LLM_BASE_URL, LLM_MODEL)
                                     default: qwen3:14b @ localhost:11434/v1
-                                    (labelled "nvidia", and sent the key if one is set,
-                                    when LLM_BASE_URL contains "nvidia")
+                                    (labelled "nvidia" when LLM_BASE_URL contains "nvidia"
+                                    in any case; sent the key only if it is https to
+                                    nvidia.com or a subdomain)
 
 is_nvidia_generation()      →  True when the above's billing_label is "nvidia"; selects the
                                quality threshold (80 vs 65). The StageEvent label comes
@@ -674,7 +675,8 @@ get_enrichment_provider()
                                default: nvidia/nemotron-3.5-super-vl-120b-a12b @ integrate.api.nvidia.com/v1
   else:                     →  OllamaProvider(LLM_BASE_URL, LLM_ENRICHMENT_MODEL)
                                default: qwen3:14b @ localhost:11434/v1
-                               (labelled "nvidia", with no key, when LLM_BASE_URL contains "nvidia")
+                               (labelled "nvidia", with no key, when LLM_BASE_URL
+                               contains "nvidia" in any case)
 ```
 
 `OllamaProvider` is fully OpenAI-compatible (`/chat/completions`), with a 360 s HTTP timeout. The `api_key` adds `Authorization: Bearer {key}`.
