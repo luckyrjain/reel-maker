@@ -407,15 +407,50 @@ def test_used_up_questions_hold_up_new_lessons_only_while_more_are_coming(db_ses
     db_session.get(LearningStudio, 1).on = False
     assert not used_up()  # the parent switched it off
     db_session.get(LearningStudio, 1).on = True
-    later = next(p for p in live(db_session, "S03") if p.role == "DELAYED")
-    P.revoke(db_session, next(p.code for p in live(db_session, "S03") if p.type == "LESSON"), reason="other", commit=False)
-    assert not used_up()  # the lesson itself is stopped: no questions are made for it
-    later.status = "approved"
-    assert not used_up()  # a question for later is no practice
-    next(p for p in live(db_session, "S03") if p.role == "TRANSFER").role = "ACQUIRE"
-    next(p for p in live(db_session, "S03") if p.role == "ACQUIRE").status = "approved"
+    row.draft = None
+    assert not used_up()  # nothing to write more questions from
+    row.draft = draft()
+    lesson_of_3 = next(p for p in live(db_session, "S03") if p.type == "LESSON")
+    lesson_of_3.status = "approved"
     db_session.flush()
-    assert used_up()  # practice waits for the parent
+    assert not used_up()  # the lesson itself is stopped: no questions are made for it, and none can be approved
+    lesson_of_3.status = "released"
+    db_session.get(LearningStudio, 1).on = False
+    db_session.flush()
+    assert not used_up()
+
+
+def test_what_waits_for_the_parent_has_to_be_new_practice(db_session, used_up):
+    for n in (1, 2):
+        M.latest(db_session, f"S{n:02}").status, M.latest(db_session, f"S{n:02}").updated_at = "working", play.clock.now()
+    waiting = next(p for p in live(db_session, "S03") if p.role == "DELAYED")
+    waiting.status = "approved"
+    db_session.flush()
+    assert not used_up()  # a question for later is no practice
+    waiting.role = "ACQUIRE"
+    db_session.flush()
+    assert used_up()
+    child = db_session.query(LearningChild).one()
+    db_session.add(LearningShown(child_id=child.id, package_code=waiting.code, family=waiting.family, option_order=["o1", "o2", "o3"], shown_at=play.clock.now()))
+    db_session.flush()
+    assert not used_up()  # the child has seen this question: a correction of it is never asked again
+    waiting.status = "draft"
+    lesson_of_3 = next(p for p in live(db_session, "S03") if p.type == "LESSON")
+    lesson_of_3.status = "approved"
+    db_session.flush()
+    assert not used_up()
+
+
+def test_a_family_topic_holds_nothing_up_because_nobody_makes_its_questions(db_session, used_up):
+    db_session.add(LearningStudio(id=1, on=True, stock=5))
+    db_session.flush()
+    assert used_up()
+    for p in live(db_session, "S03"):
+        p.skill = "T03"
+    M.latest(db_session, "S03").skill = "T03"
+    db_session.flush()
+    assert play.plan(db_session, db_session.query(LearningChild).one()).skills["T03"].taught
+    assert not used_up()
 
 
 def test_new_questions_that_wait_for_the_parent_hold_up_new_lessons_and_come_first(client, db_session, used_up, writer):

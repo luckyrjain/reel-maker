@@ -50,7 +50,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 6191 tests across 108 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6193 tests across 108 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below.
                                              # ~189 tests SKIP without the LESSON FONTS -- Andika or DejaVu for

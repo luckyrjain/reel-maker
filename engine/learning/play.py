@@ -201,7 +201,7 @@ def plan(db: Session, child: LearningChild) -> Plan:
             offer_learning(skill, "In progress")
     # Lessons can come faster than their questions. Without this a child would be asked weeks after watching.
     unfinished = sum(skills[s].taught and skills[s].independent_at is None and (
-        bool(left(s, "ACQUIRE")) or _more_are_coming(db, s)) for s in names)
+        bool(left(s, "ACQUIRE")) or _more_are_coming(db, s, seen_families)) for s in names)
     for skill in names:
         if not skills[skill].shown:
             offer_learning(skill, "New", later=unfinished >= MAX_IN_PROGRESS)
@@ -213,14 +213,16 @@ def plan(db: Session, child: LearningChild) -> Plan:
     return result
 
 
-def _more_are_coming(db: Session, skill: str) -> bool:
+def _more_are_coming(db: Session, skill: str, seen_families: set[str]) -> bool:
     """SES-10: a child has used up the questions, but new ones wait for the parent, are being made, or will be made by
     themselves (MAKE-9). A set that failed or that the parent removed does not count: it could be long, or never."""
     rows = packages.of_skill(db, skill)
-    if packages.can_wait_for_parent(db, [p for p in rows if p.role == "ACQUIRE"]):
+    if not any(p.type == "LESSON" and p.status == "released" for p in rows):
+        return False  # a lesson that was stopped: its questions can neither be approved nor made
+    if packages.can_wait_for_parent(db, [p for p in rows if p.role == "ACQUIRE" and p.family not in seen_families]):
         return True
     last = db.query(LearningLesson).filter(LearningLesson.skill == skill).order_by(LearningLesson.id.desc()).first()
-    if last is None or not any(p.type == "LESSON" and p.status == "released" for p in rows):
+    if last is None or last.draft is None:
         return False
     if last.status in ("queued", "working"):
         return clock.now() - aware(last.updated_at) <= courses.STALE

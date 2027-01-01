@@ -136,7 +136,14 @@ def pair(request: Request, code: str = Form(""), db: Session = Depends(get_db)):
     try:
         token = children.pair(db, code)
     except children.ChildError as e:
-        return _page(request, "pair.html", 403, error=str(e))
+        page = "pair.html"
+        try:
+            children.child_for_token(db, request.cookies.get(COOKIE, ""))
+        except children.OnABreak:
+            page = "break.html"  # where the code was typed
+        except LookupError:
+            pass
+        return _page(request, page, 403, error=str(e))
     response = _go("/home")
     response.set_cookie(COOKIE, token, max_age=int(children.TOKEN_TTL.total_seconds()),
                         secure=True, httponly=True, samesite="strict")

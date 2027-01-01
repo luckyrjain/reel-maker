@@ -558,7 +558,7 @@ Parent screens for the learning module (`docs/specs/2026-12-learning-p0-build-sp
 
 ## Child app
 
-A separate process (`api/child_app.py`, port 8100), not part of the operator app and without its login. Every page except `/pair` needs a paired device's cookie (`401` with the pairing form otherwise). Unknown, revoked, not offered and another child's activities are all `404`. The routes are in section 12 of the build spec.
+A separate process (`api/child_app.py`, port 8100), not part of the operator app and without its login. Every page except `/pair` needs a paired device's cookie (`401` with the pairing form otherwise; `403` with "Taking a break" when the device's child is paused or outside the age band). Unknown, revoked, not offered and another child's activities are all `404`. The routes are in section 12 of the build spec.
 
 ### The child's app
 
@@ -580,4 +580,4 @@ A separate application on port 8100 (`api/child_app.py`), reached only through t
 
 A lesson's media may include a `captions` part (WebVTT), which the player renders as a `<track>` inside the `<video>` it belongs to. The narration is baked into the video, so without it a deaf or hard-of-hearing child receives no lesson content at all; `engine/learning/from_cut.py` carries the source Cut's own `.srt` across, converted.
 
-Those `404`s, plus a malformed form post (`422`) and a sitting that has gone cold (`LookupError("activity is not open")` once the 30-minute `SITTING_GAP` passes), all render the ONE `gone.html` page. They look the same on purpose — telling the child which of those it was would leak which activities exist — so the page's words cannot accuse the child of anything: a child called away for dinner and coming back used to be told the page was not here. A `401` renders `pair.html`, which is also what a returning child sees when a device token expires, so its copy says the tablet needs a new code and that nothing they did is lost.
+Those `404`s, plus a malformed form post (`422`) and a sitting that has gone cold (`LookupError("activity is not open")` once the 30-minute `SITTING_GAP` passes), all render the ONE `gone.html` page. They look the same on purpose — telling the child which of those it was would leak which activities exist — so the page's words cannot accuse the child of anything: a child called away for dinner and coming back used to be told the page was not here. A `403` for a paused child renders `break.html`. A `401` renders `pair.html`, which is also what a returning child sees when a device token expires, so its copy says the tablet needs a new code and that nothing they did is lost.

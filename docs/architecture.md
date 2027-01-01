@@ -233,7 +233,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6191 tests run by default / 6192 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6193 tests run by default / 6194 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -243,7 +243,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_learning_packages.py` | 152 | `test_job_lifecycle.py` | 133 |
 | `test_sourcer_contracts.py` | 124 | `test_metered_llm.py` | 121 |
 | `test_sourcer_sniffing.py` | 110 | `test_names.py` | 109 |
-| `test_job_claim.py` | 100 | `test_learning_more.py` | 106 |
+| `test_job_claim.py` | 100 | `test_learning_more.py` | 108 |
 | `test_sourcer_selection.py` | 96 | `test_sourcer_ids.py` | 87 |
 | `test_own_script.py` | 86 | `test_crypto.py` | 85 |
 | `test_render_output.py` | 84 | `test_learning_studio.py` | 80 |

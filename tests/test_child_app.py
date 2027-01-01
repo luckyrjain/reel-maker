@@ -263,11 +263,17 @@ def test_a_paused_child_reads_about_a_break_and_the_tablet_can_go_to_another_chi
         r = asha.get(path)
         assert r.status_code == 403 and "Taking a break" in r.text
     assert 'action="/pair"' in page and 'name="code"' in page and 'id="code-help"' in page
+    wrong = asha.post("/pair", data={"code": "WRONG-CODE"})
+    assert wrong.status_code == 403 and "Taking a break" in wrong.text and "did not work" in wrong.text
+    assert "<details class=\"leave\" open>" in wrong.text and 'aria-describedby="code-help code-error"' in wrong.text
+    assert wrong.text.count('id="code-error"') == 1
     ravi = C.add_child(db_session, "Ravi", confirmed_age_band=True)
     assert asha.post("/pair", data={"code": C.create_pairing_code(db_session, ravi.id)}).status_code == 303
     assert "Hello, Ravi" in asha.get("/home").text
     # A tablet that was disconnected, or never connected, learns nothing about a pause.
     assert "needs a code" in device().get("/home").text
+    assert "needs a code" in device().post("/pair", data={"code": "WRONG-CODE"}).text
+    assert "needs a code" in asha.post("/pair", data={"code": "WRONG-CODE"}).text
 
 
 # --- P0-16, P0-17: only released content, and never the answer early ------------------------
