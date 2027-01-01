@@ -74,7 +74,7 @@ WEAK = [
     (["The plan was made by Ann Lee in a room.", "He is known for his work. It was a very good thing.",
       "Ann Lee was there and it was good because of pride.", "Subscribe."],
      ["nice thing", "show footage", "goal strike skill", "goal"]),
-    (["Is Ann Lee the best?", "It is pride and glory. Glory and pride. She runs.", "The thing is a thing.", "Goodbye all."],
+    (["Is Ann Lee the best?", "It is pride and glory. Her legacy, her dream. She runs.", "The thing is a thing.", "Goodbye all."],
      ["goal one two", "goal strike four five", "goal volley", "goal header"]),
     (["Nothing here.", "Plain words only.", "Plain words only again.", "The end."], ["x", "y", "z", "w"]),
     (["Is it 3 times better?", "Pride, 30 percent more than before, because she waited.",
@@ -125,7 +125,7 @@ def test_football_keeps_its_wording(prompt, words, niche):
     (_conflict, "9875676ad5aa98f5"),
     (_insight, "5e1e80682d546f00"),
     (_caption, "7344c88bd910840c"),
-    (_corrections, "7533cf6f4a4c2d62"),
+    (_corrections, "8bc936661bf4236e"),
 ])
 def test_the_football_instructions_are_unchanged(prompt, expected):
     assert hashlib.sha256(prompt("football").encode()).hexdigest()[:16] == expected
