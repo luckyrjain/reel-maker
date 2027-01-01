@@ -855,6 +855,9 @@ incident documented in `docs/product-gap-analysis-and-roadmap-2026-08.md`
 startup, instead of only after the fact once every generation job had
 already failed individually.
 
+Since January 2027 a model that its service no longer offers is also shown at the top of every page,
+checked again every hour (`refresh_missing_models()`), because nobody reads the log.
+
 Deduped so pointing both roles at the same local Ollama model checks it
 once, not twice. **Never blocks startup on a failure** — this is
 visibility, matching the graceful-degradation precedent already set by

@@ -1,5 +1,6 @@
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -10,12 +11,26 @@ from fastapi.staticfiles import StaticFiles
 
 from api.auth import MIN_PASSWORD_LENGTH, OperatorAuthMiddleware, password_configured
 from api.routers import reels, jobs, cuts, clips, cut_media, credentials, insights, learning
-from engine.generation.llm import validate_configured_models
+from engine.generation.llm import refresh_missing_models, validate_configured_models
 from engine.render.compositor import CURATED_TEXT_COLORS
 from engine.render.tts import CURATED_EDGE_VOICES
 from api.templating import templates
 
 _log = logging.getLogger(__name__)
+
+
+MODEL_CHECK_EVERY_S = 60 * 60
+
+
+async def _watch_models():
+    """A hosted model can be retired while the app runs, and nobody reads the log: what this finds is
+    shown on every page."""
+    while True:
+        try:
+            await asyncio.to_thread(refresh_missing_models)
+        except Exception:
+            _log.exception("Model check failed unexpectedly")
+        await asyncio.sleep(MODEL_CHECK_EVERY_S)
 
 
 @asynccontextmanager
@@ -38,7 +53,11 @@ async def lifespan(app: FastAPI):
         # a startup check — it must never be able to take the app down even if that
         # promise is broken again in the future.
         _log.exception("Startup model check failed unexpectedly — continuing startup")
+    watch = asyncio.create_task(_watch_models())
     yield
+    watch.cancel()
+    with suppress(asyncio.CancelledError):
+        await watch
 
 
 app = FastAPI(title="Reel Maker", lifespan=lifespan)

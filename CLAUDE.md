@@ -50,7 +50,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 6144 tests across 107 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6171 tests across 108 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below.
                                              # ~189 tests SKIP without the LESSON FONTS -- Andika or DejaVu for
@@ -123,7 +123,8 @@ In both paths, `postprocess.py` strips section-label prefixes from `vo_script` a
 api/
   main.py             FastAPI app factory; static files, Jinja2, all routers; lifespan hook
                       runs validate_configured_models() at startup (best-effort, never blocks —
-                      see engine/generation/llm.py)
+                      see engine/generation/llm.py) and _watch_models(), which repeats refresh_missing_models() every
+                      hour in a thread, so a model retired while the app runs is noticed
   auth.py             OperatorAuthMiddleware: HTTP Basic login (APP_PASSWORD) in front of every path, fails closed
                       (503 until a 16+ character password is set, no localhost shortcut: a tunnel arrives from
                       127.0.0.1); cross-site state changes refused; signed_video_path() is the expiring link
@@ -597,7 +598,13 @@ engine/
                       check_model_available()/validate_configured_models() — best-effort startup
                       ping of {base_url}/models for both configured models, deduped by
                       (base_url, model); called from api/main.py's lifespan hook, never raises,
-                      never blocks startup (Phase 7c)
+                      never blocks startup (Phase 7c);
+                      refresh_missing_models() / missing_models() — the notice at the top of every operator page
+                      (ui/templates/fragments/nav.html) when an endpoint ANSWERS and its list lacks a configured
+                      model, naming the .env line to change. No clear answer (down, refused, odd body) changes
+                      nothing: startup is never stopped, or a bad minute at NVIDIA would lock the operator out of
+                      finished reels. ModelUnavailable — complete() got 404/410, said in words for job.error; still
+                      an httpx.HTTPStatusError (the retry rules and make_lesson.explain() read the status)
     metered_llm.py    metered_call(db, reel_id, stage, llm, call, *, best_effort=False, attempt=None)
                       (Phase 8l, candidate D1 of the 2026-12-07 review; docs/specs/2026-12-metered-llm-
                       design.md) — runs one LLM stage as call(meter) and writes its ONE StageEvent:
@@ -1794,6 +1801,8 @@ tests/
                               local-Ollama vs NVIDIA-NIM warning wording (chosen by the provider's billing label since
                               Phase 8l review round 14), non-string model ids in the listing ignored, a null usage or
                               null token figures tolerated
+  test_missing_model.py        27 tests — the notice on every page (only a definite answer counts), the hourly check, and the
+                              wording of a 404/410 from a model call
   test_main.py                 3 tests — lifespan hook logs a warning per misconfigured model,
                               never crashes startup when every model checks out
   test_estimate.py             8 tests — generation path resolution, historical cost averaging incl. structured-fallback exclusion

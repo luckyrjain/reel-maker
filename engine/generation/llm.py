@@ -1,10 +1,14 @@
 import json
+import logging
 import re
 from typing import Protocol, runtime_checkable
 
 import httpx
 
-from api.config import settings
+from api.config import Settings, settings
+
+
+_log = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -63,6 +67,19 @@ def unwrap_json_list(raw: str, *, lone_object_as_item: bool = False):
     return data
 
 
+def _host(url: str) -> str:
+    """Only the host: a base URL can carry a password."""
+    try:
+        return httpx.URL(url).host or "the AI service"
+    except (httpx.InvalidURL, UnicodeError):
+        return "the AI service"
+
+
+class ModelUnavailable(httpx.HTTPStatusError):
+    """The endpoint answered 404 or 410 to a completion. Its text is what the reel page shows; it stays
+    an HTTPStatusError because the retry rules and the lesson maker read `response.status_code`."""
+
+
 class OllamaProvider:
     def __init__(self, base_url: str, model: str, api_key: str = "", *, billing_label: str | None = None):
         self.base_url = base_url.rstrip("/")
@@ -101,7 +118,14 @@ class OllamaProvider:
             headers=self._headers,
             timeout=360.0,
         )
-        resp.raise_for_status()
+        try:
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in (404, 410):
+                raise
+            raise ModelUnavailable(
+                f"The AI service at {_host(self.base_url)} does not offer the model {self.model} "
+                f"(error {exc.response.status_code}). Set another model in .env and restart.", request=exc.request, response=exc.response) from exc
         data = resp.json()
         usage = data.get("usage") or {}
         self.last_usage = usage
@@ -154,6 +178,10 @@ def get_enrichment_provider() -> LLMProvider:
                           billing_label=NVIDIA if _names_nvidia(settings.llm_base_url) else OLLAMA)
 
 
+def _lists(ids: set, model: str) -> bool:
+    return model in ids or f"{model}:latest" in ids  # Ollama lists "llama3" as "llama3:latest"
+
+
 def check_model_available(base_url: str, model: str, headers: dict, timeout: float = 5.0) -> tuple[bool, str]:
     """Best-effort — never raises. (True, "") when `model` is listed at
     `{base_url}/models` (the OpenAI-compatible models endpoint both Ollama and NVIDIA
@@ -174,7 +202,7 @@ def check_model_available(base_url: str, model: str, headers: dict, timeout: flo
         return False, f"{base_url}/models timed out after {timeout}s"
     except Exception as exc:
         return False, f"{base_url}/models unreachable ({exc})"
-    if model in ids:
+    if _lists(ids, model):
         return True, ""
     sample = ", ".join(sorted(i for i in ids if isinstance(i, str))[:5]) or "(none)"
     return False, f"{model!r} not found at {base_url}/models — currently lists: {sample}"
@@ -241,3 +269,61 @@ def validate_configured_models() -> list[str]:
         )
         warnings.append(f"{label}: {detail} ({hint})")
     return warnings
+
+
+# What missing_models() shows: (base_url, model) -> a sentence. Filled by refresh_missing_models().
+_missing: dict[tuple[str, str], str] = {}
+
+
+def missing_models() -> list[str]:
+    """The notice on every operator page (ui/templates/fragments/nav.html). Never touches the network."""
+    return list(_missing.values())
+
+
+def refresh_missing_models(timeout: float = 5.0) -> None:
+    """Ask each configured endpoint for its models and remember which configured model it lacks.
+
+    Only a definite answer counts. An endpoint that is down, refuses, or sends something else leaves the
+    last answer as it was: Ollama may not have been started yet, and a bad minute at NVIDIA is not a
+    retired model. An empty list says something only about a local Ollama (nothing pulled yet).
+    """
+    hosted = bool(settings.nvidia_api_key)
+    roles = (
+        ("NVIDIA_GENERATION_MODEL" if hosted and settings.use_nvidia_for_generation else "LLM_MODEL",
+         get_llm_provider()),
+        ("NVIDIA_ENRICHMENT_MODEL" if hosted else "LLM_ENRICHMENT_MODEL", get_enrichment_provider()),
+    )
+    names: dict[tuple[str, str], list[str]] = {}
+    providers = {}
+    for name, provider in roles:
+        key = (provider.base_url, provider.model)
+        names.setdefault(key, []).append(name)
+        providers[key] = provider
+    for key, provider in providers.items():
+        local = provider.billing_label == OLLAMA
+        try:
+            resp = httpx.get(f"{provider.base_url}/models", headers=provider._headers, timeout=timeout)
+            resp.raise_for_status()
+            ids = {m["id"] for m in resp.json()["data"]}
+        except Exception:
+            continue
+        if not ids and not local:
+            continue
+        if _lists(ids, provider.model):
+            _missing.pop(key, None)
+            continue
+        settings_named = " and ".join(names[key])
+        # .env is copied from .env.example with the models written out, so an update of the app does not
+        # replace a retired one there. Name the line to change, and the app's present choice for it.
+        shipped = Settings.model_fields[names[key][0].lower()].default
+        if local:
+            fix = f"run `ollama pull {provider.model}`, or set {settings_named} in .env to a model it offers and restart."
+        elif names[key][0].startswith("NVIDIA_") and shipped != provider.model:
+            fix = f"set {settings_named} in .env to {shipped} and restart."
+        else:
+            fix = f"update the app, or set {settings_named} in .env to a model it offers, and restart."
+        text = (f"The AI service at {_host(provider.base_url)} does not offer the model {provider.model}. "
+                f"New reels and lessons can fail or come out worse. To fix it, {fix}")
+        if key not in _missing:
+            _log.warning("%s", text)
+        _missing[key] = text
