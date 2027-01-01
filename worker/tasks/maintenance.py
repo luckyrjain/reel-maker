@@ -29,6 +29,7 @@ from sqlalchemy import and_, func
 from api import models
 from api.db import SessionLocal
 from api.state import JOB_IN_FLIGHT
+from engine.render import stored_files
 from worker.celery_app import celery_app
 from worker.tasks.common import _OWNER_MODELS, rollback_owner
 from worker.tasks.enrich_context import enrich_context
@@ -268,3 +269,13 @@ def _revert_owner(db, job: models.Job) -> None:
     """
     kind, state = JOB_IN_FLIGHT[job.type.value]
     rollback_owner(db, job, kind, {state})
+
+
+@celery_app.task
+def remove_unused_files():
+    """On the rendering queue, which does one thing at a time: no render can be using what this removes."""
+    db = SessionLocal()
+    try:
+        return stored_files.remove_unused(db)[0]
+    finally:
+        db.close()

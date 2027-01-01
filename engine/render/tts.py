@@ -13,6 +13,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 
 from api.config import settings
 from engine.render.spoken_captions import words_path
+from engine.render.stored_files import mark_used
 
 # Short words the TTS spells out letter-by-letter because they look like acronyms.
 _ACRONYM_FIXES: list[tuple[re.Pattern, str]] = [
@@ -121,6 +122,7 @@ class KokoroProvider:
         key = hashlib.sha256(text.encode()).hexdigest()[:20]
         out = self.cache_dir / f"{key}.wav"
         if out.exists():
+            mark_used(out)
             return out
 
         self._init()
@@ -196,6 +198,8 @@ class EdgeTTSProvider:
         out = self.cache_dir / f"{key}.mp3"
         words = words_path(out)
         if out.exists() and words.exists():
+            mark_used(out)
+            mark_used(words)
             return out
 
         import edge_tts

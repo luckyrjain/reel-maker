@@ -842,6 +842,8 @@ def _cache_asset(db, result: SourcedAsset, asset_type: str) -> tuple["models.Ass
         .first()
     )
     if existing:
+        if not existing.local_path:                 # removed as unused (stored_files.py), and here again
+            existing.local_path = str(result.local_path)
         # Update license info if we have richer data now
         if result.license_url and not existing.license_url:
             existing.license_url = result.license_url
@@ -980,7 +982,7 @@ def _pin_chosen(db, cut, beat_index, visual_direction, sourcer, chosen, count, a
     """Make the clips a person chose this beat's first pins, and take out the ones turned down.
     If none of the chosen can be had, the pins stay as they are."""
     rows = (
-        db.query(models.Asset.source, models.Asset.source_ref, models.CutAsset.resolved_from)
+        db.query(models.Asset.source, models.Asset.source_ref, models.CutAsset.resolved_from, models.Asset.local_path)
         .join(models.CutAsset, models.CutAsset.asset_id == models.Asset.id)
         .filter(models.CutAsset.cut_id == cut.id, models.CutAsset.beat_index == beat_index)
         .order_by(models.CutAsset.order_in_beat)
@@ -988,9 +990,9 @@ def _pin_chosen(db, cut, beat_index, visual_direction, sourcer, chosen, count, a
     )
     db.commit()   # no open transaction across the downloads that follow
     wanted = [("pexels", clip["id"]) for clip in chosen[:count]]
-    if ([(source, ref) for source, ref, _ in rows][:len(wanted)] == wanted
-            and all(pin_is_current(stamp, visual_direction) for _, _, stamp in rows)
-            and not any(source == "pexels" and ref in avoid for source, ref, _ in rows)):
+    if ([(source, ref) for source, ref, *_ in rows][:len(wanted)] == wanted
+            and all(pin_is_current(stamp, visual_direction) and path for _, _, stamp, path in rows)
+            and not any(source == "pexels" and ref in avoid for source, ref, *_ in rows)):
         return
     clips = sourcer.fetch_chosen(chosen, count)
     if not clips:
@@ -1096,12 +1098,12 @@ def resolve_or_reuse(
     db.commit()   # end the read transaction before any network call below
 
     # None of the chosen clips came, and what is left from the last render was turned down.
-    turned_down = bool(chosen) and any(
-        asset.source == "pexels" and asset.source_ref in avoid
-        for asset in (db.get(models.Asset, pin.asset_id) for pin in pinned) if asset)
+    assets = [asset for pin in pinned if (asset := db.get(models.Asset, pin.asset_id))]
+    turned_down = bool(chosen) and any(asset.source == "pexels" and asset.source_ref in avoid for asset in assets)
+    removed = any(not asset.local_path for asset in assets)   # unused for long (stored_files.py): look again
     db.commit()
 
-    if pinned and not turned_down and all(pin_is_current(p.resolved_from, visual_direction) for p in pinned):
+    if pinned and not turned_down and not removed and all(pin_is_current(p.resolved_from, visual_direction) for p in pinned):
         # All pins are current — reuse without any API call
         results = []
         for pin in pinned:
@@ -1134,9 +1136,11 @@ def resolve_or_reuse(
 
     if turned_down and not any(asset for asset, _ in results):
         # better than a black scene; a clip that was turned down only if there is no other
-        kept = [asset for pin in pinned if (asset := db.get(models.Asset, pin.asset_id))]
+        kept = [asset for pin in pinned if (asset := db.get(models.Asset, pin.asset_id)) and asset.local_path]
         kept = [asset for asset in kept if asset.source_ref not in avoid] or kept
         db.commit()
+        if not kept:
+            return results
         return [(asset, Path(asset.local_path)) for asset in kept]
 
     complete = not first_only and getattr(sourcer, "cut_short", False) is not True

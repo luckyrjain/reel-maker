@@ -1,7 +1,13 @@
+# Without this, Docker keeps every line that a service ever wrote.
+x-small-logs: &small-logs
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
 services:
   postgres:
     image: postgres:16
     restart: unless-stopped
+    logging: *small-logs
     environment:
       POSTGRES_DB: reelmaker
       POSTGRES_USER: reelmaker
@@ -22,6 +28,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    logging: *small-logs
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:
@@ -46,6 +53,7 @@ services:
     build: .
     image: reel-maker-app  # one name for all, so that no service is left on an older build
     restart: unless-stopped
+    logging: *small-logs
     # tini as PID 1 reaps orphaned child processes. Without it, any grandchild
     # process that gets reparented to PID 1 (uvicorn itself never waits on
     # processes it didn't start) becomes a permanent zombie — and once one
@@ -75,6 +83,7 @@ services:
     build: .
     image: reel-maker-app  # one name for all, so that no service is left on an older build
     restart: unless-stopped
+    logging: *small-logs
     init: true  # see api's init comment — same zombie-reaping gap applies to every service here
     command: celery -A worker.celery_app worker -Q generation -c 4 -l info
     environment:
@@ -96,6 +105,7 @@ services:
     build: .
     image: reel-maker-app  # one name for all, so that no service is left on an older build
     restart: unless-stopped
+    logging: *small-logs
     init: true  # see api's init comment — same zombie-reaping gap applies to every service here
     # Lessons for the kids learning app: one that the parent asked for, and one that comes by itself.
     command: celery -A worker.celery_app worker -Q learning -c 2 -l info
@@ -118,6 +128,7 @@ services:
     build: .
     image: reel-maker-app  # one name for all, so that no service is left on an older build
     restart: unless-stopped
+    logging: *small-logs
     init: true  # see api's init comment — ffmpeg subprocesses make this the most likely service to need it
     # --concurrency=1 and worker_max_tasks_per_child=10 (set in worker/celery_app.py,
     # not here) both matter for this queue specifically — see CLAUDE.md's Worker
@@ -142,6 +153,7 @@ services:
     build: .
     image: reel-maker-app  # one name for all, so that no service is left on an older build
     restart: unless-stopped
+    logging: *small-logs
     init: true  # see api's init comment
     command: celery -A worker.celery_app beat -l info
     environment:
@@ -166,6 +178,7 @@ services:
     build: .
     image: reel-maker-app  # one name for all, so that no service is left on an older build
     restart: unless-stopped
+    logging: *small-logs
     profiles: ["learning"]
     init: true  # see api's init comment
     command: uvicorn api.child_app:app --host 0.0.0.0 --port 8100 --no-access-log
@@ -186,6 +199,7 @@ services:
   proxy:
     image: caddy:2.10-alpine
     restart: unless-stopped
+    logging: *small-logs
     profiles: ["learning"]
     networks: [default, child_only]
     ports:

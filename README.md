@@ -343,6 +343,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 | `USE_NVIDIA_FOR_GENERATION` | `false` | Route main guide generation to NVIDIA NIM too (higher measured quality, 81/100 vs 50/100) |
 | `TTS_PROVIDER` | `edge` | `edge` (needs `edge-tts`), `kokoro` (Python < 3.13), or `silent` |
 | `ASSET_STORE_DIR` | `./data/assets` | Where footage clips, photos, and TTS cache are stored |
+| `KEEP_UNUSED_FILES_DAYS` | `90` | Downloaded clips and photos and voice files that no render used for so long are removed, and had again by the next render that needs them (a clip you did not pick yourself may then be another one). Finished videos, AI-made pictures and everything of the kids' app stay. `0` keeps everything |
 | `VIDEO_STORE_DIR` | `./data/videos` | Where rendered MP4s, thumbnails, and caption files are stored |
 | `PEXELS_API_KEY` | *(empty)* | Stock footage; next in the fallback chain is HuggingFace, then a black frame |
 | `PIXABAY_API_KEY` | *(empty)* | Reserved, not yet wired in — Pixabay's public REST API has no documented Music endpoint; see Background music above |
@@ -369,7 +370,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (6312 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (6336 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)

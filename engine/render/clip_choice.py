@@ -66,7 +66,7 @@ def _wanted(beat: dict) -> int:
 
 
 def _of_asset(asset: models.Asset) -> dict:
-    return {"id": asset.source_ref if asset.source == "pexels" else "", "asset_id": asset.id,
+    return {"id": asset.source_ref if asset.source == "pexels" else "", "asset_id": asset.id if asset.local_path else None,
             "photo": asset.type == "photo", "blocked": not asset.safe_to_publish}
 
 
@@ -80,7 +80,7 @@ def scenes(db, cut) -> list[dict]:
         scene = {"position": position, "text": _text(beat), "clips": [], "state": "waiting", "people": [],
                  "new": False, "short": False}
         if stored and stored["use"]:
-            on_disk = {asset.source_ref: asset.id for asset in assets if asset.source == "pexels"}
+            on_disk = {asset.source_ref: asset.id for asset in assets if asset.source == "pexels" and asset.local_path}
             use = stored["use"][:_wanted(beat)]
             scene["clips"] = [{**clip, "asset_id": on_disk.get(clip["id"]), "photo": False} for clip in use]
             scene["state"] = "clips"
