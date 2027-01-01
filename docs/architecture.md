@@ -233,7 +233,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6180 tests run by default / 6181 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6181 tests run by default / 6182 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -288,7 +288,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_guide_schema.py` | 7 | `test_asset_sourcer_names.py` | 7 |
 | `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 5 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
-| `test_missing_model.py` | 35 | | |
+| `test_missing_model.py` | 36 | | |
 | `test_llm_judge.py` | 9 | `test_config.py` | 2 |
 | `test_golden_reel.py` | 1 (deselected) | `test_shots.py` | 54 |
 | `test_clip_choice.py` | 55 | `test_licence_notice.py` | 20 |

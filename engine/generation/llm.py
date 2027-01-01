@@ -182,9 +182,9 @@ def get_enrichment_provider() -> LLMProvider:
 
 def _plain(model: str) -> str:
     """Ollama takes "Llama3" and "library/llama3" for what it lists as "llama3:latest". A name that still
-    has an owner ("mistralai/Mistral-7B", every NVIDIA name) is left alone: others compare it exactly."""
-    name = re.sub(r"^(registry\.ollama\.ai/)?(library/)?", "", model, flags=re.I)
-    return name if "/" in name else name.lower().removesuffix(":latest")
+    has an owner ("mistralai/Mistral-7B", every NVIDIA name) keeps its case: others compare it exactly."""
+    name = re.sub(r"^(registry\.ollama\.ai/)?(library/)?", "", model, flags=re.I).removesuffix(":latest")
+    return name if "/" in name else name.lower()
 
 
 def _lists(ids: set, model: str) -> bool:

@@ -122,6 +122,12 @@ def test_other_ways_to_write_an_ollama_model_are_no_alarm(config, name):
     assert llm.missing_models() == []
 
 
+def test_an_ollama_model_with_an_owner_is_listed_as_latest_too(config):
+    config(llm_model="hf.co/someone/Model-GGUF", llm_enrichment_model="hf.co/someone/Model-GGUF")
+    _refresh({LOCAL: ["hf.co/someone/Model-GGUF:latest"]})
+    assert llm.missing_models() == []
+
+
 def test_names_are_compared_exactly_where_it_is_not_ollama(config):
     config(llm_model="mistralai/mistral-7b", llm_enrichment_model="mistralai/mistral-7b")
     _refresh({LOCAL: ["mistralai/Mistral-7B"]})
