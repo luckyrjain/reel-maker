@@ -37,7 +37,7 @@ _FOOTBALL_LIKE = re.compile(
     r"\b(goalkeepers?|midfield(?:er|ers)?|(?:full|left|right)-backs?|(?:full|left|right)[ ]backs|cent(?:re|er)[- ]?backs?|wingers?|offside|serie a|"
     r"penalty shoot-?outs?|messi|ronaldo|mbapp[eé]|neymar|manchester (?:united|city)|real madrid)\b", re.IGNORECASE)
 # "Attack" and "defence" only as a heading: a heart attack is not football. And "right back" is everyday English.
-_GOES_WITH_IT = re.compile(r"\bworld cup\b|^\W*(?:defen[cs]e|attack)\W*$", re.IGNORECASE | re.MULTILINE)
+_GOES_WITH_IT = re.compile(r"\bworld cup\b|^[^\w\n]*(?:defen[cs]e|defenders?|attack|forwards?)[^\w\n]*(?:$|[:(])", re.IGNORECASE | re.MULTILINE)
 _OTHER_SPORT = re.compile(
     r"\b(american football|nfl|quarterbacks?|touchdowns?|hockey|rugby|volleyball|handball|cricket)\b", re.IGNORECASE)
 

@@ -50,7 +50,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 6374 tests across 110 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6379 tests across 110 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below.
                                              # ~189 tests SKIP without the LESSON FONTS -- Andika or DejaVu for
@@ -1764,7 +1764,7 @@ tests/
   test_llm_json_unwrap.py     40 tests (new, Phase 8l, characterization written FIRST) — what the visuals stage,
                               generate_hook_variants and _enrich_batch do with every reply shape, and unwrap_json_list
   test_prompts_by_niche.py    81 tests — no football word in any AI instruction for another niche, football keeps its own, the niche is named
-  test_structured_niche.py    74 tests (new, Phase 8k) — the structured path's niche: with an empty field it is read off
+  test_structured_niche.py    78 tests (new, Phase 8k) — the structured path's niche: with an empty field it is read off
                               the script for the guide, enrichment, visuals and caption prompts (title "Football",
                               else "Breakdown"), the football fallback caption/hashtags/visuals pinned literally (written first, on the old
                               code), the neutral fallbacks for any other niche (clean, capped, unique, at least 10

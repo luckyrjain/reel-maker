@@ -1,6 +1,7 @@
 """What the niche means on the structured-script path: with a blank one the text decides, and the
 fallbacks used when the LLM gives nothing are football only for a football niche."""
 import json
+import time
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
@@ -162,12 +163,20 @@ def test_a_blank_niche_with_any_other_text_is_general_everywhere(niche):
     ("", "After a heart attack she was right back at work.", "general"),
     ("", "He left back in 2010. They left back then too.", "general"),
     ("", "Ronaldo drinks water to prevent a heart attack.", "general"),
+    ("", "The goalkeeper\n\nDEFENSE: Romero and Otamendi.", "football"),
+    ("", "The goalkeeper\n\n**ATTACK** (20-30s)", "football"), ("", "The goalkeeper\nFORWARDS\nMessy", "football"),
     ("", "The right-back and the left-back", "football"), ("", "Full backs and right backs", "football"),
     ("", "fu\u0301tbol, fu\u0301tbol", "football"), ("", "\u095eुटबॉल और फुटबॉलर", "football"),
     ("", "My footballs-shaped cake and a footballish hat", "general"),
 ])
 def test_niche_for(niche, text, expected):
     assert niche_for(niche, text) == expected
+
+
+def test_many_empty_lines_take_no_time():
+    began = time.monotonic()
+    assert niche_for("", "goalkeeper" + "\n" * 50_000) == "general"
+    assert time.monotonic() - began < 5          # a pattern that reads on over line ends needs half a minute
 
 
 def test_the_words_an_ai_added_to_the_text_do_not_decide():

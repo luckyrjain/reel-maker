@@ -86,7 +86,7 @@ def scenes(db, cut) -> list[dict]:
             scene["state"] = "clips"
             # the render adds clips of its own when the scene needs more than were chosen
             known = {*_ids(stored["use"]), *stored["no"]}
-            added = [asset for asset in assets if asset.source == "pexels" and asset.source_ref not in known]
+            added = [asset for asset in assets if asset.source == "pexels" and asset.local_path and asset.source_ref not in known]
             scene["clips"] += [_of_asset(asset) for asset in added][:_wanted(beat) - len(use)]
             scene["short"] = len(scene["clips"]) < _wanted(beat) and not stored.get("all")
             scene["new"] = bool(cut.video_path) and [a.source_ref for a in assets][:len(use)] != _ids(use)

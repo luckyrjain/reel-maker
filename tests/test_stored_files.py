@@ -235,6 +235,16 @@ def test_a_removed_clip_that_cannot_come_back_is_not_kept(client, pexels, store,
     assert _used(db, cut, 0) == left
 
 
+def test_the_page_lists_no_removed_clip_that_the_render_will_not_show(client, pexels, store):  # noqa: F811
+    db, cut = _cut(client, [_beat(0, "a river", 8.0)], status="in_review")
+    _pin(db, cut, 0, ["777", "1", "2"], "a river")
+    db.query(models.Asset).update({"local_path": None})
+    db.commit()
+    assert "No preview here" not in _change(client, cut, 0, "777").text
+    page = _show(client, cut).text                      # and looking again fills the scene up
+    assert "No preview here" not in page and len(_used(db, cut, 0)) > 1
+
+
 class _Paid:
     api_key = "k"
     last_call_was_generated = True

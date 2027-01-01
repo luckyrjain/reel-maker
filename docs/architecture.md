@@ -234,7 +234,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-110 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6374 tests run by default / 6375 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+110 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6379 tests run by default / 6380 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -254,7 +254,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_hidden_text.py` | 53 | `test_maintenance.py` | 52 |
 | `test_learning_progress.py` | 51 | `test_learning_topics.py` | 50 |
 | `test_insights_router.py` | 48 | `test_evaluator.py` | 47 |
-| `test_learning_backup.py` | 47 | `test_structured_niche.py` | 74 |
+| `test_learning_backup.py` | 47 | `test_structured_niche.py` | 78 |
 | `test_r3_proposed.py` | 40 | `test_llm_json_unwrap.py` | 40 |
 | `test_sourcer_pins_and_music.py` | 38 | `test_metered_call_sites.py` | 39 |
 | `test_cuts_publish_router.py` | 52 | `test_correlation.py` | 36 |
@@ -290,7 +290,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_guide_schema.py` | 7 | `test_asset_sourcer_names.py` | 7 |
 | `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 28 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
-| `test_missing_model.py` | 36 | `test_stored_files.py` | 30 |
+| `test_missing_model.py` | 36 | `test_stored_files.py` | 31 |
 | `test_llm_judge.py` | 9 | `test_config.py` | 2 |
 | `test_golden_reel.py` | 1 (deselected) | `test_shots.py` | 54 |
 | `test_clip_choice.py` | 55 | `test_licence_notice.py` | 20 |
