@@ -1037,8 +1037,7 @@ def test_enrich_standard_path_guide_blank_niche_defaults_to_general_not_football
 #
 # The structured path is the main enrichment path and was never exercised by any
 # test (every test patches _generate_from_structured_script out). Reel.niche is
-# nullable, and on this path an unset niche means football (structured_path_niche())
-# rather than a crash or the generic prompt. Runs the REAL _enrich_with_insight
+# nullable: then the text decides (niche_for()). Runs the REAL _enrich_with_insight
 # through a capturing LLM, bailing out right after the enrich stage.
 
 class _StopAfterEnrich(Exception):
@@ -1060,8 +1059,8 @@ _LONG_UNIVERSAL_VO = (
 
 @pytest.mark.parametrize("niche,expected_in_prompt,expected_shallow,expected_enriched", [
     ("personal finance", "content analyst for a personal finance video", 1, 1),
-    (None, "football tactical analyst", 2, 0),
-    ("", "football tactical analyst", 2, 0),
+    (None, "content analyst for a general video", 1, 1),
+    ("", "content analyst for a general video", 1, 1),
     ("Premier League football", "football tactical analyst", 2, 0),
 ])
 def test_structured_path_threads_reel_niche_into_enrichment(

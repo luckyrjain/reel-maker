@@ -192,9 +192,8 @@ Surfaced via the C6 architecture-review grilling session
 - **Football niche** — a niche containing football, soccer or futbol
   (`engine/generation/niche.py::is_football_niche()`). Selects football vocabulary and wording. Blank is
   not a football niche.
-- **Structured-path niche** — the niche a structured-script reel is generated under
-  (`structured_path_niche()`): the reel's own, or football when it gave none. The standard path reads a
-  blank niche as general.
+- **A reel's niche** (`niche_for()`) — the one the person typed. With an empty field: football when the
+  text names it at least twice, else general.
 
 ---
 

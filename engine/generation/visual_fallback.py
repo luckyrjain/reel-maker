@@ -65,12 +65,13 @@ def _neutral_visual(stub: BeatStub, niche: str) -> str:
     real name (it can still return one). The niche is lower-cased so a "Personal Finance" is not
     looked up as a person."""
     section = "" if stub.player else stub.section.lower()
-    parts = [stub.player, clean_niche(niche).lower(), section, "detail close up shot"]
+    subject = clean_niche(niche).lower()
+    parts = [stub.player, "everyday objects" if subject == "general" else subject, section, "detail close up shot"]
     return " ".join(p for p in parts if p)
 
 
 def _fallback_visual(stub: BeatStub, niche: str) -> str:
-    """`niche` is the resolved structured_path_niche(). The tables above are football shot
+    """`niche` is the resolved niche_for(). The tables above are football shot
     descriptions; any other niche gets _neutral_visual()."""
     if not is_football_niche(niche):
         return _neutral_visual(stub, niche)

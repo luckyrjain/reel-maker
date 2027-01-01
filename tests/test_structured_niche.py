@@ -1,4 +1,4 @@
-"""What the niche means on the structured-script path: a blank niche is football there, and the
+"""What the niche means on the structured-script path: with a blank one the text decides, and the
 fallbacks used when the LLM gives nothing are football only for a football (or blank) niche."""
 import json
 from contextlib import contextmanager
@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from engine.generation.evaluator import score_guide
-from engine.generation.niche import structured_path_niche
+from engine.generation.niche import niche_for
 from engine.generation.script_parser import BeatStub
 from engine.generation.visual_fallback import _fallback_visual
 from engine.names import person_names
@@ -54,7 +54,7 @@ class _UsefulLLM(_UselessLLM):
         return "not json"
 
 
-def _run(niche, llm=None):
+def _run(niche, llm=None, text="A script"):
     reel = MagicMock()
     reel.id, reel.niche = 1, niche
     cut = MagicMock()
@@ -70,7 +70,7 @@ def _run(niche, llm=None):
     with patch("engine.observability.record_stage", no_stage), \
             patch("worker.tasks.generate.get_enrichment_provider", return_value=llm):
         guide = _generate_from_structured_script(
-            reel, [cut], llm, MagicMock(), {"youtube_shorts": 30.0}, _stubs(), "A script",
+            reel, [cut], llm, MagicMock(), {"youtube_shorts": 30.0}, _stubs(), text,
         )
     return guide, llm
 
@@ -92,15 +92,18 @@ def _visuals(guide):
     return [b.visual_direction for b in guide.cuts[0].beats]
 
 
+FOOTBALL_TEXT = "GOALKEEPER\nHe saves it.\n\nMIDFIELD\nThe engine."
+
+
 @pytest.mark.parametrize("niche, label, tag, title", [
-    (None, "General", "general", "Squad Review"),
-    ("", "General", "general", "Squad Review"),
+    (None, "Football", "football", "Football"),
+    ("", "Football", "football", "Football"),
     ("football", "Football", "football", "Football"),
     ("Premier League football", "Premier League Football", "premierleaguefootball",
      "Premier League Football"),
 ])
-def test_football_and_blank_niches_keep_the_football_fallbacks(niche, label, tag, title):
-    guide, _ = _run(niche)
+def test_football_gets_the_football_fallbacks(niche, label, tag, title):
+    guide, _ = _run(niche, text=FOOTBALL_TEXT)
     cut = guide.cuts[0]
     assert cut.caption == f"{label} breakdown — who makes the cut? #football #{tag}"
     assert cut.hashtags == (FOOTBALL_TAGS + [tag, "footballcontent", "sportstiktok",
@@ -114,14 +117,12 @@ def test_an_explicit_niche_is_kept_as_the_guides_niche_and_title():
     assert (guide.niche, guide.title) == ("personal finance", "Personal Finance")
 
 
-# ── a blank niche is resolved once, to football ────────────────────────────────
+# ── a blank niche: the text decides, once ────────────────────────────────────
 
 @pytest.mark.parametrize("niche", [None, "", "   ", "\n\t"])
-def test_a_blank_niche_is_football_everywhere_on_the_structured_path(niche):
-    guide, llm = _run(niche)
+def test_a_blank_niche_with_a_football_text_is_football_everywhere(niche):
+    guide, llm = _run(niche, text=FOOTBALL_TEXT)
     assert guide.niche == "football"  # what score_guide() picks its vocabulary from
-    assert guide.title == "Squad Review"
-    assert guide.cuts[0].caption == "General breakdown — who makes the cut? #football #general"
     enrichment = [p for p in llm.prompts if "tactical_sentence" in p]
     visuals = [p for p in llm.prompts if "video director" in p]
     caption = [p for p in llm.prompts if "social media copy" in p]
@@ -130,12 +131,29 @@ def test_a_blank_niche_is_football_everywhere_on_the_structured_path(niche):
     assert caption and all(p.endswith("NICHE: football") for p in caption)
 
 
-@pytest.mark.parametrize("niche, expected", [
-    (None, "football"), ("", "football"), (" \x00\n", "football"),
-    ("fitness", "fitness"), ("general", "general"), (" Soccer ", " Soccer "),
+@pytest.mark.parametrize("niche", [None, "", "   ", "general"])
+def test_a_blank_niche_with_any_other_text_is_general_everywhere(niche):
+    guide, llm = _run(niche, text="THE PROBLEM\nYour savings shrink.\n\nSTEP ONE\nWrite it down.")
+    cut = guide.cuts[0]
+    assert (guide.niche, guide.title) == ("general", "Breakdown")
+    assert cut.caption == "The full breakdown: what would you add?"
+    assert len(cut.hashtags) >= 10 and not any("foot" in h or "general" in h or "sport" in h for h in cut.hashtags)
+    assert _visuals(guide)[0] == "everyday objects detail close up shot"
+    assert all(len(v.split()) >= 5 and "general" not in v for v in _visuals(guide))
+    assert not any("football" in p or "sports" in p for p in llm.prompts)
+
+
+@pytest.mark.parametrize("niche, text, expected", [
+    ("fitness", FOOTBALL_TEXT, "fitness"), ("general", FOOTBALL_TEXT, "general"), (" Soccer ", "", " Soccer "),
+    (None, FOOTBALL_TEXT, "football"), (" \x00\n", FOOTBALL_TEXT, "football"), ("", "", "general"),
+    ("", "Football is back. This football final has it all.", "football"),
+    ("", "The Premier League and the Champions League", "football"), ("", "A centre-back and a full back", "football"),
+    ("", "He saved like a goalkeeper: every rupee.", "general"),           # once is a figure of speech
+    ("", "World Cup cricket: the striker hits a six. World Cup!", "general"),
+    ("", "My footballs-shaped cake and a footballish hat", "general"),
 ])
-def test_structured_path_niche(niche, expected):
-    assert structured_path_niche(niche) == expected
+def test_niche_for(niche, text, expected):
+    assert niche_for(niche, text) == expected
 
 
 # ── an explicit non-football niche gets no football fallbacks ──────────────────
@@ -178,7 +196,7 @@ def test_every_football_keyword_gets_the_football_fallbacks(niche):
 
 
 @pytest.mark.parametrize("niche, tag", [
-    ("general", "general"),
+    ("general", ""),               # no subject, so no tag for it
     ("Health & Fitness!", "healthfitness"),
     ("वित्त", "वित्त"),            # combining vowel signs stay
     ("shorts", "shorts"),          # clashes with a generic tag: listed once
@@ -195,7 +213,7 @@ def test_every_football_keyword_gets_the_football_fallbacks(niche):
 ])
 def test_neutral_hashtags_are_clean_unique_and_enough(niche, tag):
     guide, _ = _run(niche)
-    assert guide.title == ("Squad Review" if niche == "general" else niche.title())
+    assert guide.title == ("Breakdown" if niche == "general" else niche.title())
     tags = guide.cuts[0].hashtags
     assert 10 <= len(tags) == len(set(tags)) <= 15
     assert all(t and t.isprintable() and " " not in t and "#" not in t for t in tags)
@@ -206,7 +224,7 @@ def test_neutral_hashtags_are_clean_unique_and_enough(niche, tag):
         assert caption.endswith(f" breakdown: what would you add? #{tag}")
     else:
         assert tags[0] == "shorts"
-        assert caption.endswith(" breakdown: what would you add?")
+        assert caption.endswith("breakdown: what would you add?")
 
 
 def test_a_hostile_niche_reaches_fallbacks_cleaned_and_capped():
