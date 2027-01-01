@@ -54,7 +54,7 @@ class _UsefulLLM(_UselessLLM):
         return "not json"
 
 
-def _run(niche, llm=None, text="A script"):
+def _run(niche, llm=None, text="A script", enriched=None):
     reel = MagicMock()
     reel.id, reel.niche, reel.context = 1, niche, text
     cut = MagicMock()
@@ -70,7 +70,7 @@ def _run(niche, llm=None, text="A script"):
     with patch("engine.observability.record_stage", no_stage), \
             patch("worker.tasks.generate.get_enrichment_provider", return_value=llm):
         guide = _generate_from_structured_script(
-            reel, [cut], llm, MagicMock(), {"youtube_shorts": 30.0}, _stubs(), text,
+            reel, [cut], llm, MagicMock(), {"youtube_shorts": 30.0}, _stubs(), enriched or text,
         )
     return guide, llm
 
@@ -147,7 +147,7 @@ def test_a_blank_niche_with_any_other_text_is_general_everywhere(niche):
     ("fitness", FOOTBALL_TEXT, "fitness"), ("general", FOOTBALL_TEXT, "general"), (" Soccer ", "", " Soccer "),
     (None, FOOTBALL_TEXT, "football"), (" \x00\n", FOOTBALL_TEXT, "football"), ("", "", "general"),
     ("", "Football is back. This football final has it all.", "football"),
-    ("", "The Premier League and the Champions League", "football"), ("", "A centre-back and a full back", "football"),
+    ("", "The Premier League and the Champions League", "football"), ("", "A centre-back and a full-back", "football"),
     ("", "He saved like a goalkeeper: every rupee.", "general"),           # once is a figure of speech
     ("", "World Cup cricket: the striker hits a six. World Cup!", "general"),
     ("", "GOALKEEPER\nMartinez\n\nDEFENSE\nRomero\n\nATTACK\nAlvarez", "football"),
@@ -155,13 +155,25 @@ def test_a_blank_niche_with_any_other_text_is_general_everywhere(niche):
     ("", "Manchester United lost. The winger was offside.", "football"),
     ("", "El fútbol es vida. Fútbol!", "football"), ("", "फुटबॉल का खेल। फुटबॉल!", "football"),
     ("", "Unlike cricket, football has eleven strikers' dreams. Football!", "football"),
-    ("", "Hockey: the goalkeeper and the midfield.", "general"), ("", "Rugby full-back to full-back.", "general"),
+    ("", "Hockey: the goalkeeper and the midfield.", "general"), ("", "Rugby: full-back to full-back.", "general"),
     ("", "American football: the quarterback.", "general"), ("", "Hockey and football: which goalkeeper is better?", "general"), ("", "Serie A volleyball, Serie A!", "general"),
     ("", "The best defense is attack, in chess and in a world cup.", "general"), ("", None, "general"),
+    ("", "Go right back to the start. Come right back!", "general"),
+    ("", "After a heart attack she was right back at work.", "general"),
+    ("", "He left back in 2010. They left back then too.", "general"),
+    ("", "Ronaldo drinks water to prevent a heart attack.", "general"),
+    ("", "The right-back and the left-back", "football"), ("", "Full backs and right backs", "football"),
+    ("", "fu\u0301tbol, fu\u0301tbol", "football"), ("", "\u095eुटबॉल और फुटबॉलर", "football"),
     ("", "My footballs-shaped cake and a footballish hat", "general"),
 ])
 def test_niche_for(niche, text, expected):
     assert niche_for(niche, text) == expected
+
+
+def test_the_words_an_ai_added_to_the_text_do_not_decide():
+    reel_text = "THE PROBLEM\nYour savings shrink."
+    guide, _ = _run(None, text=reel_text, enriched="Football, football!")
+    assert guide.niche == "general"
 
 
 # ── an explicit non-football niche gets no football fallbacks ──────────────────

@@ -2,6 +2,7 @@
 structured-script path's fallbacks, so they cannot disagree about what counts as football."""
 
 import re
+import unicodedata
 
 NICHE_MAX_LEN = 64
 _FOOTBALL_KEYWORDS = ("football", "soccer", "futbol")
@@ -30,17 +31,19 @@ def about_niche(niche: str | None) -> str:
 # What tells football in a text. A word of _ONLY_FOOTBALL or _FOOTBALL_LIKE needs a second one of them, or one of
 # _GOES_WITH_IT: once is a figure of speech. "Striker" is missing on purpose: cricket has one too.
 _ONLY_FOOTBALL = re.compile(
-    r"\b(football(?:er|ers|ing)?|soccer|f[uú]tbol|फ\u093c?ुटबॉल|premier league|champions league|la liga|bundesliga|"
+    r"\b(football(?:er|ers|ing)?|soccer|f[uú]tbol|फ\u093c?ुटबॉलर?|premier league|champions league|la liga|bundesliga|"
     r"copa am[eé]rica|fifa|uefa|ballon d['’]or)\b", re.IGNORECASE)
 _FOOTBALL_LIKE = re.compile(
-    r"\b(goalkeepers?|midfield(?:er|ers)?|(?:full|left|right|cent(?:re|er))[- ]?backs?|wingers?|offside|serie a|"
+    r"\b(goalkeepers?|midfield(?:er|ers)?|(?:full|left|right)-backs?|(?:full|left|right)[ ]backs|cent(?:re|er)[- ]?backs?|wingers?|offside|serie a|"
     r"penalty shoot-?outs?|messi|ronaldo|mbapp[eé]|neymar|manchester (?:united|city)|real madrid)\b", re.IGNORECASE)
-_GOES_WITH_IT = re.compile(r"\b(world cup|defen[cs]e|attack)\b", re.IGNORECASE)
+# "Attack" and "defence" only as a heading: a heart attack is not football. And "right back" is everyday English.
+_GOES_WITH_IT = re.compile(r"\bworld cup\b|^\W*(?:defen[cs]e|attack)\W*$", re.IGNORECASE | re.MULTILINE)
 _OTHER_SPORT = re.compile(
     r"\b(american football|nfl|quarterbacks?|touchdowns?|hockey|rugby|volleyball|handball|cricket)\b", re.IGNORECASE)
 
 
 def _is_about_football(text: str) -> bool:
+    text = unicodedata.normalize("NFC", text)      # an accent may be a character of its own
     sure = len(_ONLY_FOOTBALL.findall(text))
     other = len(_OTHER_SPORT.findall(text))
     if other and other >= sure:

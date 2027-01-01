@@ -12,7 +12,7 @@ from api.config import settings
 from engine.render import stored_files
 from engine.render.asset_sourcer import SourcedAsset, _fp, resolve_or_reuse
 from engine.render.tts import EdgeTTSProvider, KokoroProvider
-from tests.test_clip_choice import _beat, _cut, _pin, _show, pexels  # noqa: F401
+from tests.test_clip_choice import _beat, _change, _cut, _pin, _show, _used, pexels  # noqa: F401
 from tests.test_cuts_publish_router import client  # noqa: F401
 from worker.celery_app import celery_app
 from worker.tasks import maintenance
@@ -216,6 +216,25 @@ def test_a_kept_clip_that_has_no_link_is_never_removed(client, store):  # noqa: 
     assert stored_files.remove_unused(db)[0] == 1 and kept.exists() and not other.exists()
 
 
+def test_a_guide_that_is_null_stops_nothing(client, store):  # noqa: F811
+    db, cut = _cut(client, [_beat(0, "a river")])
+    cut.guide = None
+    db.commit()
+    _file(store / "footage/pexels_8.mp4", 999)
+    assert stored_files.remove_unused(db)[0] == 1
+
+
+@pytest.mark.parametrize("gone, clicked, left", [(True, "1", ["200"]), (True, "777", ["200"]), (False, "1", ["777", "200"])])
+def test_a_removed_clip_that_cannot_come_back_is_not_kept(client, pexels, store, gone, clicked, left):  # noqa: F811
+    db, cut = _cut(client, [_beat(0, "a river", 5.0)], status="in_review")
+    _pin(db, cut, 0, ["777", "1"], "a river")
+    if gone:
+        db.query(models.Asset).update({"local_path": None})
+        db.commit()
+    _change(client, cut, 0, clicked)
+    assert _used(db, cut, 0) == left
+
+
 class _Paid:
     api_key = "k"
     last_call_was_generated = True
@@ -233,6 +252,15 @@ def test_a_clip_that_is_left_is_shown_when_the_search_finds_nothing(client, stor
                            hf_video=_Paid(), hf=_Paid())
     assert [(a.source_ref, p) for a, p in got] == [("50", left)]
     assert db.query(models.CutAsset).count() == 2
+
+
+def test_a_clip_that_was_turned_down_does_not_stop_a_paid_picture(client, store):  # noqa: F811
+    db, cut = _rendered_long_ago(client, store, [_beat(0, "a river")], ["50", "51"])
+    db.query(models.Asset).filter_by(source_ref="50").one().local_path = str(_file(store / "footage/pexels_50.mp4", 1))
+    db.commit()
+    with pytest.raises(AssertionError, match="paid"):
+        resolve_or_reuse(db, cut, 0, "a river", 4.0, _Source(store / "footage", hits=()), shots=2, avoid={"50"},
+                         hf_video=_Paid(), hf=_Paid())
 
 
 def test_a_black_scene_gets_its_clips_at_the_next_render(client, store):  # noqa: F811

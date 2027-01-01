@@ -150,11 +150,12 @@ def _search(db, beat: dict) -> list[dict]:
     return hits
 
 
-def _kept(shown: list[dict], stored: dict, hits: list[dict]) -> list[dict]:
-    """The clips shown, as they are stored. One that only the last render knew has its file here: no link."""
+def _kept(shown: list[dict], stored: dict, hits: list[dict], replaced: str = "") -> list[dict]:
+    """The clips shown, as they are stored. One that only the last render knew has its file here: no link.
+    Without that file (stored_files.py) it can't be had again, so it is left out, and another one comes."""
     known = {clip["id"]: clip for clip in [*hits, *stored["use"]]}
     return [known.get(clip["id"]) or {"id": clip["id"], "duration": 0.0, "link": "", "preview": "", "image": ""}
-            for clip in shown if clip["id"]]
+            for clip in shown if clip["id"] and (clip["id"] in known or clip["asset_id"] or clip["id"] == replaced)]
 
 
 def find_next(db, cut) -> bool:
@@ -215,7 +216,7 @@ def another(db, cut, position: int, clip_id: str) -> bool:
     if not new:
         db.commit()
         return False
-    use = [new[0] if clip["id"] == clip_id else clip for clip in _kept(shown, stored, hits)]
+    use = [new[0] if clip["id"] == clip_id else clip for clip in _kept(shown, stored, hits, replaced=clip_id)]
     _save(cut, position, use, no, stored.get("all", False))
     cut.approved_at = None
     db.commit()

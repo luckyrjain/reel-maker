@@ -40,7 +40,7 @@ def _only_here(db) -> set[str]:
     return {
         str(clip.get("id"))
         for (guide,) in db.query(models.Cut.guide).filter(models.Cut.guide.isnot(None))
-        for beat in guide.get("beats") or []
+        for beat in (guide or {}).get("beats") or []
         for clip in (beat.get("clips") or {}).get("use") or []
         if not clip.get("link")
     }

@@ -1102,7 +1102,7 @@ def resolve_or_reuse(
     turned_down = bool(chosen) and any(asset.source == "pexels" and asset.source_ref in avoid for asset in assets)
     current = bool(pinned) and all(pin_is_current(p.resolved_from, visual_direction) for p in pinned)
     removed = current and any(not asset.local_path for asset in assets)   # unused for long (stored_files.py)
-    if removed and any(asset.local_path for asset in assets):
+    if removed and any(asset.local_path and asset.source_ref not in avoid for asset in assets):
         hf_video = hf = None    # look again, but pay for nothing: there is still a clip to show
     db.commit()
 
