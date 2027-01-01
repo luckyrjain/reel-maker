@@ -1,5 +1,6 @@
 """A configured model that its service no longer offers: the notice on every page and the reel's error."""
-import asyncio
+import threading
+import time
 from unittest.mock import patch
 
 import httpx
@@ -11,6 +12,7 @@ from api.config import Settings
 from engine.generation import llm
 from worker.tasks.common import _error_text, is_transient_error
 
+REAL_WATCH = main._watch_models  # conftest.py switches it off in most tests
 SHIPPED = Settings.model_fields["nvidia_enrichment_model"].default
 
 
@@ -33,6 +35,7 @@ def _refresh(answers: dict):
 
     def get(url, **kwargs):
         asked.append((url, kwargs["headers"]))
+        assert kwargs["timeout"] == 5.0
         answer = answers.get(httpx.URL(url).host, httpx.ConnectError("refused"))
         if isinstance(answer, Exception):
             raise answer
@@ -55,7 +58,7 @@ def test_a_retired_hosted_model_names_the_lines_to_change_and_the_apps_own_choic
     asked = _refresh({NIM: [SHIPPED]})
     (text,) = llm.missing_models()
     assert "nvidia/old" in text
-    assert f"set NVIDIA_GENERATION_MODEL and NVIDIA_ENRICHMENT_MODEL in .env to {SHIPPED} and restart" in text
+    assert f"set NVIDIA_GENERATION_MODEL and NVIDIA_ENRICHMENT_MODEL in .env to {SHIPPED}, then restart" in text
     assert asked == [(f"https://{NIM}/v1/models", {"Authorization": "Bearer k"})], "one question, with the key"
 
 
@@ -63,7 +66,32 @@ def test_when_the_apps_own_choice_is_the_retired_one_it_says_to_update(config):
     config(**HOSTED)
     _refresh({NIM: ["nvidia/other"]})
     (text,) = llm.missing_models()
-    assert "update the app, or set NVIDIA_GENERATION_MODEL and NVIDIA_ENRICHMENT_MODEL" in text
+    assert "update the app. If that does not help, set NVIDIA_GENERATION_MODEL and NVIDIA_ENRICHMENT_MODEL" in text
+
+
+def test_it_never_recommends_a_model_the_service_lacks_too(config):
+    config(**HOSTED, nvidia_generation_model="nvidia/old", nvidia_enrichment_model="nvidia/old")
+    _refresh({NIM: ["nvidia/newest"]})
+    (text,) = llm.missing_models()
+    assert SHIPPED not in text and "update the app" not in text and "to a model it offers" in text
+
+
+def test_nvidia_reached_through_llm_base_url_names_the_shipped_model(config):
+    config(llm_base_url=f"https://{NIM}/v1", llm_model=SHIPPED + "x", llm_enrichment_model=SHIPPED + "x")
+    _refresh({NIM: [SHIPPED]})
+    (text,) = llm.missing_models()
+    assert f"set LLM_MODEL and LLM_ENRICHMENT_MODEL in .env to {SHIPPED}, then" in text
+    config(llm_base_url=f"https://{NIM}/v1", llm_model=SHIPPED, llm_enrichment_model=SHIPPED)
+    _refresh({NIM: ["nvidia/newest"]})
+    assert "update the app" not in llm.missing_models()[-1], "an update does not change LLM_MODEL in .env"
+
+
+def test_in_docker_it_says_the_command_that_reads_env_again(config, monkeypatch):
+    _refresh({LOCAL: ["other"]})
+    assert "restart the app and its workers" in llm.missing_models()[0]
+    monkeypatch.setattr(llm.settings, "computer_from_container", "host.docker.internal")
+    _refresh({LOCAL: ["other"]})
+    assert "then run `docker compose up -d`." in llm.missing_models()[0] and "restart" not in llm.missing_models()[0]
 
 
 def test_each_role_is_judged_by_its_own_endpoint(config):
@@ -85,6 +113,18 @@ def test_ollama_without_the_model_says_how_to_get_it(config, listed):
     _refresh({LOCAL: listed})
     (text,) = llm.missing_models()
     assert "run `ollama pull qwen3:14b`" in text and "LLM_MODEL and LLM_ENRICHMENT_MODEL" in text
+
+
+@pytest.mark.parametrize("name", ["Qwen3:14b", "library/qwen3:14b", "registry.ollama.ai/library/qwen3:14b"])
+def test_other_ways_to_write_an_ollama_model_are_no_alarm(config, name):
+    config(llm_model=name, llm_enrichment_model=name)
+    _refresh({LOCAL: ["qwen3:14b"]})
+    assert llm.missing_models() == []
+
+
+def test_another_tag_is_another_model(config):
+    _refresh({LOCAL: ["qwen3:8b", "qwen3:latest"]})
+    assert llm.missing_models()
 
 
 def test_ollama_lists_a_model_without_a_tag_as_latest(config):
@@ -134,37 +174,50 @@ def test_every_operator_page_shows_the_notice_escaped(monkeypatch):
         page = client.get(path, headers={"accept": "text/html"}).text
         assert "gone &lt;b&gt;model&lt;/b&gt;" in page
     monkeypatch.delitem(llm._missing, ("u", "m"))
-    assert 'role="alert"' not in client.get("/").text
+    assert 'class="notice' not in client.get("/").text
 
 
 def test_the_check_runs_again_while_the_app_runs_and_survives_an_error(monkeypatch):
-    runs = []
+    runs, waits = [], []
+
+    class Stop(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            if len(waits) == 3:
+                self.set()
 
     def check():
         runs.append(1)
         if len(runs) == 1:
             raise RuntimeError("boom")
-    monkeypatch.setattr(main, "refresh_missing_models", check)
-    monkeypatch.setattr(main, "MODEL_CHECK_EVERY_S", 0)
-
-    async def go():
-        task = asyncio.create_task(main._watch_models())
-        for _ in range(500):
-            if len(runs) >= 3:
-                break
-            await asyncio.sleep(0.01)
-        task.cancel()
-    asyncio.run(go())
-    assert len(runs) >= 3
-
-
-def test_starting_the_app_starts_the_check(monkeypatch):
-    import threading
-    started = threading.Event()
+        llm._missing.clear()
+        if len(runs) == 2:
+            llm._missing[("u", "m")] = "gone"
     monkeypatch.setattr(main, "validate_configured_models", list)
-    monkeypatch.setattr(main, "refresh_missing_models", started.set)
-    with TestClient(main.app):
-        assert started.wait(5)
+    monkeypatch.setattr(main, "refresh_missing_models", check)
+    REAL_WATCH(Stop())
+    assert waits == [3600, 60, 3600], "every hour, and every minute while the notice is up"
+
+
+@pytest.mark.real_model_watch
+def test_a_slow_ai_service_holds_up_neither_startup_nor_shutdown(monkeypatch):
+    asked, answer = threading.Event(), threading.Event()
+
+    def slow():
+        asked.set()
+        answer.wait(30)
+        return []
+    monkeypatch.setattr(main, "validate_configured_models", slow)
+    monkeypatch.setattr(main, "refresh_missing_models", lambda: None)
+    began = time.monotonic()
+    try:
+        with TestClient(main.app) as client:
+            assert asked.wait(5)
+            assert client.get("/").status_code == 200
+    finally:
+        took = time.monotonic() - began
+        answer.set()
+    assert took < 10
 
 
 def _complete(status):
@@ -181,6 +234,7 @@ def test_a_call_to_a_retired_model_says_so_in_words_and_is_not_retried(status):
     text = _error_text(caught.value)
     assert "integrate.api.nvidia.com does not offer the model nvidia/old" in text and ".env" in text
     assert "hunter2" not in text
+    assert ("ends in /v1" in text) is (status == 404), "a wrong address answers 404 as well"
     assert caught.value.response.status_code == status and not is_transient_error(caught.value)
 
 

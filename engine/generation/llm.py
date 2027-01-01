@@ -123,9 +123,11 @@ class OllamaProvider:
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code not in (404, 410):
                 raise
+            address = (" If the model is right, check the address in .env: it normally ends in /v1."
+                       if exc.response.status_code == 404 else "")
             raise ModelUnavailable(
                 f"The AI service at {_host(self.base_url)} does not offer the model {self.model} "
-                f"(error {exc.response.status_code}). Set another model in .env and restart.", request=exc.request, response=exc.response) from exc
+                f"(error {exc.response.status_code}). Set another model in .env, then {_restart()}.{address}", request=exc.request, response=exc.response) from exc
         data = resp.json()
         usage = data.get("usage") or {}
         self.last_usage = usage
@@ -178,8 +180,13 @@ def get_enrichment_provider() -> LLMProvider:
                           billing_label=NVIDIA if _names_nvidia(settings.llm_base_url) else OLLAMA)
 
 
+def _plain(model: str) -> str:
+    """Ollama takes "Llama3" and "library/llama3" for what it lists as "llama3:latest"."""
+    return model.lower().removeprefix("registry.ollama.ai/").removeprefix("library/").removesuffix(":latest")
+
+
 def _lists(ids: set, model: str) -> bool:
-    return model in ids or f"{model}:latest" in ids  # Ollama lists "llama3" as "llama3:latest"
+    return _plain(model) in {_plain(i) for i in ids if isinstance(i, str)}
 
 
 def check_model_available(base_url: str, model: str, headers: dict, timeout: float = 5.0) -> tuple[bool, str]:
@@ -300,30 +307,40 @@ def refresh_missing_models(timeout: float = 5.0) -> None:
         names.setdefault(key, []).append(name)
         providers[key] = provider
     for key, provider in providers.items():
-        local = provider.billing_label == OLLAMA
         try:
             resp = httpx.get(f"{provider.base_url}/models", headers=provider._headers, timeout=timeout)
             resp.raise_for_status()
             ids = {m["id"] for m in resp.json()["data"]}
         except Exception:
             continue
-        if not ids and not local:
+        if not ids and provider.billing_label != OLLAMA:
             continue
         if _lists(ids, provider.model):
             _missing.pop(key, None)
             continue
-        settings_named = " and ".join(names[key])
-        # .env is copied from .env.example with the models written out, so an update of the app does not
-        # replace a retired one there. Name the line to change, and the app's present choice for it.
-        shipped = Settings.model_fields[names[key][0].lower()].default
-        if local:
-            fix = f"run `ollama pull {provider.model}`, or set {settings_named} in .env to a model it offers and restart."
-        elif names[key][0].startswith("NVIDIA_") and shipped != provider.model:
-            fix = f"set {settings_named} in .env to {shipped} and restart."
-        else:
-            fix = f"update the app, or set {settings_named} in .env to a model it offers, and restart."
         text = (f"The AI service at {_host(provider.base_url)} does not offer the model {provider.model}. "
-                f"New reels and lessons can fail or come out worse. To fix it, {fix}")
+                f"New reels and lessons can fail or come out worse. To fix it, {_fix(provider, names[key], ids)}")
         if key not in _missing:
             _log.warning("%s", text)
         _missing[key] = text
+
+
+def _restart() -> str:
+    # A container gets .env when it is created, so Docker's own "restart" keeps the old values.
+    return "run `docker compose up -d`" if settings.computer_from_container else "restart the app and its workers"
+
+
+def _fix(provider: LLMProvider, names: list[str], ids: set) -> str:
+    """What to do about a model that is not in `ids`. Never advises a model the service does not list,
+    and "update the app" only where that helps: .env is copied from .env.example with the models written
+    out, so an update does not replace a retired one there."""
+    lines = " and ".join(names)
+    other = f"set {lines} in .env to a model it offers, then {_restart()}."
+    if provider.billing_label == OLLAMA:  # only means "not NVIDIA": it can be another local server
+        return f"run `ollama pull {provider.model}` if that is Ollama. Otherwise {other}"
+    shipped = Settings.model_fields["nvidia_enrichment_model"].default
+    if _lists(ids, shipped):
+        return f"set {lines} in .env to {shipped}, then {_restart()}."
+    if provider.model == shipped and names[0].startswith("NVIDIA_"):
+        return f"update the app. If that does not help, {other}"
+    return other

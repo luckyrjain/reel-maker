@@ -108,7 +108,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 | File | Responsibility |
 |---|---|
-| `main.py` | FastAPI app factory; mounts static files, Jinja2 templates, all 7 routers; `lifespan` hook runs `validate_configured_models()` at startup (best-effort, never blocks) and `_watch_models()` checks again every hour; the `StarletteHTTPException`/`RequestValidationError` handlers that render `error.html` for a plain page navigation while leaving JSON to htmx and to `/api/jobs` |
+| `main.py` | FastAPI app factory; mounts static files, Jinja2 templates, all 7 routers; `lifespan` hook starts `_watch_models()`, a daemon thread that runs `validate_configured_models()` once and then checks for missing models every hour (every minute while one is missing), so a slow AI service never holds up startup; the `StarletteHTTPException`/`RequestValidationError` handlers that render `error.html` for a plain page navigation while leaving JSON to htmx and to `/api/jobs` |
 | `config.py` | `pydantic-settings` `Settings` — LLM/NVIDIA/HuggingFace/Pexels keys, `credentials_key`, OAuth client id/secret pairs, `public_base_url`, `music_library_dir`, `max_paid_llm_calls_per_reel`, `evaluator_axis_weight_multipliers` (dict, the first dict-typed setting) |
 | `crypto.py` | Fernet `seal()`/`open_()` + `Encrypted` SQLAlchemy TypeDecorator for encrypted columns (`Credential.token_blob`/`refresh_token_blob`, both `deferred()` so a stale key fails only where a token is read); fails loud on a removed key (Phase 8a) |
 | `display.py` | `safe_text()` — display-time cleaning of DB free text (controls, lone surrogates, bidi overrides; whitespace controls collapsed, outer whitespace trimmed); registered in `templating.py`, so it is available on every page rather than only the insights one; stored values are never rewritten (Phase 8b) |
@@ -233,14 +233,14 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6171 tests run by default / 6172 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6179 tests run by default / 6180 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
 | `test_platform_http.py` | 1361 | `test_module_seams.py` | 317 |
 | `test_learning_make.py` | 209 | `test_sourcer_download_guards.py` | 199 |
 | `test_sourcer_image_check.py` | 178 | `test_display.py` | 173 |
-| `test_learning_packages.py` | 151 | `test_job_lifecycle.py` | 133 |
+| `test_learning_packages.py` | 152 | `test_job_lifecycle.py` | 133 |
 | `test_sourcer_contracts.py` | 124 | `test_metered_llm.py` | 121 |
 | `test_sourcer_sniffing.py` | 110 | `test_names.py` | 109 |
 | `test_job_claim.py` | 100 | `test_learning_more.py` | 99 |
@@ -288,7 +288,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_guide_schema.py` | 7 | `test_asset_sourcer_names.py` | 7 |
 | `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 5 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
-| `test_missing_model.py` | 27 | | |
+| `test_missing_model.py` | 34 | | |
 | `test_llm_judge.py` | 9 | `test_config.py` | 2 |
 | `test_golden_reel.py` | 1 (deselected) | `test_shots.py` | 54 |
 | `test_clip_choice.py` | 55 | `test_licence_notice.py` | 20 |

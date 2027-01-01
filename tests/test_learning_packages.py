@@ -438,6 +438,21 @@ def test_make_a_lesson_from_cut_records_a_failed_answer_check_and_says_so(client
     assert sum("ai_check" in given for given in roles) == 2
 
 
+def test_make_a_lesson_from_cut_without_the_ai_model_is_a_clean_error(client, db_session, tmp_path):
+    from unittest.mock import Mock, patch
+
+    import httpx
+    from test_from_cut import _reel_and_cut
+
+    _, cut = _reel_and_cut(db_session, tmp_path)
+    gone = httpx.HTTPStatusError("x", request=httpx.Request("POST", "https://x"), response=httpx.Response(410))
+    llm = Mock(complete=Mock(side_effect=gone), billing_label="ollama", model="m", last_usage={})
+    with patch("engine.learning.from_cut.get_enrichment_provider", return_value=llm):
+        r = client.post(f"{URL}/from-cut/{cut.id}")
+    assert r.status_code == 502 and "Nothing was imported. The AI service does not have this model" in r.text
+    assert P.in_order(db_session) == []
+
+
 def test_make_a_lesson_from_cut_on_a_draft_cut_is_a_clean_error(client, db_session, tmp_path):
     from test_from_cut import CutStatus, _reel_and_cut
 
