@@ -429,6 +429,10 @@ the same way). `validate_configured_models()` exists because of the first one an
 warns at startup — but a warning in a log is not a failure, so nothing stopped a dead default from
 shipping. (Since January 2027 every page says so, checked every hour: `missing_models()`.) A judge score of exactly 50 with no dimensions is the symptom to check the model on.
 
+**Since January 2027 the judge's wording follows the niche.** The table was measured with the sports
+wording, on a guide that is not about sports; the same guide gets the neutral wording now, and that has
+not been measured (R-28 in `docs/backlog.md`). Football guides get exactly the wording they always had.
+
 One honest limit remains. The sample is one guide (one niche, five beats) — enough to show the two
 populations are far apart, not enough to claim a distribution. And this measures the NVIDIA judge
 only: no Ollama is installed on the machine this ran on, so the local path's numbers are unknown, and

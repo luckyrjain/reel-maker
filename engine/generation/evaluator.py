@@ -264,6 +264,42 @@ def _visual_category(visual: str) -> str:
 
 # ── scoring context ─────────────────────────────────────────────────────────
 
+# The issue texts go back to the script model as orders ("Fix exactly these issues"), so their examples
+# follow the niche like every other instruction. The scores do not depend on them.
+_FOOTBALL_ADVICE = {
+    "insight": ("'Romero defends well' → 'Romero's press lets Argentina defend 15 yards higher "
+                "because it forces turnovers in dangerous areas'"),
+    "observation": "tactical observation",
+    "named": "players",
+    "clip": "player name + specific action + match context",
+    "specific": "'Messi beats Gvardiol then assists Alvarez, 2022 WC semifinal'",
+    "emotion": "glory, redemption, collapse, pressure, destiny",
+    "positive": "glory, legacy",
+    "spread": "glory/pressure/destiny",
+    "variety": "highlight, tactical, celebration, training, and crowd shots",
+    "ask": "Who wins this? Drop it below.",
+    "ask_short": "who wins this? drop it below",
+    "direct": "He doesn't just defend — he transforms Argentina's shape",
+    "callback": "hook: 'Is Romero the best?' → CTA: 'So IS Romero the best? Drop your take below'",
+}
+_ANY_ADVICE = {
+    "insight": ("'Bees dance in the hive' → 'Bees dance in the hive because the angle of the dance "
+                "points to the flowers'"),
+    "observation": "specific observation",
+    "named": "people",
+    "clip": "the person, place or object + what happens + the kind of shot",
+    "specific": "'hand dropping coins into half-empty glass jar, close-up'",
+    "emotion": "the feelings that belong to this topic, such as doubt, risk, struggle, pride or belief",
+    "positive": "pride, belief",
+    "spread": "feeling",
+    "variety": "close-ups, wide shots, people, places and objects",
+    "ask": "Would you try this? Tell me below.",
+    "ask_short": "would you try this? tell me below",
+    "direct": "It doesn't just save time — it gives you your evening back",
+    "callback": "hook: 'Is your phone listening?' → CTA: 'So IS it listening? Drop your take below'",
+}
+
+
 @dataclass
 class _ScoringContext:
     """Values every axis below needs, computed once by _build_scoring_context()
@@ -288,6 +324,7 @@ class _ScoringContext:
     tactical_re: re.Pattern
     actions_re: re.Pattern
     context_re: re.Pattern
+    advice: dict[str, str]
 
 
 def _build_scoring_context(context: str, guide: MasterGuide) -> _ScoringContext:
@@ -326,6 +363,7 @@ def _build_scoring_context(context: str, guide: MasterGuide) -> _ScoringContext:
         hook_beats=hook_beats, body_beats=body_beats, cta_beats=cta_beats,
         first_vo=first_vo, first_sents=first_sents,
         tactical_re=tactical_re, actions_re=actions_re, context_re=context_re,
+        advice=_FOOTBALL_ADVICE if _football else _ANY_ADVICE,
     )
 
 
@@ -482,12 +520,11 @@ def _score_insight(ctx: _ScoringContext) -> tuple[int, list[str]]:
         if insight_deduction > 5:
             issues.append(
                 "Low insight density — script states facts rather than explaining them "
-                "(e.g. 'Romero defends well' → 'Romero's press lets Argentina defend 15 yards higher "
-                "because it forces turnovers in dangerous areas')"
+                f"(e.g. {ctx.advice['insight']})"
             )
         else:
             issues.append(
-                f"Thin insight ({insight_pts}/15 pts) — add one more stat, causal claim, or tactical observation"
+                f"Thin insight ({insight_pts}/15 pts) — add one more stat, causal claim, or {ctx.advice['observation']}"
             )
     return insight_deduction, issues
 
@@ -561,7 +598,7 @@ def _score_alignment(ctx: _ScoringContext) -> tuple[int, list[str]]:
         parts: list[str] = []
         if entity_total and entity_matches / entity_total < 0.7:
             pct = int(entity_matches / entity_total * 100)
-            parts.append(f"entity mismatch ({pct}% of named players covered in visuals)")
+            parts.append(f"entity mismatch ({pct}% of named {ctx.advice['named']} covered in visuals)")
         if action_total and action_matches / action_total < 0.6:
             parts.append(f"action mismatch ({action_matches}/{action_total} action beats aligned)")
         if context_total and context_matches / context_total < 0.5:
@@ -603,7 +640,7 @@ def _score_clip_availability(ctx: _ScoringContext) -> tuple[int, list[str]]:
         issues.append(
             f"Low clip availability ({clip_pts}/{max_clip} pts) — "
             f"{hard_count} beat(s) use abstract descriptions that can't be sourced as footage; "
-            "use: player name + specific action + match context"
+            f"use: {ctx.advice['clip']}"
         )
     return deduction, issues
 
@@ -638,7 +675,7 @@ def _score_editability(ctx: _ScoringContext) -> tuple[int, list[str]]:
         issues.append(
             f"{len(vague_beats)} beat(s) have vague visual_direction — "
             "an automated editor can't reliably fetch these; "
-            "be specific: 'Messi beats Gvardiol then assists Alvarez, 2022 WC semifinal'"
+            f"be specific: {ctx.advice['specific']}"
         )
     return deduction, issues
 
@@ -657,7 +694,7 @@ def _score_emotion(ctx: _ScoringContext) -> tuple[int, list[str]]:
         deduction = min(10, (3 - total_hits) * 4)
         issues.append(
             f"Emotionally flat ({total_hits} emotion words) — "
-            "top reels are emotion engines; add glory, redemption, collapse, pressure, destiny"
+            f"top reels are emotion engines; add {ctx.advice['emotion']}"
         )
     elif total_hits < 4:
         deduction = 4
@@ -668,7 +705,7 @@ def _score_emotion(ctx: _ScoringContext) -> tuple[int, list[str]]:
     elif pos_hits == 0 or neg_hits == 0:
         deduction = 2
         issues.append(
-            "Single emotional polarity — mix positive (glory, legacy) with negative (weakness, pressure) "
+            f"Single emotional polarity — mix positive ({ctx.advice['positive']}) with negative (weakness, pressure) "
             "for more compelling contrast"
         )
 
@@ -679,7 +716,7 @@ def _score_emotion(ctx: _ScoringContext) -> tuple[int, list[str]]:
             deduction += 3
             issues.append(
                 f"Emotion clustered — only {beats_with_emotion}/{total_beats} beats have emotional language; "
-                "spread glory/pressure/destiny across the reel, not just hook and CTA"
+                f"spread {ctx.advice['spread']} across the reel, not just hook and CTA"
             )
     return deduction, issues
 
@@ -785,7 +822,7 @@ def _score_variety(ctx: _ScoringContext) -> tuple[int, list[str]]:
         deduction = 5
         issues.append(
             f"No visual variety — all beats map to '{categories[0]}'; "
-            "mix in highlight, tactical, celebration, training, and crowd shots"
+            f"mix in {ctx.advice['variety']}"
         )
     elif unique_cats < 3:
         deduction = 2
@@ -846,13 +883,13 @@ def _score_cta(ctx: _ScoringContext) -> tuple[int, list[str]]:
             deduction = 1
             issues.append(
                 "Weak CTA — 'subscribe/follow' is passive; ask for a prediction or opinion: "
-                "'Who wins this? Drop it below.'"
+                f"'{ctx.advice['ask']}'"
             )
         else:
             deduction = 3
             issues.append(
                 "CTA has no action phrase — add 'comment your prediction', "
-                "'who wins this? drop it below', 'what do you think?', etc."
+                f"'{ctx.advice['ask_short']}', 'what do you think?', etc."
             )
     return deduction, issues
 
@@ -872,7 +909,7 @@ def _score_tone(ctx: _ScoringContext) -> tuple[int, list[str]]:
         issues.append(
             f"{len(article_matches)} encyclopaedic phrase(s) detected "
             f"({', '.join(repr(m) for m in article_matches[:2])}) — "
-            "rewrite as direct speech, e.g. 'He doesn't just defend — he transforms Argentina's shape'"
+            f"rewrite as direct speech, e.g. '{ctx.advice['direct']}'"
         )
     if not has_second_person:
         tone_deduction += 3
@@ -909,7 +946,7 @@ def _score_throughline(ctx: _ScoringContext) -> tuple[int, list[str]]:
             deduction = 5
             issues.append(
                 "Throughline missing — CTA doesn't reference the hook's central tension; "
-                "e.g. hook: 'Is Romero the best?' → CTA: 'So IS Romero the best? Drop your take below'"
+                f"e.g. {ctx.advice['callback']}"
             )
     return deduction, issues
 

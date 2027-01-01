@@ -84,7 +84,7 @@ _ANY_TOPIC = {
     "someone": "person",
     "images": "PEOPLE",
     "label_example": 'Wrong: "STEP ONE: Write it down." Right: "Write it down."',
-    "stakes": "money, time, health, a secret, a mistake, a deadline",
+    "stakes": "a surprise, a mistake, a deadline, something to lose",
     "insight_example": (
         'BAD: "Bees dance in the hive." '
         'GOOD: "Bees dance in the hive because the angle points to the flowers — '

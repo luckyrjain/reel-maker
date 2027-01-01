@@ -28,7 +28,7 @@ from engine.generation.llm import (
 )
 from engine.generation.metered_llm import enforce_budget, metered_call
 from engine.generation.llm_judge import judge
-from engine.generation.niche import about_niche, clean_niche, is_football_niche, structured_path_niche
+from engine.generation.niche import about_niche, clean_niche, is_football_niche, standard_path_niche, structured_path_niche
 from engine.generation.postprocess import clean_guide
 from engine.generation.prompt import build_messages, build_visuals_messages
 from engine.generation.script_parser import BeatStub
@@ -593,6 +593,7 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
             last_exc = exc
             continue
 
+        candidate.niche = standard_path_niche(ctx.reel.niche, candidate.niche)
         clean_guide(candidate, ctx.voiceover_mode)
         def enrich(m, candidate=candidate):
             shallow_before = sum(
