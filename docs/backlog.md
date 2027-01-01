@@ -29,6 +29,8 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | R-19 | 3 | A part that names one person shows one photo for its whole length, however long it is | `resolve_beat_assets()` | read | A closer view every few seconds |
 | R-20 | 3 | On a very slow connection (about 75 seconds or more for each clip, in a reel of 16 parts) the last parts can still stay black, because even one clip for each part does not fit in the 20 minutes for a render | `RENDER_ASSET_BUDGET_S` | run (simulated) | Render again: the clips that came down are kept, so each try gets further |
 | R-21 | 3 | A clip on Pexels that never downloads is tried again on every render of a part that is short of clips | `PexelsVideoSource` | run (simulated) | Bounded by the time for extra clips; remember failed clips only if it is seen in practice |
+| R-22 | 2 | The quality floors are measured only against the NVIDIA judge. No Ollama was installed when they were set, and a smaller local model is where a 12/20 floor is most likely to misjudge | `llm_judge.py`, `docs/evaluation.md` | – | Re-run the comparison in `docs/evaluation.md` on a local model before trusting it |
+| R-23 | 3 | A guide accepted while the judge was FAILING is not marked as unmeasured in `job.meta`: that flag keys on the rule score alone. The judge's own StageEvent does carry it | `generate.py` | read | A fourth return value from `_combined_score`, which 25 test sites unpack |
 | R-17 | 3 | The same local Ollama serves reels and lessons: a call may reach its 6-minute limit | `llm.py` | expected | |
 
 ## Kids learning app
@@ -48,6 +50,7 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | K-11 | 3 | A course cannot be renamed, and the list of suggestions is gone after "Stop" | `learning_lessons.html` | read | |
 | K-12 | 3 | Two backups in the same second: the second one fails | `engine/learning/backup.py` | read | |
 | K-13 | 3 | Joined emoji and flags are left out of the drawings, and a very large empty zip is slow to refuse | `make_lesson.py`, `packages.py` | run | |
+| K-15 | 3 | The answer-key AI check is written twice: `from_cut.py` and `make_lesson.py` build the same verdict through different code | `engine/learning/` | read | One path; `packages.ai_check_report()` already shares the envelope |
 | K-14 | 3 | The stop-lesson lock is tested for its order only. The race itself was checked by hand on PostgreSQL | `tests/test_learning_more.py` | – | A PostgreSQL job on GitHub |
 
 Ideas, not defects: a weekly report for the parent, a starting level, harder questions, and things done with the hands as evidence.
@@ -60,8 +63,9 @@ Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-b
 |---|---|---|---|---|---|
 | O-1 | 2 | Pillow 11.3.0 has published security problems. MoviePy 2.2.1 does not allow Pillow 12 | `constraints.txt` | read | Follow MoviePy; add `pip-audit` to the checks |
 | O-2 | 2 | The child's app logs in to the database with all rights, although it needs a few tables | `docker-compose.yml` | read | A database user of its own |
-| O-3 | 2 | The NVIDIA key is sent to any `LLM_BASE_URL` with "nvidia" in it, over plain http too. Pull request **#63** is open | `engine/generation/llm.py` | run | Finish #63 |
+| O-3 | **1** | The NVIDIA key is sent to any `LLM_BASE_URL` with "nvidia" anywhere in it, over plain http too — `http://nvidia.evil.com/v1` and `http://host/nvidia` both get it. Still live on `main` (re-checked 1 Jan 2027); pull request **#63** fixes it and is open, 21 commits behind | `engine/generation/llm.py:95` | run | Finish #63 |
 | O-4 | 2 | The folders with voice recordings and clips only grow (up to six clips for each part of a reel), and so do Docker's logs | `ASSET_STORE_DIR`, `docker-compose.yml` | read | Remove files unused for 90 days; limit the logs |
+| O-9 | 1 | A hosted model that NVIDIA retires takes the whole pipeline down silently, and this has now happened TWICE (`qwen3-next-80b`, then `nemotron-3-super-120b`). `validate_configured_models()` only warns at startup, so a dead default shipped both times | `llm.py`, `api/main.py` | run | Fail startup for an unreachable HOSTED model; keep the warning for local Ollama, which legitimately starts after the API |
 | O-5 | 3 | No limit on the number of requests. The login is one password for one person, by design | `api/auth.py` | read | Only needed if it ever gets public |
 | O-6 | 3 | The limit on paid AI calls counts stages, not calls, and is not checked between the stages of a script | `metered_llm.py` | read | |
 | O-7 | 3 | Calls to YouTube and Instagram have no size limit, and some send the token in the form body | `api/platform_http.py` | read | |
