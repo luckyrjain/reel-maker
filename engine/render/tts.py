@@ -241,25 +241,24 @@ class EdgeTTSProvider:
             _log.warning("could not fetch word times for %s: caption times are estimated", out.name)
         return out
 
-    def synth_to_budget(self, text: str, target_s: float, tol: float = 0.15) -> Path:
-        """Synthesize VO and nudge speaking rate if duration drifts beyond tolerance.
-
-        tol=0.15 means ±15% of target_s is acceptable without adjustment.
-        Rate is clamped to ±25% to stay within natural-sounding range.
-        """
-        out = self.synthesize(text)
-        actual = audio_duration(out)
-        if actual is None:
-            return out
-        drift = (actual - target_s) / max(target_s, 1.0)
-        if abs(drift) <= tol:
-            return out
-        # drift > 0: actual > target → too slow → speed up → positive rate
-        # drift < 0: actual < target → too fast → slow down → negative rate
-        pct = max(-25, min(25, int(drift * 100)))
-        if pct == 0:
-            return out
-        return self.synthesize(text, rate=f"{pct:+d}%")
+    def fit_to_length(self, texts: list[str], paths: list[Path], planned_s: list[float]) -> list[Path]:
+        """`paths` are the voice files of `texts` at normal speed. If together they are more than 15%
+        longer or shorter than planned, all of them are made again at ONE other speed, at most 25%
+        faster or slower: a speed for each beat made the voice rush and drag from scene to scene."""
+        lengths = [(audio_duration(path), planned) for path, planned in zip(paths, planned_s, strict=True)]
+        measured = [(actual, planned) for actual, planned in lengths if actual is not None]
+        target = max(sum(planned for _, planned in measured), 1.0)
+        drift = sum(actual for actual, _ in measured) / target - 1
+        if not measured or abs(drift) <= 0.15:
+            return paths
+        rate = f"{max(-25, min(25, round(drift * 100))):+d}%"
+        try:
+            return [self.synthesize(text, rate=rate) for text in texts]
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            _log.warning("could not make the voice at %s: the whole reel keeps its normal speed", rate, exc_info=True)
+            return paths
 
 
 def get_tts_provider(

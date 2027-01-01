@@ -36,7 +36,7 @@
   </ul>
   {% if not more and scene.clips|rejectattr("id")|list %}{{ footage("Use video clips instead") }}{% endif %}
   {% elif scene.state == "people" %}
-  <p class="field-hint">The render looks for a photo of {{ scene.people|join(", ") }}.</p>
+  <p class="field-hint">The render looks for a photo of {{ scene.people|join(", ") }}, or for footage if there is no such person.</p>
   {% if not more %}{{ footage("Use video clips instead") }}{% endif %}
   {% elif scene.state == "nothing" %}
   <p class="error">No clip was found. Change the visual direction above and save it.</p>

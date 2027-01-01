@@ -256,9 +256,9 @@ The **Insights** page (linked in the top nav, `/api/insights`) has three section
 If `edge-tts` is not installed the provider falls back to `SilentProvider`, which emits a
 1-second silence stub per beat and logs a warning. Renders still complete, but with no audio.
 
-Synthesized audio is cached by `sha256(voice + rate + text)`. `synth_to_budget()` re-synthesizes
-at an adjusted speaking rate (clamped ±25%) when a beat's measured duration drifts more than 15%
-from its target.
+Synthesized audio is cached by `sha256(voice + rate + text)`. A reel has one speaking
+speed: if all beats together are more than 15% longer or shorter than planned, `fit_to_length()` makes
+them all again at one adjusted rate (clamped ±25%).
 
 Per-reel voice selection (the **Voice** dropdown on the create-reel form) only applies to the `edge` provider — its curated voice IDs (e.g. `en-US-JennyNeural`) are a different namespace than Kokoro's (e.g. `af_heart`), so a chosen edge voice is never forwarded to Kokoro.
 
@@ -369,7 +369,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (6193 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (6228 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)

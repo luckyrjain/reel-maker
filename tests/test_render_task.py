@@ -633,7 +633,7 @@ def test_only_asset_time_counts_against_the_render_budget_not_tts():
         return [(MagicMock(), None)]
 
     tts = MagicMock()
-    tts.synth_to_budget.side_effect = lambda *a, **kw: t.__setitem__(0, t[0] + 500.0)  # 500 s of TTS per beat
+    tts.synthesize.side_effect = lambda *a, **kw: t.__setitem__(0, t[0] + 500.0)  # 500 s of TTS per beat
 
     with (
         patch("worker.tasks.common.SessionLocal", return_value=db),
@@ -652,6 +652,73 @@ def test_only_asset_time_counts_against_the_render_budget_not_tts():
     B = safe_fetch.RENDER_ASSET_BUDGET_S
     # beat k starts at 1000 + 600*k; its deadline is that + (B - 100*k) -- the earlier beats' TTS is not charged
     assert seen == [1000.0 + B, 1600.0 + (B - 100.0), 2200.0 + (B - 200.0)]
+
+
+@pytest.mark.parametrize("mode, silent_beat, voices", [
+    ("voiceover", None, ["A+20%", "B+20%", "C+20%"]),
+    ("voiceover", 1, ["A+20%", None, "C+20%"]),
+    ("music_only", None, [None, None, None]),
+])
+def test_the_whole_reel_is_spoken_at_one_speed(tmp_path, mode, silent_beat, voices):
+    from engine.render.tts import EdgeTTSProvider
+    from worker.tasks.render import render_cut
+
+    job, cut, reel = _job(), _cut(), _reel()
+    reel.voiceover_mode = mode
+    beats = [{**b, "vo_script": "ABC"[i] if i != silent_beat else " "} for i, b in enumerate(cut.guide["beats"])]
+    cut.guide = {**cut.guide, "beats": beats}
+    db = MagicMock()
+    db.get.side_effect = lambda model, _id: job if model is models.Job else (cut if model is models.Cut else reel)
+    tts = EdgeTTSProvider(tmp_path)
+    seen = []
+
+    def fit(texts, paths, planned):
+        seen.append((texts, [p.name for p in paths], planned))
+        return [tmp_path / f"{text}+20%" for text in texts]
+
+    with (
+        patch("worker.tasks.common.SessionLocal", return_value=db),
+        patch("worker.tasks.render.get_asset_sourcer"),
+        patch("worker.tasks.render.get_wiki_sourcer"),
+        patch("worker.tasks.render.get_hf_sourcer"),
+        patch("worker.tasks.render.get_hf_video_sourcer"),
+        patch("worker.tasks.render.get_tts_provider", return_value=tts),
+        patch.object(tts, "synthesize", side_effect=lambda text: tmp_path / text),
+        patch.object(tts, "fit_to_length", side_effect=fit),
+        patch("worker.tasks.render.resolve_or_reuse", return_value=[(MagicMock(), None)]),
+        patch("worker.tasks.render.record_stage"),
+        patch("worker.tasks.render.composite_cut", return_value=(18.0, ["thumb.jpg"], _FAKE_SRT_PATH)) as composite,
+    ):
+        render_cut(1)
+
+    assert [p and p.name for p in composite.call_args.kwargs["beat_vo_paths"]] == voices
+    spoken = [b for b, voice in zip(beats, voices) if voice]
+    texts = [b["vo_script"] for b in spoken]
+    assert seen == ([(texts, texts, [b["duration_s"] for b in spoken])] if spoken else [])
+
+
+def test_a_voice_without_a_speed_setting_is_used_as_it_is(tmp_path):
+    from engine.render.tts import SilentProvider
+    from worker.tasks.render import render_cut
+
+    job, cut, reel = _job(), _cut(), _reel()
+    reel.voiceover_mode = "voiceover"
+    db = MagicMock()
+    db.get.side_effect = lambda model, _id: job if model is models.Job else (cut if model is models.Cut else reel)
+    with (
+        patch("worker.tasks.common.SessionLocal", return_value=db),
+        patch("worker.tasks.render.get_asset_sourcer"),
+        patch("worker.tasks.render.get_wiki_sourcer"),
+        patch("worker.tasks.render.get_hf_sourcer"),
+        patch("worker.tasks.render.get_hf_video_sourcer"),
+        patch("worker.tasks.render.get_tts_provider", return_value=SilentProvider(tmp_path)),
+        patch.object(SilentProvider, "synthesize", return_value=tmp_path / "silence"),
+        patch("worker.tasks.render.resolve_or_reuse", return_value=[(MagicMock(), None)]),
+        patch("worker.tasks.render.record_stage"),
+        patch("worker.tasks.render.composite_cut", return_value=(18.0, ["thumb.jpg"], _FAKE_SRT_PATH)) as composite,
+    ):
+        render_cut(1)
+    assert set(composite.call_args.kwargs["beat_vo_paths"]) == {tmp_path / "silence"}
 
 
 def test_render_cut_records_every_render_artifact_column():

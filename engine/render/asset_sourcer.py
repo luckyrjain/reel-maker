@@ -186,12 +186,37 @@ def _image_extension(url: str) -> str:
 class WikipediaImageSource:
     _SEARCH = "https://en.wikipedia.org/w/api.php"
     _SUMMARY = "https://en.wikipedia.org/api/rest_v1/page/summary"
+    _WIKIDATA = "https://www.wikidata.org/w/api.php"
+    _PEOPLE = {"Q5", "Q215380", "Q5741069"}         # human, musical group, rock band
     _HEADERS = {"User-Agent": "reel-maker/1.0"}
 
     def __init__(self, store_dir: Path):
         self.store_dir = store_dir
         store_dir.mkdir(parents=True, exist_ok=True)
         _sweep_stale_tmp(store_dir)
+
+    def _is_about_something_else(self, item: object) -> bool:
+        """True only if Wikidata answers and its entry for the page is no human and no band ("Compound
+        Interest" looks like a name). No clear answer is no reason to lose a real person's photo."""
+        if not isinstance(item, str) or not item:
+            return False
+        try:
+            resp = safe_fetch.api_get(
+                self._WIKIDATA,
+                params={"action": "wbgetclaims", "entity": item, "property": "P31", "format": "json"},
+                headers=self._HEADERS,
+                timeout=10.0,
+            )
+            resp.raise_for_status()
+            claims = resp.json()["claims"]                  # an entry without any P31: {} or []
+            kinds = claims["P31"] if "P31" in claims else []
+            return not self._PEOPLE & {k["mainsnak"]["datavalue"]["value"]["id"] for k in kinds
+                                       if k["mainsnak"]["snaktype"] == "value"}
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            _log.warning("could not ask Wikidata whether %s is a person; its picture is used", item)
+            return False
 
     def _fetch_license(self, page_title: str) -> dict:
         """Return license metadata for a Wikimedia file via the imageinfo API."""
@@ -286,6 +311,9 @@ class WikipediaImageSource:
         thumbnail = image_source("thumbnail")
         candidate_urls = [u for u in (original, thumbnail) if u]
         if not candidate_urls:
+            return None
+        # A place ("Taj Mahal") has coordinates, and its own photo is better than stock footage.
+        if not data.get("coordinates") and self._is_about_something_else(data.get("wikibase_item")):
             return None
 
         page_id = _numeric_id(data.get("pageid")) or _title_id(page_title.replace(" ", "_"))
