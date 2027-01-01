@@ -1277,3 +1277,57 @@ def test_a_judged_guide_accepted_by_best_of_n_is_not_flagged_unmeasured():
 
     assert result.guide is not None
     assert "floors_unmeasured" not in (ctx.job.meta or {})
+
+
+def test_a_judge_that_came_back_with_nothing_is_recorded_as_unmeasured(db_session):
+    """The floors fail OPEN when the judge produces no dimensions — an outage, or a model the
+    provider has retired. That is deliberate, but a neutral 50 with no dimensions is otherwise
+    indistinguishable from a guide the judge measured and liked, and the only symptom is a
+    suspiciously round score. The shipped NVIDIA default answered `410 Gone` for a while and looked
+    exactly like this, which is how it went unnoticed."""
+    from engine.generation.llm_judge import Judgement
+    from worker.tasks.generate import _combined_score
+
+    reel = _reel()
+    db_session.add(models.Reel(context=reel.context, status=models.ReelStatus.generating))
+    db_session.commit()
+    stored = db_session.query(models.Reel).one()
+
+    failed = Judgement(score=50, issues=["judge unavailable"], dimensions=None)
+    with patch("worker.tasks.generate.judge", return_value=failed), \
+         patch("worker.tasks.generate.get_enrichment_provider", return_value=MagicMock(model="m", billing_label="nvidia")), \
+         patch("engine.observability.paid_call_count", return_value=0):
+        score, issues, floors = _combined_score(
+            90, [], MasterGuide.model_validate_json(_valid_guide_raw()), "ctx", db=db_session, reel_id=stored.id, attempt=1,
+        )
+
+    assert floors == [], "it must not refuse the guide — the floors fail open here by design"
+    event = (db_session.query(models.StageEvent)
+             .filter(models.StageEvent.stage == "judge", models.StageEvent.reel_id == stored.id).one())
+    assert event.detail["floors_unmeasured"] is True
+    assert "dimensions" not in event.detail
+
+
+def test_a_judge_that_answered_records_its_dimensions_and_no_unmeasured_flag(db_session):
+    """The control: the flag means nothing if it is not absent when the judge did its job."""
+    from engine.generation.llm_judge import Judgement
+    from worker.tasks.generate import _combined_score
+
+    reel = _reel()
+    db_session.add(models.Reel(context=reel.context, status=models.ReelStatus.generating))
+    db_session.commit()
+    stored = db_session.query(models.Reel).one()
+
+    dims = {"factual_accuracy": 20, "expertise_depth": 20, "natural_speech": 20,
+            "hallucination_risk": 20, "shareability": 20}
+    ok = Judgement(score=100, issues=[], dimensions=dims)
+    with patch("worker.tasks.generate.judge", return_value=ok), \
+         patch("worker.tasks.generate.get_enrichment_provider", return_value=MagicMock(model="m", billing_label="nvidia")), \
+         patch("engine.observability.paid_call_count", return_value=0):
+        _combined_score(90, [], MasterGuide.model_validate_json(_valid_guide_raw()), "ctx",
+                        db=db_session, reel_id=stored.id, attempt=1)
+
+    event = (db_session.query(models.StageEvent)
+             .filter(models.StageEvent.stage == "judge", models.StageEvent.reel_id == stored.id).one())
+    assert event.detail["dimensions"] == dims
+    assert "floors_unmeasured" not in event.detail
