@@ -52,7 +52,14 @@ ollama serve                                                                    
 # Tests
 .venv/bin/pytest                            # 6181 tests across 108 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
-                                             # caption tests; 1 golden-reel test is deselected by default — see below.
+                                             # caption tests. `pip install -e ".[captions]"` runs the whisper two; kokoro
+                                             # declares requires_python <3.13 so on 3.13+ it CANNOT be installed and that
+                                             # one is permanently skipped — its fallback (kokoro missing -> edge-tts) is
+                                             # tested instead, which is the branch that actually runs here and in CI.
+                                             # NOTE: installing the captions extra makes the suite exercise the real
+                                             # Whisper path where CI takes the proportional-timing fallback, so the two
+                                             # are not running identical code; 1 golden-reel test is deselected by
+                                             # default — see below.
                                              # ~163 tests SKIP without the LESSON FONTS -- a letter font (Andika or
                                              # DejaVu) and the CBDT build of NotoColorEmoji. The Dockerfile and ci.yml
                                              # install both, so CI runs all of them, and conftest RAISES rather than

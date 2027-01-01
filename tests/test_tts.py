@@ -64,9 +64,37 @@ def test_uncurated_voice_falls_back_to_the_default_instead_of_reaching_edge_tts(
     assert provider.voice == EdgeTTSProvider.DEFAULT_VOICE
 
 
+def test_tts_provider_kokoro_without_kokoro_falls_back_to_edge(tmp_path, monkeypatch, caplog):
+    """The branch that actually runs on every machine WITHOUT kokoro — which is CI, the container and
+    any host on Python 3.13+, since kokoro declares `requires_python = <3.13`. It had no test, while
+    the branch that cannot run there (below) had one.
+
+    `sys.modules["kokoro"] = None` is what makes `import kokoro` raise ImportError even where the
+    package is installed, so this asserts the fallback rather than merely the absence of kokoro."""
+    import logging
+    import sys
+
+    pytest.importorskip("edge_tts")
+    monkeypatch.setitem(sys.modules, "kokoro", None)
+    with caplog.at_level(logging.WARNING, logger="engine.render.tts"):
+        with patch("engine.render.tts.settings") as mock_settings:
+            mock_settings.tts_provider = "kokoro"
+            mock_settings.edge_voice = ""
+            provider = get_tts_provider(tmp_path, voice="en-GB-RyanNeural")
+
+    assert isinstance(provider, EdgeTTSProvider), "kokoro missing must fall through to edge, not silence"
+    assert provider.voice == "en-GB-RyanNeural", "and the per-reel edge voice still applies"
+    assert "kokoro is not installed" in caplog.text, "the operator has to be told why"
+
+
 def test_voice_override_is_ignored_for_kokoro(tmp_path):
     """Kokoro's voice IDs (e.g. 'af_heart') are a different namespace than edge-tts's —
-    an edge voice name must never reach KokoroProvider."""
+    an edge voice name must never reach KokoroProvider.
+
+    Skipped wherever kokoro is absent, which is everywhere this project runs today: it declares
+    `requires_python = <3.13,>=3.10` and the venv here is 3.14. `get_tts_provider` does a real
+    `import kokoro`, so there is no way to exercise this branch without the package — the
+    fallback above is the half that can be tested everywhere, and now is."""
     pytest.importorskip("kokoro")
     with patch("engine.render.tts.settings") as mock_settings:
         mock_settings.tts_provider = "kokoro"
