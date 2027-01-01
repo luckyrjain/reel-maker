@@ -16,7 +16,7 @@ below), because encoding 1080x1920 was most of this file's run time. Read sizes
 through `compositor.TARGET_W` / `compositor.TARGET_H`, never a from-import, or a
 test sees the full-size value. Within this file, a bug that only shows at the
 real size (a pixel cap between the two sizes, say) can only be caught by the
-marked test, and only on the code its two-video collage render runs and in what
+marked test, and only on the code its two-photo collage render runs and in what
 it asserts. (tests/test_golden_reel.py, deselected by default, also renders still
 images and voiceover at the real size.)
 """
@@ -67,22 +67,22 @@ def _video_size(path) -> tuple:
 
 @pytest.mark.full_size_frame
 def test_composite_cut_renders_at_the_real_frame_size(tmp_path, monkeypatch):
-    """The one render here at the shipped size: a two-video collage beat with burned-in
+    """The one render here at the shipped size: a collage beat of two photos with burned-in
     text. It checks the output size, that each colour fills its own side from near the top
     to near the bottom (at the sampled columns), and which rows the text lands in. It does
     not check cropping (the sources are solid colours, so any crop looks the same), exact
-    horizontal placement of the halves or the text, or still images, voiceover or music.
+    horizontal placement of the halves or the text, or footage, voiceover or music.
     Rendered at 10 fps: what it checks is spatial, and fewer frames keep it affordable."""
     assert (compositor.TARGET_W, compositor.TARGET_H) == (1080, 1920)
     monkeypatch.setattr(compositor, "FPS", 10)
-    red_video = tmp_path / "red.mp4"
-    _make_test_video(red_video, duration_s=1.0, color="red")
-    blue_video = tmp_path / "blue.mp4"
-    _make_test_video(blue_video, duration_s=1.0, color="blue")
+    red_photo = tmp_path / "red.png"
+    _make_test_photo(red_photo, "red")
+    blue_photo = tmp_path / "blue.png"
+    _make_test_photo(blue_photo, "blue")
     out = tmp_path / "out.mp4"
     composite_cut(
         beats=[{"duration_s": 1.0, "vo_script": "", "on_screen_text": ["FULL SIZE TEXT"]}],
-        beat_video_paths=[[red_video, blue_video]], beat_vo_paths=[None],
+        beat_video_paths=[[red_photo, blue_photo]], beat_vo_paths=[None],
         output_path=out, thumbnail_path=tmp_path / "thumb.jpg",
     )
     assert _video_size(out) == (1080, 1920)
@@ -134,6 +134,10 @@ def _make_test_video(path, duration_s: float, color: str = "blue") -> None:
          "-pix_fmt", "yuv420p", str(path)],
         capture_output=True, check=True,
     )
+
+
+def _make_test_photo(path, color: str) -> None:
+    Image.new("RGB", (270, 480), color).save(path)
 
 
 def _has_audio_stream(path) -> bool:
@@ -641,6 +645,8 @@ def test_build_beat_clip_closes_an_earlier_items_reader_when_a_later_item_in_the
 
     video = tmp_path / "v.mp4"
     _make_test_video(video, duration_s=2.0)
+    photo = tmp_path / "p.png"      # with a photo in it, the beat is not one of footage only
+    _make_test_photo(photo, "red")
 
     call_count = {"n": 0}
 
@@ -660,7 +666,7 @@ def test_build_beat_clip_closes_an_earlier_items_reader_when_a_later_item_in_the
         from engine.render.compositor import _build_beat_clip
 
         with ExitStack() as stack, pytest.raises(RuntimeError, match="simulated corrupt media"):
-            _build_beat_clip([video, video], 2.0, stack)
+            _build_beat_clip([video, photo], 2.0, stack)
 
     tracker.assert_every_opened_reader_was_closed()
 
@@ -793,15 +799,15 @@ def _assert_close_to(rgb, expected, tol=40):
 def test_composite_cut_collage_shows_both_items_simultaneously(tmp_path):
     """The actual bug this design fixes: a 2-item beat used to cycle
     sequentially, each item visible for only half the beat. Two distinctly
-    colored real videos, sampled on the LEFT and RIGHT quarters of the frame at
+    colored photos, sampled on the LEFT and RIGHT quarters of the frame at
     the SAME timestamp (the beat's midpoint): only a collage shows red on the
     left AND blue on the right at once -- the old sequential path would show
     only one color at any given instant. Explicit RGB tolerance (not exact
     equality) to absorb H.264 compression drift."""
-    red_video = tmp_path / "red.mp4"
-    _make_test_video(red_video, duration_s=2.0, color="red")
-    blue_video = tmp_path / "blue.mp4"
-    _make_test_video(blue_video, duration_s=2.0, color="blue")
+    red_photo = tmp_path / "red.png"
+    _make_test_photo(red_photo, "red")
+    blue_photo = tmp_path / "blue.png"
+    _make_test_photo(blue_photo, "blue")
 
     beats = [{"duration_s": 2.0, "vo_script": "", "on_screen_text": []}]
     out = tmp_path / "out.mp4"
@@ -809,7 +815,7 @@ def test_composite_cut_collage_shows_both_items_simultaneously(tmp_path):
 
     composite_cut(
         beats=beats,
-        beat_video_paths=[[red_video, blue_video]],
+        beat_video_paths=[[red_photo, blue_photo]],
         beat_vo_paths=[None],
         output_path=out, thumbnail_path=thumb,
     )
@@ -824,13 +830,13 @@ def test_composite_cut_collage_shows_both_items_simultaneously(tmp_path):
 def test_composite_cut_closes_readers_for_a_collage_beat(tmp_path):
     """The collage path's own reader-leak regression, mirroring
     test_composite_cut_closes_every_video_reader_it_opens() above for the
-    sequential path -- two real videos in ONE beat, both opened via
-    _build_media_sub_clip() inside _build_collage_clip(), must both be closed
+    sequential path -- a real video beside a photo in ONE beat, opened via
+    _build_media_sub_clip() inside _build_collage_clip(), must be closed
     by composite_cut()'s existing finally block."""
     red_video = tmp_path / "red2.mp4"
     _make_test_video(red_video, duration_s=2.0, color="red")
-    blue_video = tmp_path / "blue2.mp4"
-    _make_test_video(blue_video, duration_s=2.0, color="blue")
+    blue_photo = tmp_path / "blue2.png"
+    _make_test_photo(blue_photo, "blue")
 
     beats = [{"duration_s": 2.0, "vo_script": "", "on_screen_text": []}]
     out = tmp_path / "out.mp4"
@@ -839,7 +845,7 @@ def test_composite_cut_closes_readers_for_a_collage_beat(tmp_path):
     with _ReaderTracker() as tracker:
         composite_cut(
             beats=beats,
-            beat_video_paths=[[red_video, blue_video]],
+            beat_video_paths=[[red_video, blue_photo]],
             beat_vo_paths=[None],
             output_path=out, thumbnail_path=thumb,
         )
@@ -886,11 +892,11 @@ def test_build_beat_clip_collage_respects_the_duration_floor(tmp_path):
     (near-zero) duration, diverging from every other path's guarantee.
     Mutation-tested by moving the branch above the floor line and confirming
     this then fails with clip.duration == 0.1 instead of 0.5."""
-    video = tmp_path / "v.mp4"
-    _make_test_video(video, duration_s=1.0)
+    photo = tmp_path / "p.png"
+    _make_test_photo(photo, "red")
 
     with ExitStack() as stack:
-        clip = _build_beat_clip([video, video], 0.1, stack)
+        clip = _build_beat_clip([photo, photo], 0.1, stack)
         assert clip.duration == 0.5
 
 

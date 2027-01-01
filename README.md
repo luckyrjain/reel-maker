@@ -184,8 +184,9 @@ Click **Render** on any cut. The worker will:
 1. Source visuals per beat through a fallback chain: Wikipedia player/subject photos (when a full name is named in the visual direction) → Pexels stock footage → HuggingFace-generated video → HuggingFace-generated image → a black frame as a last resort (see [AI-generated asset fallback](#ai-generated-asset-fallback-huggingface) below)
 2. Synthesize voiceover (requires optional TTS install — see below)
 3. Mix in background music from your local library, if configured (see [Background music](#background-music-local-library))
-4. Composite clips, text overlays, and audio with MoviePy; a beat naming two people (two resolved photos) renders as a side-by-side 2-up collage instead of cycling sequentially
-5. Export a 1080×1920 MP4 at 30 fps, plus a `.srt` caption file (see [Captions](#captions--subtitles))
+4. Change the footage every 2 to 4 seconds, with up to six different clips for one beat
+5. Composite clips, text overlays, and audio with MoviePy; a beat naming two people (two resolved photos) renders as a side-by-side 2-up collage instead of cycling sequentially
+6. Export a 1080×1920 MP4 at 30 fps, plus a `.srt` caption file (see [Captions](#captions--subtitles))
 
 A progress bar polls every 3 seconds. When rendering completes, the whole cut card is replaced with its editable form — caption, hashtags, the beat table, the hook-variant buttons and the thumbnail picker — around an inline video player, with **Download MP4** and (when captions were produced) **Download captions (.srt)** links underneath. If any beat found no real footage/photo anywhere in the fallback chain, a warning banner lists which beats played as a black screen and tells you to rewrite that scene's visual direction.
 
@@ -367,7 +368,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (5952 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (6008 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)

@@ -12,6 +12,7 @@ import math
 import os
 import re
 import subprocess
+import tempfile
 import uuid
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -27,6 +28,8 @@ from moviepy import (
 )
 from moviepy.audio.fx import AudioFadeIn, AudioFadeOut
 from PIL import Image, ImageDraw, ImageFont
+
+from engine.render import shots
 
 _log = logging.getLogger(__name__)
 
@@ -506,6 +509,16 @@ def _build_collage_clip(media_paths: list[Path | None], duration_s: float, stack
     return CompositeVideoClip([left, right], size=(TARGET_W, TARGET_H), bg_color=(0, 0, 0))
 
 
+def _build_footage_clip(clips: list[Path], duration_s: float, stack: ExitStack):
+    """The beat's footage as one file of shots (see shots.py), read by one VideoFileClip. The folder is
+    put on `stack` before the reader, so the reader is closed first."""
+    folder = stack.enter_context(tempfile.TemporaryDirectory(prefix="shots_", ignore_cleanup_errors=True))
+    joined = Path(folder) / "beat.mp4"
+    shots.build(clips, duration_s, joined, width=TARGET_W, height=TARGET_H, fps=FPS)
+    reader = stack.enter_context(_closing(VideoFileClip(str(joined), audio=False)))
+    return reader.subclipped(0, duration_s)
+
+
 def _build_beat_clip(
     media_paths: list[Path | None],
     duration_s: float,
@@ -525,6 +538,13 @@ def _build_beat_clip(
 
     if not media_paths:
         media_paths = [None]
+
+    # Footage: a new shot every few seconds. Two clips of footage take turns; only two photos (two people
+    # named in one beat) are shown side by side.
+    # A clip that is gone from the disk is left out, as long as another one is there.
+    there = [p for p in media_paths if p is not None and p.exists()]
+    if there and all(p.suffix.lower() not in _IMAGE_EXTS for p in there):
+        return _build_footage_clip(there, duration_s, stack)
 
     # Exactly 2 items -> side-by-side collage, both playing the full beat
     # duration. This branch must stay AFTER the duration floor and the
