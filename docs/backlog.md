@@ -50,6 +50,7 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | K-14 | 3 | The stop-lesson lock is tested for its order only. The race itself was checked by hand on PostgreSQL | `tests/test_learning_more.py` | – | A PostgreSQL job on GitHub |
 | K-16 | 3 | Making a lesson from a reel: an AI answer without `choices`, or an address in `.env` that is not a web address, still ends in a bare error page | `llm.py` (`complete`), `api/routers/learning.py` | run | Turn an unusable answer into a ValueError; catch `httpx.InvalidURL` |
 | K-17 | 3 | Only questions made from now on have the hint and the answer read aloud. The imported sets and lessons made before have none | `make_lesson.py` | – | "Make more questions" gives new ones with a voice |
+| K-18 | 3 | If a requested change of a lesson failed and the version before is used instead, a child who uses up its questions can get one new lesson too early, until the new questions are started | `engine/learning/play.py` (`_more_are_coming`) | run | Let a failed attempt mean "none will come" only when it was for more questions |
 
 Ideas, not defects: a weekly report for the parent, a starting level, harder questions, and things done with the hands as evidence.
 Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-build-spec.md): a teacher for anyone else's child
