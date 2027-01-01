@@ -50,7 +50,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 6179 tests across 108 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6180 tests across 108 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below.
                                              # ~189 tests SKIP without the LESSON FONTS -- Andika or DejaVu for
@@ -1803,7 +1803,7 @@ tests/
                               local-Ollama vs NVIDIA-NIM warning wording (chosen by the provider's billing label since
                               Phase 8l review round 14), non-string model ids in the listing ignored, a null usage or
                               null token figures tolerated
-  test_missing_model.py        34 tests — the notice on every page (only a definite answer counts), the repeated check, and the
+  test_missing_model.py        35 tests — the notice on every page (only a definite answer counts), the repeated check, and the
                               wording of a 404/410 from a model call
   test_main.py                 3 tests — lifespan hook logs a warning per misconfigured model,
                               never crashes startup when every model checks out

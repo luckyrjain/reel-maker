@@ -774,7 +774,7 @@ def explain(e: BaseException) -> str:
         if e.response.status_code in (401, 403):
             return "The AI service refused the key. Check NVIDIA_API_KEY in .env."
         if e.response.status_code in (404, 410):
-            return "The AI service does not have this model. Check the model names in .env."
+            return "The AI service does not have this model. Check the model names in .env, and that the address there ends in /v1."
         return f"The AI service had a problem (error {e.response.status_code}). Try again in a few minutes."
     if isinstance(e, httpx.TimeoutException):
         return "The AI model took too long to answer. Try again. If it happens often, this computer may be too slow for the model set in .env."

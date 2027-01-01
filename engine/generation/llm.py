@@ -181,8 +181,10 @@ def get_enrichment_provider() -> LLMProvider:
 
 
 def _plain(model: str) -> str:
-    """Ollama takes "Llama3" and "library/llama3" for what it lists as "llama3:latest"."""
-    return model.lower().removeprefix("registry.ollama.ai/").removeprefix("library/").removesuffix(":latest")
+    """Ollama takes "Llama3" and "library/llama3" for what it lists as "llama3:latest". A name that still
+    has an owner ("mistralai/Mistral-7B", every NVIDIA name) is left alone: others compare it exactly."""
+    name = re.sub(r"^(registry\.ollama\.ai/)?(library/)?", "", model, flags=re.I)
+    return name if "/" in name else name.lower().removesuffix(":latest")
 
 
 def _lists(ids: set, model: str) -> bool:
@@ -339,7 +341,7 @@ def _fix(provider: LLMProvider, names: list[str], ids: set) -> str:
     if provider.billing_label == OLLAMA:  # only means "not NVIDIA": it can be another local server
         return f"run `ollama pull {provider.model}` if that is Ollama. Otherwise {other}"
     shipped = Settings.model_fields["nvidia_enrichment_model"].default
-    if _lists(ids, shipped):
+    if shipped in ids:
         return f"set {lines} in .env to {shipped}, then {_restart()}."
     if provider.model == shipped and names[0].startswith("NVIDIA_"):
         return f"update the app. If that does not help, {other}"

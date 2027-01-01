@@ -52,6 +52,7 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | K-13 | 3 | Joined emoji and flags are left out of the drawings, and a very large empty zip is slow to refuse | `make_lesson.py`, `packages.py` | run | |
 | K-15 | 3 | The answer-key AI check is written twice: `from_cut.py` and `make_lesson.py` build the same verdict through different code | `engine/learning/` | read | One path; `packages.ai_check_report()` already shares the envelope |
 | K-14 | 3 | The stop-lesson lock is tested for its order only. The race itself was checked by hand on PostgreSQL | `tests/test_learning_more.py` | – | A PostgreSQL job on GitHub |
+| K-16 | 3 | Making a lesson from a reel: an AI answer without `choices`, or an address in `.env` that is not a web address, still ends in a bare error page | `llm.py` (`complete`), `api/routers/learning.py` | run | Turn an unusable answer into a ValueError; catch `httpx.InvalidURL` |
 
 Ideas, not defects: a weekly report for the parent, a starting level, harder questions, and things done with the hands as evidence.
 Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-build-spec.md): a teacher for anyone else's child

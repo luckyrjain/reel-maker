@@ -122,6 +122,16 @@ def test_other_ways_to_write_an_ollama_model_are_no_alarm(config, name):
     assert llm.missing_models() == []
 
 
+def test_names_are_compared_exactly_where_it_is_not_ollama(config):
+    config(llm_model="mistralai/mistral-7b", llm_enrichment_model="mistralai/mistral-7b")
+    _refresh({LOCAL: ["mistralai/Mistral-7B"]})
+    assert llm.missing_models(), "another local server answers 404 to this spelling"
+    llm._missing.clear()
+    config(**HOSTED, nvidia_generation_model=SHIPPED.upper(), nvidia_enrichment_model=SHIPPED.upper())
+    _refresh({NIM: [SHIPPED]})
+    assert llm.missing_models()
+
+
 def test_another_tag_is_another_model(config):
     _refresh({LOCAL: ["qwen3:8b", "qwen3:latest"]})
     assert llm.missing_models()
@@ -203,7 +213,12 @@ def test_the_check_runs_again_while_the_app_runs_and_survives_an_error(monkeypat
 def test_a_slow_ai_service_holds_up_neither_startup_nor_shutdown(monkeypatch):
     asked, answer = threading.Event(), threading.Event()
 
+    class NotOnItsOwnThread(BaseException):
+        """Not an Exception: the watch logs those and goes on, so the test would hang instead of failing."""
+
     def slow():
+        if threading.current_thread().name != "model-watch":
+            raise NotOnItsOwnThread
         asked.set()
         answer.wait(30)
         return []
