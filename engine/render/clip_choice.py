@@ -105,8 +105,9 @@ def scenes(db, cut) -> list[dict]:
 
 
 def video_is_current(cut) -> bool:
-    return bool(cut.video_path) and (
-        cut.rendered_guide_fingerprint == render_output.compute_guide_fingerprint(cut.guide))
+    """Also True for a video from before the stamp existed: nothing is known against it (as when publishing)."""
+    return bool(cut.video_path) and cut.rendered_guide_fingerprint in (
+        None, render_output.compute_guide_fingerprint(cut.guide))
 
 
 def _save(cut, position: int, use: list[dict], no: list[str], complete: bool) -> None:
@@ -128,7 +129,8 @@ def _elsewhere(db, cut, position: int) -> set[str]:
 
 def _locked(db, cut_id: int, position: int, text: str):
     """The cut, locked and read again after the search, or ChoiceError if it has changed meanwhile."""
-    cut = db.get(models.Cut, cut_id, with_for_update=True)
+    # populate_existing: on PostgreSQL this waits for the lock, and what was loaded before is old by then
+    cut = db.get(models.Cut, cut_id, with_for_update=True, populate_existing=True)
     beats = cut.guide.get("beats", []) if cut and cut.guide else []
     if (cut is None or cut.status.value not in EDITABLE or cut.platform_post_id
             or position >= len(beats) or _text(beats[position]) != text):

@@ -559,11 +559,11 @@ def test_the_cut_is_locked_before_it_is_changed(client, pexels):  # noqa: F811
     real = Session.get
 
     def get(self, model, key, **kwargs):
-        locks.append(kwargs.get("with_for_update"))
+        locks.append((kwargs.get("with_for_update"), kwargs.get("populate_existing")))
         return real(self, model, key, **kwargs)
     with patch.object(Session, "get", get):
         _change(client, cut, 0)
-    assert True in locks
+    assert (True, True) in locks                                    # without the second, PostgreSQL gives the old row
 
 
 def test_a_turned_down_clip_does_not_come_back_when_the_new_one_fails(client, tmp_path):  # noqa: F811
@@ -617,3 +617,37 @@ def test_a_scene_nobody_touched_keeps_its_clip_when_another_scene_takes_the_same
     db, cut = _cut(client, [_beat(0, "a river")])
     _resolve(db, cut, _Source(tmp_path, hits=[1]), None, shots=1)
     assert _resolve(db, cut, _Source(tmp_path, hits=[2]), None, shots=1, avoid={"1"}) == ["1"]
+
+
+class _NoSearch:
+    def search(self, name):
+        raise AssertionError("nothing failed, so nothing is looked up")
+
+
+def test_changing_a_later_clip_looks_nothing_up_and_pays_for_nothing(client, tmp_path):  # noqa: F811
+    db, cut = _cut(client, [_beat(0, "a river", 10.0)])
+    _resolve(db, cut, _Source(tmp_path), _chosen("1", "2", "3"))
+    source = _Source(tmp_path)
+    source._ask = lambda *a: _NoSearch().search("x")
+    with patch.object(AS, "person_names", return_value=["A River"]):
+        assert _resolve(db, cut, source, _chosen("1", "4", "3"), avoid={"2"}, wiki=_NoSearch()) == ["1", "4", "3"]
+    assert set(source.fetched) <= {"1", "4", "3"}
+
+
+def test_a_scene_made_shorter_keeps_the_chosen_first_clip(client, tmp_path):  # noqa: F811
+    db, cut = _cut(client, [_beat(0, "a river", 8.0)])
+    _resolve(db, cut, _Source(tmp_path), _chosen("3", "1"), shots=2)
+    assert _resolve(db, cut, _Source(tmp_path, hits=[7]), _chosen("3", "9"), shots=1, avoid={"1"}) == ["3"]
+
+
+def test_a_generated_clip_is_not_topped_up(client, pexels):  # noqa: F811
+    db, cut = _cut(client, [_beat(0, "a river", 10.0)], "failed")
+    _pin(db, cut, 0, ["made"], "a river", source="huggingface_video")
+    _show(client, cut)
+    assert pexels.asked == []
+
+
+def test_a_video_from_before_the_stamp_is_not_called_old(client, pexels):  # noqa: F811
+    _, cut = _cut(client, [_beat(0, "a river")], "in_review", video_path="/v.mp4")
+    assert "does not have your latest changes" not in _show(client, cut).text
+    assert pexels.asked == []

@@ -1,4 +1,4 @@
-{# Expects cut, scene, and optionally none_left, more (still loading: this is replaced soon, so no buttons). Replaces itself.
+{# Expects cut, scene, and optionally none_left, changed, more (still loading: this is replaced soon, so no buttons). Replaces itself.
    The buttons have ids so that htmx gives the focus back; a disabled one would lose it. #}
 {% macro footage(label) %}
 <button type="button" class="btn-save" id="footage-{{ cut.id }}-{{ scene.position }}"
@@ -49,3 +49,4 @@
   {{ footage("Start again") }}
   {% endif %}
 </div>
+{% if changed %}<p id="clips-status-{{ cut.id }}" hx-swap-oob="innerHTML">Scene {{ scene.position + 1 }} has another clip.</p>{% endif %}

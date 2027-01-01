@@ -948,8 +948,8 @@ def pin_is_current(resolved_from: "str | None", visual_direction: str) -> bool:
     return resolved_from == plain or (resolved_from or "")[:15] == f"{plain[:14]}x"
 
 
-def _pin_chosen(db, cut, beat_index, visual_direction, sourcer, chosen, count) -> None:
-    """Make the clips a person chose this beat's first pins. If none can be had, the pins stay as they are."""
+def _pin_chosen(db, cut, beat_index, visual_direction, sourcer, chosen, count, avoid) -> bool:
+    """Make the clips a person chose this beat's first pins. False if none can be had: the pins stay as they are."""
     rows = (
         db.query(models.Asset.source, models.Asset.source_ref, models.CutAsset.resolved_from)
         .join(models.CutAsset, models.CutAsset.asset_id == models.Asset.id)
@@ -960,11 +960,12 @@ def _pin_chosen(db, cut, beat_index, visual_direction, sourcer, chosen, count) -
     db.commit()   # no open transaction across the downloads that follow
     wanted = [("pexels", clip["id"]) for clip in chosen[:count]]
     if ([(source, ref) for source, ref, _ in rows][:len(wanted)] == wanted
-            and all(pin_is_current(stamp, visual_direction) for _, _, stamp in rows)):
-        return
+            and all(pin_is_current(stamp, visual_direction) for _, _, stamp in rows)
+            and not any(source == "pexels" and ref in avoid for source, ref, _ in rows)):
+        return True
     clips = sourcer.fetch_chosen(chosen, count)
     if not clips:
-        return
+        return False
     assets = [_cache_asset(db, clip, "footage")[0] for clip in clips]
     db.query(models.CutAsset).filter(
         models.CutAsset.cut_id == cut.id, models.CutAsset.beat_index == beat_index).delete()
@@ -972,6 +973,7 @@ def _pin_chosen(db, cut, beat_index, visual_direction, sourcer, chosen, count) -
         db.add(models.CutAsset(cut_id=cut.id, asset_id=asset.id, role="footage", beat_index=beat_index,
                                order_in_beat=order, resolved_from=_fp(visual_direction)))
     db.commit()
+    return True
 
 
 def _clips_of_other_beats(db, cut: "models.Cut", beat_index: int) -> set[str]:
@@ -1049,9 +1051,11 @@ def resolve_or_reuse(
     plain = _fp(visual_direction)
     fingerprint = plain if shots in (None, 1) else f"{plain[:14]}x{shots}"
 
+    chosen_in_place = True
     if chosen:
         wanted = shots or 1
-        _pin_chosen(db, cut, beat_index, visual_direction, sourcer, chosen[:wanted], 1 if first_only else wanted)
+        chosen_in_place = _pin_chosen(
+            db, cut, beat_index, visual_direction, sourcer, chosen[:wanted], 1 if first_only else wanted, avoid)
 
     pinned = (
         db.query(models.CutAsset)
@@ -1065,7 +1069,7 @@ def resolve_or_reuse(
     db.commit()   # end the read transaction before any network call below
 
     # None of the chosen clips came, and what is left from the last render was turned down.
-    turned_down = bool(chosen) and any(
+    turned_down = not chosen_in_place and any(
         asset.source == "pexels" and asset.source_ref in avoid
         for asset in (db.get(models.Asset, pin.asset_id) for pin in pinned) if asset)
     db.commit()

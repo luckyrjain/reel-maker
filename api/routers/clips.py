@@ -57,4 +57,4 @@ def change_clip(cut_id: int, position: int, request: Request, clip: str = Form("
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     cut = _editable_cut(db, cut_id, position)
     return templates.TemplateResponse(request, "fragments/clip_scene.html", {
-        "cut": cut, "scene": clip_choice.scenes(db, cut)[position], "none_left": none_left})
+        "cut": cut, "scene": clip_choice.scenes(db, cut)[position], "none_left": none_left, "changed": not none_left})
