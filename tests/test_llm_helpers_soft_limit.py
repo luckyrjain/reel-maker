@@ -43,7 +43,7 @@ def _guide():
 
 _HELPERS = {
     "_enrich_batch": (lambda llm: _enrich_batch([_stub()], "ctx", llm, "football"), {}),
-    "_make_conflict_stub": (lambda llm: _make_conflict_stub("ctx", llm, index=0), None),
+    "_make_conflict_stub": (lambda llm: _make_conflict_stub("ctx", llm, index=0, niche="football"), None),
     "judge": (lambda llm: judge("ctx", _guide(), llm).score, 50),
     "generate_hook_variants": (lambda llm: generate_hook_variants("A hook line", "ctx", "football", llm), []),
     "llm_enrich": (lambda llm: llm_enrich("ctx", "football", llm), None),

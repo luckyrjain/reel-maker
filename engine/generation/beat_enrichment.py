@@ -12,7 +12,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 
 from engine.generation.evaluator import _INSIGHT_TACTICAL_UNIVERSAL
 from engine.generation.llm import unwrap_json_list
-from engine.generation.niche import clean_niche, is_football_niche
+from engine.generation.niche import about_niche, clean_niche, is_football_niche
 from engine.generation.script_parser import BeatStub, calc_duration, derive_on_screen
 
 
@@ -69,6 +69,15 @@ def _enrich_batch(batch: list[BeatStub], context: str, llm, niche: str | None) -
         "GOOD: 'Buffett's long-term-holding discipline lets him avoid panic-selling "
         "during downturns, compounding returns others give up early.'"
     )
+    fence = (
+        "IMPORTANT: Only reference players, events, and facts already present in "
+        "each beat. Do not introduce matches, tournaments, scorelines, or players "
+        "not mentioned in the beat text.\n\n"
+    ) if is_football else (
+        "IMPORTANT: Only reference people, events, and facts already present in "
+        "each beat. Do not introduce events, numbers, or people "
+        "not mentioned in the beat text.\n\n"
+    )
     messages = [
         {"role": "system", "content": system_content},
         {"role": "user", "content": (
@@ -76,9 +85,7 @@ def _enrich_batch(batch: list[BeatStub], context: str, llm, niche: str | None) -
             "For each beat write ONE sentence: what this person's expertise or action "
             "ENABLES, not how they feel. Use specific mechanisms.\n\n"
             f"{example}\n\n"
-            "IMPORTANT: Only reference players, events, and facts already present in "
-            "each beat. Do not introduce matches, tournaments, scorelines, or players "
-            "not mentioned in the beat text.\n\n"
+            f"{fence}"
             f"Beats:\n[\n{beat_lines}\n]\n\n"
             'Return: [{"index": 0, "tactical_sentence": "..."}, ...]'
         )},
@@ -122,20 +129,26 @@ def _has_conflict_beat(stubs: list[BeatStub]) -> bool:
     return any(_CONFLICT_RE.search(s.vo_script) for s in stubs if s.beat_type == "body")
 
 
-def _make_conflict_stub(context: str, llm, index: int) -> tuple[BeatStub, str] | None:
+def _make_conflict_stub(context: str, llm, index: int, niche: str | None) -> tuple[BeatStub, str] | None:
+    if is_football_niche(niche):
+        video, subject, people, person = "a sports video", "for this squad", "players", "player"
+        others = "matches, tournaments, scorelines, or players"
+    else:
+        video, subject, people, person = f"a video{about_niche(niche)}", "in this topic", "people", "person"
+        others = "events, numbers, or people"
     messages = [
         {"role": "system", "content":
-            "You are writing voiceover for a sports video. "
+            f"You are writing voiceover for {video}. "
             "Return ONLY valid JSON with keys 'vo_script' and 'visual_direction'."},
         {"role": "user", "content": (
             f"CONTEXT:\n{context[:1200]}\n\n"
             "Write 2-3 sentences of voiceover identifying ONE genuine weakness, risk, or "
-            "challenge for this squad. Be specific and factual. Conversational, not academic.\n\n"
-            "IMPORTANT: Only reference players, events, and challenges present in the CONTEXT "
-            "above. Do not introduce matches, tournaments, scorelines, or players not mentioned "
+            f"challenge {subject}. Be specific and factual. Conversational, not academic.\n\n"
+            f"IMPORTANT: Only reference {people}, events, and challenges present in the CONTEXT "
+            f"above. Do not introduce {others} not mentioned "
             "in the context.\n\n"
             "Also write a visual_direction (max 12 words) that an editor can use to source footage. "
-            "Start with a player's full name if one is relevant.\n\n"
+            f"Start with a {person}'s full name if one is relevant.\n\n"
             '{"vo_script": "...", "visual_direction": "..."}'
         )},
     ]

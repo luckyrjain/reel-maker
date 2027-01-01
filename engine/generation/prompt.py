@@ -1,5 +1,6 @@
 import logging
 
+from engine.generation.niche import is_football_niche
 
 _log = logging.getLogger(__name__)
 
@@ -12,33 +13,115 @@ Rules:
 - SCRIPT VERBATIM: If the topic contains explicit voiceover lines, quoted speech, or a structured \
 script, copy those lines VERBATIM into the vo_script fields. Do NOT paraphrase, summarise, or \
 merge them. Every line of the provided script must appear in some beat's vo_script.
-- SECTIONS → BEATS: If the topic has labelled sections (e.g. GOALKEEPER, DEFENSE, HOOK), \
+- SECTIONS → BEATS: If the topic has labelled sections (e.g. {sections}), \
 create a SEPARATE beat for each section. Do not merge two sections into one beat.
-- NO LABEL PREFIXES IN VO: Do NOT include section headers or player name labels inside vo_script. \
-Write ONLY the spoken words. Wrong: "MIDFIELD: The engine." Right: "The engine."
+- NO LABEL PREFIXES IN VO: Do NOT include section headers or {person} name labels inside vo_script. \
+Write ONLY the spoken words. {label_example}
 - FILL EACH BEAT: Every beat must have enough vo_script to fill its duration_s at ~3 words/sec. \
 A 2.5s beat needs ~7 words. An 8s beat needs ~24 words. A 10s beat needs ~30 words. \
 Under-filling creates dead air; over-filling causes audio cut-off.
 - HOOK: The first beat must open with a direct question OR direct address to the viewer \
 (e.g. "Imagine...", "You've never seen...", "Here's why..."). Max 12 words for the first sentence. \
-Include a conflict trigger or clear stakes (legacy, history, final, glory, collapse).
+Include a conflict trigger or clear stakes ({stakes}).
 - OPEN LOOPS: At least 2 body beats must use tension phrases that pull the viewer forward: \
 "but here's what nobody talks about", "the real question is", "here's why", "but there's a problem", \
 "what most people miss", "this is why".
 - INSIGHT: Each body beat must EXPLAIN, not just state. Use causal language: "because", \
 "which means", "allows", "enables", "forces", "this is why". \
-BAD: "Martínez saved two penalties." \
-GOOD: "Martínez saved two penalties because he studies shooter body language — \
-he knew which way they'd go before they kicked."
-- THROUGHLINE: The CTA must reference the central tension or player from the hook. \
-If hook asks "Was this the greatest final?" CTA must circle back: \
-"So — greatest final ever? Drop your verdict below."
+{insight_example}
+- THROUGHLINE: The CTA must reference the central tension or {person} from the hook. \
+{callback_example}
 - ON SCREEN TEXT: on_screen_text must be SHORT punchy phrases taken from the beat's vo_script \
-(max 5 words each). Never put section labels (GOALKEEPER, DEFENSE, ENDING) as on_screen_text.
-- PLAYER IMAGES: When a beat covers a specific player or person, start the visual_direction \
-with their FULL NAME (e.g. "Emiliano Martinez saving a penalty kick" not "goalkeeper making save"). \
+(max 5 words each). Never put section labels ({labels}) as on_screen_text.
+- {images}: When a beat covers a specific {someone}, start the visual_direction \
+with their FULL NAME (e.g. {name_example}). \
 This is required to source their photo.\
 """
+
+# The examples for football, and for everything else: a model copies the subject of its examples.
+_FOOTBALL = {
+    "sections": "GOALKEEPER, DEFENSE, HOOK",
+    "person": "player",
+    "someone": "player or person",
+    "images": "PLAYER IMAGES",
+    "label_example": 'Wrong: "MIDFIELD: The engine." Right: "The engine."',
+    "stakes": "legacy, history, final, glory, collapse",
+    "insight_example": (
+        'BAD: "Martínez saved two penalties." '
+        'GOOD: "Martínez saved two penalties because he studies shooter body language — '
+        "he knew which way they'd go before they kicked.\""),
+    "callback_example": (
+        'If hook asks "Was this the greatest final?" CTA must circle back: '
+        '"So — greatest final ever? Drop your verdict below."'),
+    "labels": "GOALKEEPER, DEFENSE, ENDING",
+    "name_example": '"Emiliano Martinez saving a penalty kick" not "goalkeeper making save"',
+    "field_name_example": "'Lionel Messi dribbling past defenders' — not 'footballer dribbling'",
+    "hint": "PLAYER",
+    "vague": '"playing football", "action shot", or "highlights"',
+    "named": "Player beats: ALWAYS start with the player's FULL NAME, then describe the specific action from the VO.",
+    "unnamed": "Non-player beats",
+    "shown": "players",
+    "visual_examples": """\
+  VO: "Emiliano Martinez breaks hearts. Ask France."
+  BAD:  "Emiliano Martinez playing football, close-up action shot"
+  GOOD: "Emiliano Martinez penalty shootout save France World Cup"
+
+  VO: "Romero defends like every ball is a matter of national pride."
+  BAD:  "Cristian Romero close-up action shot"
+  GOOD: "Cristian Romero aggressive tackle last-ditch defensive clearance"
+
+  VO: "Messi's passing vision unlocks defenses no one else can reach."
+  BAD:  "Lionel Messi playing football highlights"
+  GOOD: "Lionel Messi through-ball key pass threading defense"
+
+  VO: "Argentina are a footballing empire. Subscribe for more."
+  BAD:  "Argentina football footage"
+  GOOD: "Argentina squad celebrating trophy lift stadium\"""",
+}
+_ANY_TOPIC = {
+    "sections": "THE PROBLEM, STEP ONE, HOOK",
+    "person": "person",
+    "someone": "person",
+    "images": "PEOPLE",
+    "label_example": 'Wrong: "STEP ONE: Write it down." Right: "Write it down."',
+    "stakes": "money, time, health, a secret, a mistake, a deadline",
+    "insight_example": (
+        'BAD: "Bees dance in the hive." '
+        'GOOD: "Bees dance in the hive because the angle points to the flowers — '
+        'the others know which way to fly before they leave."'),
+    "callback_example": (
+        'If hook asks "Is your phone listening to you?" CTA must circle back: '
+        '"So — is it listening? Tell me what you think below."'),
+    "labels": "THE PROBLEM, STEP ONE, ENDING",
+    "name_example": '"Marie Curie in her laboratory" not "scientist working"',
+    "field_name_example": "'Marie Curie in her laboratory' — not 'scientist working'",
+    "hint": "PERSON",
+    "vague": '"nice view", "stock footage", or "highlights"',
+    "named": "Beats about a named person: ALWAYS start with their FULL NAME, then describe the specific action from the VO.",
+    "unnamed": "Other beats",
+    "shown": "people, things",
+    "visual_examples": """\
+  VO: "Marie Curie carried glowing tubes in her pocket."
+  BAD:  "scientist working, close-up shot"
+  GOOD: "Marie Curie laboratory holding glowing glass tube"
+
+  VO: "Bees dance to tell each other where the flowers are."
+  BAD:  "bees in nature"
+  GOOD: "honeybee dancing on honeycomb macro close-up"
+
+  VO: "Your savings lose a little value every single year."
+  BAD:  "money footage"
+  GOOD: "hand dropping coins into half-empty glass jar"
+
+  VO: "One small habit a day. Follow for the next one."
+  BAD:  "subscribe video"
+  GOOD: "person ticking box in paper notebook morning light\"""",
+}
+
+
+def _words(niche: str | None) -> dict[str, str]:
+    return _FOOTBALL if is_football_niche(niche) else _ANY_TOPIC
+
 
 # Minimal concrete example the model can follow directly.
 _EXAMPLE = """\
@@ -141,6 +224,7 @@ def build_messages(
     target_lengths: dict[str, float],
     prior_feedback: list[str] | None = None,
 ) -> list[dict]:
+    words = _words(niche)
     platform_lines = "\n".join(
         f"  - {p}: {target_lengths.get(p, 45.0)}s target" for p in platforms
     )
@@ -159,7 +243,7 @@ def build_messages(
         f"Beat count: use AT LEAST {min_beats} beats — enough to fill the full target_length_s",
         "Beat.duration_s: beat durations must sum to ~target_length_s; spread content across all beats",
         "Beat.vo_script: write ~3 words per second of duration_s — a 2.5s beat → ~7 words, 8s beat → ~24 words, 10s beat → ~30 words. Under-filling creates dead air; over-filling causes audio cut-off.",
-        "Beat.visual_direction: if the beat is about a specific person, start with their FULL NAME (e.g. 'Lionel Messi dribbling past defenders' — not 'footballer dribbling')",
+        f"Beat.visual_direction: if the beat is about a specific person, start with their FULL NAME (e.g. {words['field_name_example']})",
         "Beat.on_screen_text: 1–3 items, max 5 words each",
         "Beat.transition: 'cut', 'fade', or 'slide'",
         "PlatformGuide.hashtags: exactly 15 tags, no # prefix",
@@ -193,7 +277,7 @@ Example output structure (replace ALL content with content about the topic above
 Now output the guide for "{ctx}":"""
 
     msgs = [
-        {"role": "system", "content": _SYSTEM},
+        {"role": "system", "content": _SYSTEM.format(**words)},
         {"role": "user", "content": user_msg},
     ]
     if prior_feedback:
@@ -214,10 +298,11 @@ def build_visuals_messages(beats: list[dict], niche: str) -> list[dict]:
     We already know the vo_script for every beat — just ask the LLM for
     visual_direction (and optionally music_cue).
     """
+    words = _words(niche)
     lines = []
     for b in beats:
         player = b.get("player", "")
-        player_hint = f"  PLAYER: {player}\n" if player else ""
+        player_hint = f"  {words['hint']}: {player}\n" if player else ""
         lines.append(
             f"BEAT {b['index']} ({b['beat_type']}, {b['duration_s']}s)\n"
             f"{player_hint}"
@@ -232,27 +317,13 @@ For each beat, write a specific visual_direction that an editor can use to find 
 NICHE: {niche or "general"}
 
 Rules:
-- Player beats: ALWAYS start with the player's FULL NAME, then describe the specific action from the VO.
-- Non-player beats: describe the exact shot type and atmosphere.
+- {words['named']}
+- {words['unnamed']}: describe the exact shot type and atmosphere.
 - Extract the action or moment from the VO — do NOT write generic descriptions.
-- Max 12 words. No vague phrases like "playing football", "action shot", or "highlights".
+- Max 12 words. No vague phrases like {words['vague']}.
 
 Examples of BAD vs GOOD:
-  VO: "Emiliano Martinez breaks hearts. Ask France."
-  BAD:  "Emiliano Martinez playing football, close-up action shot"
-  GOOD: "Emiliano Martinez penalty shootout save France World Cup"
-
-  VO: "Romero defends like every ball is a matter of national pride."
-  BAD:  "Cristian Romero close-up action shot"
-  GOOD: "Cristian Romero aggressive tackle last-ditch defensive clearance"
-
-  VO: "Messi's passing vision unlocks defenses no one else can reach."
-  BAD:  "Lionel Messi playing football highlights"
-  GOOD: "Lionel Messi through-ball key pass threading defense"
-
-  VO: "Argentina are a footballing empire. Subscribe for more."
-  BAD:  "Argentina football footage"
-  GOOD: "Argentina squad celebrating trophy lift stadium"
+{words['visual_examples']}
 
 Beats:
 {beat_list}
@@ -263,8 +334,8 @@ Return a JSON array only — one object per beat:
     system = (
         "You are a video director assigning specific footage search queries. "
         "Output ONLY a JSON array. No markdown, no commentary. "
-        "For each beat, derive visual_direction ONLY from the specific players, "
-        "actions, and events named in that beat's VO. Do not use the global context "
+        "For each beat, derive visual_direction ONLY from the specific "
+        f"{words['shown']}, actions, and events named in that beat's VO. Do not use the global context "
         "or topic to infer additional visual content beyond what the VO explicitly mentions."
     )
     return [

@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 
 from engine.generation.guide_schema import MasterGuide
 from engine.generation.llm import LLMProvider
+from engine.generation.niche import about_niche, is_football_niche
 
 
 class _JudgeResult(BaseModel):
@@ -44,7 +45,7 @@ class _JudgeResult(BaseModel):
 
 
 _SYSTEM = """\
-You are a quality judge for short-form sports video scripts.
+You are a quality judge for short-form {video}.
 Score the GENERATED SCRIPT against the SOURCE CONTEXT on 5 dimensions (each 0-20).
 Return ONLY valid JSON — no markdown, no commentary.\
 """
@@ -62,22 +63,22 @@ Provide a one-line issue description only if the score is below 15 (set to null 
 Scoring guide:
 
 factual_accuracy (0-20)
-  Does every claim match the source? No invented stats, wrong positions, fabricated records.
+  Does every claim match the source? {invented}
   0 = multiple invented facts
   10 = mostly accurate, one or two unsupported claims
   20 = fully grounded — every fact traceable to the source
 
 expertise_depth (0-20)
   Would a knowledgeable analyst find this insightful?
-  0 = generic ("Messi is great")
-  10 = some depth, occasional tactical observation
-  20 = explains WHY, non-obvious tactical/positional insight throughout
+  0 = generic ("{generic}")
+  10 = some depth, occasional {observation}
+  20 = explains WHY, non-obvious {insight} throughout
 
 natural_speech (0-20)
   Does narration sound like a confident presenter or stiff Wikipedia text?
-  0 = formal ("demonstrates exceptional qualities in his role")
+  0 = formal ("{formal}")
   10 = mixed — some punchy lines, some academic phrasing
-  20 = fully conversational and punchy ("Messi makes football look unfair")
+  20 = fully conversational and punchy ("{punchy}")
 
 hallucination_risk (0-20)
   How grounded is the script in the provided source?
@@ -107,6 +108,25 @@ Return exactly this JSON:
 """
 
 
+# A judge that looks for tactics marks a good script about money or bees down for having none.
+_FOOTBALL = {
+    "invented": "No invented stats, wrong positions, fabricated records.",
+    "generic": "Messi is great",
+    "observation": "tactical observation",
+    "insight": "tactical/positional insight",
+    "formal": "demonstrates exceptional qualities in his role",
+    "punchy": "Messi makes football look unfair",
+}
+_ANY_TOPIC = {
+    "invented": "No invented numbers, names, dates or records.",
+    "generic": "Saving money is important",
+    "observation": "specific observation",
+    "insight": "insight",
+    "formal": "this approach demonstrates significant benefits",
+    "punchy": "Your bank loves that you never check this",
+}
+
+
 def _format_beats(guide: MasterGuide) -> str:
     lines = []
     for cut in guide.cuts:
@@ -121,11 +141,14 @@ def _format_beats(guide: MasterGuide) -> str:
 
 
 def build_judge_messages(context: str, guide: MasterGuide) -> list[dict]:
+    football = is_football_niche(guide.niche)
+    video = "sports video scripts" if football else f"video scripts{about_niche(guide.niche)}"
     return [
-        {"role": "system", "content": _SYSTEM},
+        {"role": "system", "content": _SYSTEM.format(video=video)},
         {"role": "user", "content": _USER_TEMPLATE.format(
             context=context[:1500],
             beats=_format_beats(guide),
+            **(_FOOTBALL if football else _ANY_TOPIC),
         )},
     ]
 

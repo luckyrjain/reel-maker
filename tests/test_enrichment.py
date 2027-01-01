@@ -263,7 +263,7 @@ def test_make_conflict_stub_prompt_has_topic_fence():
             captured.extend(messages)
             return '{"vo_script": "Test.", "visual_direction": "player running"}'
 
-    _make_conflict_stub("Argentina squad review context", CaptureLLM(), index=3)
+    _make_conflict_stub("Argentina squad review context", CaptureLLM(), index=3, niche="football")
 
     user_msg = next(m["content"] for m in captured if m["role"] == "user")
     assert "Do not introduce" in user_msg
