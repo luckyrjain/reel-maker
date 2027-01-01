@@ -1651,6 +1651,7 @@ def test_ph_g1_real_tree_non_vacuity():
             used_outside[path] = names
     assert used_outside == {
         OAUTH_PATH: ["QueryParams"],
+        "api/routers/learning.py": ["HTTPError"],  # to explain an error, never to send
         "engine/learning/make_lesson.py": ["HTTPError", "HTTPStatusError", "TimeoutException"],  # to explain an error, never to send
         "engine/learning/studio.py": ["HTTPStatusError", "ReadTimeout"],  # the same
         "worker/tasks/common.py": ["HTTPStatusError", "TransportError"],

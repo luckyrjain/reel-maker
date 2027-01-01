@@ -427,7 +427,7 @@ This is the SECOND time (`docs/product-gap-analysis-and-roadmap-2026-08.md` reco
 `qwen/qwen3-next-80b-a3b-instruct` going `410 Gone`, fixed by moving to the model that has now gone
 the same way). `validate_configured_models()` exists because of the first one and did its job — it
 warns at startup — but a warning in a log is not a failure, so nothing stopped a dead default from
-shipping. A judge score of exactly 50 with no dimensions is the symptom to check the model on.
+shipping. (Since January 2027 every page says so, checked every hour: `missing_models()`.) A judge score of exactly 50 with no dimensions is the symptom to check the model on.
 
 One honest limit remains. The sample is one guide (one niche, five beats) — enough to show the two
 populations are far apart, not enough to claim a distribution. And this measures the NVIDIA judge

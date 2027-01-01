@@ -8,6 +8,7 @@ import base64
 import re
 from datetime import date, timedelta
 
+import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy.exc import IntegrityError
@@ -108,6 +109,9 @@ def make_lesson_from_cut(cut_id: int, request: Request, db: Session = Depends(ge
         db.rollback()
         message = str(e) if isinstance(e, packages.PackageError) else "another import ran at the same time: retry"
         return _list_page(request, db, error=f"Nothing was imported. {message}", status_code=422)
+    except httpx.HTTPError as e:  # the AI service: down, refused, or without the model
+        db.rollback()
+        return _list_page(request, db, error=f"Nothing was imported. {make_lesson.explain(e)}", status_code=502)
     # A question whose key did not survive the check is worth saying straight away: it can still be
     # released, but only by a person who reads it, never on the AI check alone.
     return _list_page(request, db, message=f"Imported {added}. Already present: {present}.",

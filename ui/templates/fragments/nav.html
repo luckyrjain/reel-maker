@@ -8,3 +8,6 @@
     <a href="/api/learning/lessons">Learning</a>
     <a href="/api/credentials">Connected accounts</a>
 </nav>
+{% for problem in missing_models() %}
+<p class="notice notice--bad" role="status">{{ problem }}</p>
+{% endfor %}

@@ -193,3 +193,15 @@ def pytest_runtest_makereport(item, call):
             "this test draws a lesson, and the lesson fonts are not installed "
             "(set LEARNING_FONTS_DIR, or run it in the container)",
         )
+
+
+@pytest.fixture(autouse=True)
+def _no_missing_model_notice(request, monkeypatch):
+    """What one test found out about the configured models must not show on the pages of the next."""
+    import sys
+
+    from engine.generation import llm
+    monkeypatch.setattr(llm, "_missing", {})
+    # Its thread would ask for models while a test that starts the app has httpx patched.
+    if "api.main" in sys.modules and not request.node.get_closest_marker("real_model_watch"):
+        monkeypatch.setattr("api.main._watch_models", lambda stop: None)

@@ -10,6 +10,7 @@ learn about lessons — `tests/test_product_boundary.py` lists this file as reel
 from fastapi.templating import Jinja2Templates
 
 from api.display import safe_text
+from engine.generation.llm import missing_models
 
 # Database enum values are identifiers, not language: `in_review`, `guide_ready`, `music_only`. They
 # were the operator's main status signal on every page. The keys cover ReelStatus, CutStatus and
@@ -50,6 +51,7 @@ def _label(table: dict[str, str]):
 
 
 templates = Jinja2Templates(directory="ui/templates")
+templates.env.globals["missing_models"] = missing_models   # fragments/nav.html
 templates.env.filters["safe_text"] = safe_text   # free text read from the DB (niche, hooks, notes)
 templates.env.filters["status_label"] = _label(STATUS_LABELS)
 templates.env.filters["platform_label"] = _label(PLATFORM_LABELS)

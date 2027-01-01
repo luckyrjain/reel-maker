@@ -1,9 +1,17 @@
 """Tests for api/main.py's startup lifespan hook."""
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from api.main import app
+
+pytestmark = pytest.mark.real_model_watch
+
+
+@pytest.fixture(autouse=True)
+def _no_second_check(monkeypatch):
+    monkeypatch.setattr("api.main.refresh_missing_models", lambda: None)
 
 
 def test_startup_logs_a_warning_for_each_misconfigured_model(caplog):

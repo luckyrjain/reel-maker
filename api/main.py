@@ -1,4 +1,5 @@
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -10,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from api.auth import MIN_PASSWORD_LENGTH, OperatorAuthMiddleware, password_configured
 from api.routers import reels, jobs, cuts, clips, cut_media, credentials, insights, learning
-from engine.generation.llm import validate_configured_models
+from engine.generation.llm import missing_models, refresh_missing_models, validate_configured_models
 from engine.render.compositor import CURATED_TEXT_COLORS
 from engine.render.tts import CURATED_EDGE_VOICES
 from api.templating import templates
@@ -18,27 +19,39 @@ from api.templating import templates
 _log = logging.getLogger(__name__)
 
 
+MODEL_CHECK_EVERY_S = 60 * 60
+MODEL_RECHECK_S = 60  # while something is missing, so that the notice goes soon after it is put right
+
+
+def _watch_models(stop: threading.Event):
+    """A hosted model can be retired while the app runs, and nobody reads the log: what this finds is
+    shown on every page. On a thread of its own, so a slow AI service holds up neither startup nor shutdown."""
+    try:
+        for warning in validate_configured_models():
+            _log.warning("Startup model check: %s", warning)
+    except Exception:
+        _log.exception("Startup model check failed unexpectedly — continuing")
+    while not stop.is_set():
+        try:
+            refresh_missing_models()
+        except Exception:
+            _log.exception("Model check failed unexpectedly")
+        stop.wait(MODEL_RECHECK_S if missing_models() else MODEL_CHECK_EVERY_S)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if not password_configured():
         _log.error("APP_PASSWORD is unset or under %d characters — every request will be refused",
                    MIN_PASSWORD_LENGTH)
-    # Best-effort, synchronous, ~5s max — see validate_configured_models()'s docstring
-    # for why a local-Ollama warning here is routinely a false positive (this repo's own
-    # documented dev setup starts the API before `ollama serve`) but an NVIDIA NIM one
-    # isn't. Never blocks startup on a failure — this is visibility, not a hard gate;
-    # the app already has plenty of graceful-degradation precedent (asset_sourcer's
-    # fallback chain, SilentProvider) and a dead LLM endpoint shouldn't take down a
-    # server that's otherwise fine for browsing/reviewing existing reels.
-    try:
-        for warning in validate_configured_models():
-            _log.warning("Startup model check: %s", warning)
-    except Exception:
-        # validate_configured_models() is documented as never-raising, but this is
-        # a startup check — it must never be able to take the app down even if that
-        # promise is broken again in the future.
-        _log.exception("Startup model check failed unexpectedly — continuing startup")
+    # Never blocks startup on a failure — this is visibility, not a hard gate: a dead LLM endpoint
+    # shouldn't take down a server that's otherwise fine for browsing/reviewing existing reels.
+    stop = threading.Event()
+    watch = threading.Thread(target=_watch_models, args=(stop,), name="model-watch", daemon=True)
+    watch.start()
     yield
+    stop.set()
+    watch.join(timeout=1)
 
 
 app = FastAPI(title="Reel Maker", lifespan=lifespan)

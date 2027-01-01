@@ -844,6 +844,10 @@ push/PR, not just at deploy time.
 
 ### 7c. Startup LLM-model validation — done
 
+**Since January 2027** a model that its service no longer offers is also shown at the top of every page
+with the navigation, checked again every hour (`refresh_missing_models()`), because nobody reads the log.
+The checks run on a thread of their own. What follows describes the first version.
+
 `engine/generation/llm.py::validate_configured_models()` — called from
 `api/main.py`'s `lifespan` hook — pings both the main generation and
 enrichment/judge model endpoints' `{base_url}/models` (the

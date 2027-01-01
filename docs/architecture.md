@@ -108,7 +108,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 
 | File | Responsibility |
 |---|---|
-| `main.py` | FastAPI app factory; mounts static files, Jinja2 templates, all 7 routers; `lifespan` hook runs `validate_configured_models()` at startup (best-effort, never blocks); the `StarletteHTTPException`/`RequestValidationError` handlers that render `error.html` for a plain page navigation while leaving JSON to htmx and to `/api/jobs` |
+| `main.py` | FastAPI app factory; mounts static files, Jinja2 templates, all 7 routers; `lifespan` hook starts `_watch_models()`, a daemon thread that runs `validate_configured_models()` once and then checks for missing models every hour (every minute while one is missing), so a slow AI service never holds up startup; the `StarletteHTTPException`/`RequestValidationError` handlers that render `error.html` for a plain page navigation while leaving JSON to htmx and to `/api/jobs` |
 | `config.py` | `pydantic-settings` `Settings` — LLM/NVIDIA/HuggingFace/Pexels keys, `credentials_key`, OAuth client id/secret pairs, `public_base_url`, `music_library_dir`, `max_paid_llm_calls_per_reel`, `evaluator_axis_weight_multipliers` (dict, the first dict-typed setting) |
 | `crypto.py` | Fernet `seal()`/`open_()` + `Encrypted` SQLAlchemy TypeDecorator for encrypted columns (`Credential.token_blob`/`refresh_token_blob`, both `deferred()` so a stale key fails only where a token is read); fails loud on a removed key (Phase 8a) |
 | `display.py` | `safe_text()` — display-time cleaning of DB free text (controls, lone surrogates, bidi overrides; whitespace controls collapsed, outer whitespace trimmed); registered in `templating.py`, so it is available on every page rather than only the insights one; stored values are never rewritten (Phase 8b) |
@@ -159,7 +159,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | File | Responsibility |
 |---|---|
 | `guide_schema.py` | `Beat`, `PlatformGuide`, `MasterGuide` Pydantic models (`compute_guide_fingerprint()` moved to `engine/render/render_output.py` in Phase 8h) |
-| `llm.py` | `LLMProvider` + `OllamaProvider` (OpenAI-compatible, captures token usage, carries its `billing_label` "nvidia"/"ollama" and `model`); `get_llm_provider()`, `get_enrichment_provider()` (each sets the label from the branch that picks the endpoint), `is_nvidia_generation()` (reads that label); `unwrap_json_list()` — the one reader of "a JSON object wrapping a list"; `validate_configured_models()` — best-effort startup model-availability ping |
+| `llm.py` | `LLMProvider` + `OllamaProvider` (OpenAI-compatible, captures token usage, carries its `billing_label` "nvidia"/"ollama" and `model`); `get_llm_provider()`, `get_enrichment_provider()` (each sets the label from the branch that picks the endpoint), `is_nvidia_generation()` (reads that label); `unwrap_json_list()` — the one reader of "a JSON object wrapping a list"; `validate_configured_models()` — best-effort startup model-availability ping; `refresh_missing_models()`/`missing_models()` — the notice on every page when the service answers and no longer offers a configured model |
 | `metered_llm.py` | `metered_call()` — runs one LLM stage as `call(meter)` and writes its one `StageEvent`: provider and `model_name` from the provider, tokens summed over the calls that reported usage (a failed call's included), cost, `detail["calls"]`/`["failed_calls"]`, the stage's own detail keys and score; re-raises a soft time limit a helper swallowed (one a call or its usage accounting raised; a best-effort second line behind the helpers' own re-raise); `best_effort=True` skips the stage once the paid-call budget is spent. `budget_exhausted()`, `enforce_budget()` (the hard gate at generate entry and before each standard attempt). Every LLM stage goes through it (ten call sites, eight stage names); a provider whose billing label is anything but exactly "ollama" is billed as NVIDIA |
 | `pricing.py` | `llm_cost_usd()` — NVIDIA per-token cost from `Settings` rates (0 until configured) |
 | `estimate.py` | `estimate_generation()` — pre-generation call-count/time/cost estimate sourced from real `StageEvent` history |
@@ -233,14 +233,14 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-107 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6144 tests run by default / 6145 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6181 tests run by default / 6182 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
 | `test_platform_http.py` | 1361 | `test_module_seams.py` | 317 |
 | `test_learning_make.py` | 209 | `test_sourcer_download_guards.py` | 199 |
 | `test_sourcer_image_check.py` | 178 | `test_display.py` | 173 |
-| `test_learning_packages.py` | 151 | `test_job_lifecycle.py` | 133 |
+| `test_learning_packages.py` | 152 | `test_job_lifecycle.py` | 133 |
 | `test_sourcer_contracts.py` | 124 | `test_metered_llm.py` | 121 |
 | `test_sourcer_sniffing.py` | 110 | `test_names.py` | 109 |
 | `test_job_claim.py` | 100 | `test_learning_more.py` | 99 |
@@ -288,6 +288,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_guide_schema.py` | 7 | `test_asset_sourcer_names.py` | 7 |
 | `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 5 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
+| `test_missing_model.py` | 36 | | |
 | `test_llm_judge.py` | 9 | `test_config.py` | 2 |
 | `test_golden_reel.py` | 1 (deselected) | `test_shots.py` | 54 |
 | `test_clip_choice.py` | 55 | `test_licence_notice.py` | 20 |
