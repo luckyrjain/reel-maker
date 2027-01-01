@@ -1009,7 +1009,7 @@ def test_enrich_standard_path_guide_threads_the_guides_real_niche_through():
 def test_enrich_standard_path_guide_blank_niche_defaults_to_general_not_football():
     """prompt.py substitutes "general" for a blank niche, and the standard path is
     niche-generic — a blank guide.niche reaches enrichment as "general" (generic
-    vocabulary/prompt); only the structured path means football by a blank niche."""
+    vocabulary/prompt)."""
     from worker.tasks.generate import _enrich_standard_path_guide
 
     guide = MasterGuide(
@@ -1098,7 +1098,7 @@ def test_structured_path_threads_reel_niche_into_enrichment(
     ):
         with pytest.raises(_StopAfterEnrich):
             _generate_from_structured_script(
-                SimpleNamespace(id=1, niche=niche), [], MagicMock(), MagicMock(), {}, [stub, long_stub], "ctx",
+                SimpleNamespace(id=1, niche=niche, context="ctx"), [], MagicMock(), MagicMock(), {}, [stub, long_stub], "ctx",
             )
 
     assert ev.detail["shallow_beats"] == expected_shallow

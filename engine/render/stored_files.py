@@ -35,6 +35,17 @@ def _old_files(folder: Path, name: re.Pattern, before: float):
             continue
 
 
+def _only_here(db) -> set[str]:
+    """Clips that a person kept and that can't be downloaded again: stored without their link."""
+    return {
+        str(clip.get("id"))
+        for (guide,) in db.query(models.Cut.guide).filter(models.Cut.guide.isnot(None))
+        for beat in guide.get("beats") or []
+        for clip in (beat.get("clips") or {}).get("use") or []
+        if not clip.get("link")
+    }
+
+
 def remove_unused(db) -> tuple[int, int]:
     """(files removed, their bytes). Runs on the rendering queue, so never beside a render. Lessons are made on
     another queue and share the voice files."""
@@ -46,7 +57,11 @@ def remove_unused(db) -> tuple[int, int]:
     doomed = [(path, None) for path, _ in _old_files(root / "tts", _VOICE, before)]
     for folder in ("footage", "wiki"):
         doomed += _old_files(root / folder, _DOWNLOADED, before)
+    only_here = _only_here(db)
+    db.commit()
     for path, match in doomed:
+        if match and match[1].lower() == "pexels" and match[2] in only_here:
+            continue
         try:
             found = path.stat()
             if found.st_mtime >= before:

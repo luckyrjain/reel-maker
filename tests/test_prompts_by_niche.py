@@ -177,7 +177,7 @@ def test_the_text_of_the_reel_decides_when_no_niche_was_typed(text, expected):
     reel = _reel()
     reel.niche = None
     ctx = _generation_context(reel, MagicMock(), active_notes=[], llm=MagicMock())
-    ctx.effective_context = text
+    reel.context, ctx.effective_context = text, "Football, football: words that an AI model added."
     assert ctx.niche == expected
 
 

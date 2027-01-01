@@ -1100,10 +1100,13 @@ def resolve_or_reuse(
     # None of the chosen clips came, and what is left from the last render was turned down.
     assets = [asset for pin in pinned if (asset := db.get(models.Asset, pin.asset_id))]
     turned_down = bool(chosen) and any(asset.source == "pexels" and asset.source_ref in avoid for asset in assets)
-    removed = any(not asset.local_path for asset in assets)   # unused for long (stored_files.py): look again
+    current = bool(pinned) and all(pin_is_current(p.resolved_from, visual_direction) for p in pinned)
+    removed = current and any(not asset.local_path for asset in assets)   # unused for long (stored_files.py)
+    if removed and any(asset.local_path for asset in assets):
+        hf_video = hf = None    # look again, but pay for nothing: there is still a clip to show
     db.commit()
 
-    if pinned and not turned_down and not removed and all(pin_is_current(p.resolved_from, visual_direction) for p in pinned):
+    if current and not turned_down and not removed:
         # All pins are current — reuse without any API call
         results = []
         for pin in pinned:
@@ -1134,8 +1137,9 @@ def resolve_or_reuse(
         db, visual_direction, min_duration_s, sourcer, wiki, hf_video, hf, reel_id=cut.reel_id, **more,
     )
 
-    if turned_down and not any(asset for asset, _ in results):
-        # better than a black scene; a clip that was turned down only if there is no other
+    if (turned_down or removed) and not any(asset for asset, _ in results):
+        # Better than a black scene; a clip that was turned down only if there is no other. The pins stay,
+        # also without any file, so the next render tries again.
         kept = [asset for pin in pinned if (asset := db.get(models.Asset, pin.asset_id)) and asset.local_path]
         kept = [asset for asset in kept if asset.source_ref not in avoid] or kept
         db.commit()

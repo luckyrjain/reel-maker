@@ -85,6 +85,25 @@ def test_the_row_forgets_its_file_but_keeps_its_licence(db_session, store):
     assert used.local_path and other.local_path
 
 
+def test_the_row_is_saved_before_the_file_goes(db_session, store):
+    asset = _asset(db_session, "pexels", "1", _file(store / "footage/pexels_1.mp4", 91))
+    unlink = Path.unlink
+
+    def checked(path, **kw):
+        db_session.rollback()               # what the database would still know after a crash right here
+        assert asset.local_path is None
+        unlink(path, **kw)
+
+    with patch.object(Path, "unlink", checked):
+        assert stored_files.remove_unused(db_session)[0] == 1
+
+
+def test_a_row_that_points_to_another_file_keeps_it(db_session, store):
+    asset = _asset(db_session, "wikipedia", "1", _file(store / "wiki/wiki_1.png", 1))
+    _file(store / "wiki/wiki_1.jpg", 91)
+    assert stored_files.remove_unused(db_session)[0] == 1 and asset.local_path.endswith("wiki_1.png")
+
+
 def test_a_file_that_cannot_be_removed_does_not_stop_the_rest(db_session, store, caplog):
     first, second = _file(store / "footage/pexels_1.mp4", 91), _file(store / "footage/pexels_2.mp4", 91)
     unlink = Path.unlink
@@ -185,6 +204,49 @@ def test_the_clip_a_person_chose_comes_back_and_not_another(client, store):  # n
     got = resolve_or_reuse(db, cut, 0, "a river", 4.0, source, shots=1, chosen=chosen)
     assert [(a.source_ref, p.exists()) for a, p in got] == [("7", True)]
     assert source.fetched == [["7"]] and not source.searched
+
+
+def test_a_kept_clip_that_has_no_link_is_never_removed(client, store):  # noqa: F811
+    """Pexels no longer lists it: nothing could bring it back."""
+    db, cut = _cut(client, [_beat(0, "a river")], status="in_review")
+    cut.guide = {**cut.guide, "beats": [{**cut.guide["beats"][0], "clips": {"for": "any", "no": [], "use": [
+        {"id": "777", "duration": 9.0, "link": ""}, {"id": "8", "duration": 9.0, "link": "https://videos.pexels.com/8.mp4"}]}}]}
+    db.commit()
+    kept, other = _file(store / "footage/pexels_777.mp4", 999), _file(store / "footage/pexels_8.mp4", 999)
+    assert stored_files.remove_unused(db)[0] == 1 and kept.exists() and not other.exists()
+
+
+class _Paid:
+    api_key = "k"
+    last_call_was_generated = True
+
+    def generate(self, prompt):
+        raise AssertionError("paid for a picture")
+
+
+def test_a_clip_that_is_left_is_shown_when_the_search_finds_nothing(client, store):  # noqa: F811
+    db, cut = _rendered_long_ago(client, store, [_beat(0, "a river")], ["50", "51"])
+    left = _file(store / "footage/pexels_50.mp4", 1)
+    db.query(models.Asset).filter_by(source_ref="50").one().local_path = str(left)
+    db.commit()
+    got = resolve_or_reuse(db, cut, 0, "a river", 4.0, _Source(store / "footage", hits=()), shots=2,
+                           hf_video=_Paid(), hf=_Paid())
+    assert [(a.source_ref, p) for a, p in got] == [("50", left)]
+    assert db.query(models.CutAsset).count() == 2
+
+
+def test_a_black_scene_gets_its_clips_at_the_next_render(client, store):  # noqa: F811
+    db, cut = _rendered_long_ago(client, store, [_beat(0, "a river")], ["50"])
+    assert resolve_or_reuse(db, cut, 0, "a river", 4.0, _Source(store / "footage", hits=()), shots=1) == [(None, None)]
+    assert db.query(models.CutAsset).count() == 1
+    got = resolve_or_reuse(db, cut, 0, "a river", 4.0, _Source(store / "footage"), shots=1)
+    assert [a.source_ref for a, _ in got] == ["50"]
+
+
+def test_a_removed_clip_of_another_text_is_not_kept(client, store):  # noqa: F811
+    db, cut = _rendered_long_ago(client, store, [_beat(0, "a river")], ["50"])
+    resolve_or_reuse(db, cut, 0, "a hill", 4.0, _Source(store / "footage", hits=()), shots=1)
+    assert db.query(models.CutAsset).count() == 0
 
 
 def test_nothing_to_fall_back_on_is_no_crash(client, store):  # noqa: F811

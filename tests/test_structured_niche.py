@@ -1,5 +1,5 @@
 """What the niche means on the structured-script path: with a blank one the text decides, and the
-fallbacks used when the LLM gives nothing are football only for a football (or blank) niche."""
+fallbacks used when the LLM gives nothing are football only for a football niche."""
 import json
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
@@ -56,7 +56,7 @@ class _UsefulLLM(_UselessLLM):
 
 def _run(niche, llm=None, text="A script"):
     reel = MagicMock()
-    reel.id, reel.niche = 1, niche
+    reel.id, reel.niche, reel.context = 1, niche, text
     cut = MagicMock()
     cut.platform.value, cut.target_length_s = "youtube_shorts", 30.0
     llm = llm or _UselessLLM()
@@ -150,6 +150,14 @@ def test_a_blank_niche_with_any_other_text_is_general_everywhere(niche):
     ("", "The Premier League and the Champions League", "football"), ("", "A centre-back and a full back", "football"),
     ("", "He saved like a goalkeeper: every rupee.", "general"),           # once is a figure of speech
     ("", "World Cup cricket: the striker hits a six. World Cup!", "general"),
+    ("", "GOALKEEPER\nMartinez\n\nDEFENSE\nRomero\n\nATTACK\nAlvarez", "football"),
+    ("", "Argentina World Cup 2022 squad review: Messi, Di Maria.", "football"),
+    ("", "Manchester United lost. The winger was offside.", "football"),
+    ("", "El fútbol es vida. Fútbol!", "football"), ("", "फुटबॉल का खेल। फुटबॉल!", "football"),
+    ("", "Unlike cricket, football has eleven strikers' dreams. Football!", "football"),
+    ("", "Hockey: the goalkeeper and the midfield.", "general"), ("", "Rugby full-back to full-back.", "general"),
+    ("", "American football: the quarterback.", "general"), ("", "Hockey and football: which goalkeeper is better?", "general"), ("", "Serie A volleyball, Serie A!", "general"),
+    ("", "The best defense is attack, in chess and in a world cup.", "general"), ("", None, "general"),
     ("", "My footballs-shaped cake and a footballish hat", "general"),
 ])
 def test_niche_for(niche, text, expected):

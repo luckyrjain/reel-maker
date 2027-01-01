@@ -193,7 +193,7 @@ Surfaced via the C6 architecture-review grilling session
   (`engine/generation/niche.py::is_football_niche()`). Selects football vocabulary and wording. Blank is
   not a football niche.
 - **A reel's niche** (`niche_for()`) — the one the person typed. With an empty field: football when the
-  text names it at least twice, else general.
+  reel's own text is about football, else general.
 
 ---
 

@@ -100,7 +100,7 @@ def _visuals(*raws):
         patch("worker.tasks.generate._has_conflict_beat", return_value=True),
         patch("worker.tasks.generate.get_enrichment_provider", return_value=MagicMock()),
     ):
-        guide = _generate_from_structured_script(SimpleNamespace(id=1, niche="football"), [cut], MagicMock(),
+        guide = _generate_from_structured_script(SimpleNamespace(id=1, context="", niche="football"), [cut], MagicMock(),
                                                  MagicMock(), {}, stubs, "ctx")
     from_model = {b.index: b.visual_direction for b in guide.cuts[0].beats if b.visual_direction in _VD}
     return attempts[0], from_model

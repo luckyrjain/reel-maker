@@ -254,9 +254,9 @@ Rules that are load-bearing rather than cosmetic:
 | `test_hidden_text.py` | 53 | `test_maintenance.py` | 52 |
 | `test_learning_progress.py` | 51 | `test_learning_topics.py` | 50 |
 | `test_insights_router.py` | 48 | `test_evaluator.py` | 47 |
-| `test_learning_backup.py` | 47 | `test_structured_niche.py` | 52 |
+| `test_learning_backup.py` | 47 | `test_structured_niche.py` | 65 |
 | `test_r3_proposed.py` | 40 | `test_llm_json_unwrap.py` | 40 |
-| `test_sourcer_pins_and_music.py` | 38 | `test_metered_call_sites.py` | 37 |
+| `test_sourcer_pins_and_music.py` | 38 | `test_metered_call_sites.py` | 39 |
 | `test_cuts_publish_router.py` | 52 | `test_correlation.py` | 36 |
 | `test_compositor.py` | 34 | `test_spoken_captions.py` | 32 |
 | `test_enrichment.py` | 32 | `test_child_app.py` | 36 |
@@ -290,7 +290,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_guide_schema.py` | 7 | `test_asset_sourcer_names.py` | 7 |
 | `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 28 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
-| `test_missing_model.py` | 36 | `test_stored_files.py` | 19 |
+| `test_missing_model.py` | 36 | `test_stored_files.py` | 25 |
 | `test_llm_judge.py` | 9 | `test_config.py` | 2 |
 | `test_golden_reel.py` | 1 (deselected) | `test_shots.py` | 54 |
 | `test_clip_choice.py` | 55 | `test_licence_notice.py` | 20 |

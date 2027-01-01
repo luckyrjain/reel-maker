@@ -27,18 +27,32 @@ def about_niche(niche: str | None) -> str:
     return f" about {cleaned}" if cleaned and cleaned.lower() != "general" else ""
 
 
-# Words that only football uses. "World Cup" and "striker" are missing on purpose: cricket has both.
-_FOOTBALL_TEXT = re.compile(
-    r"\b(football(?:er|ers|ing)?|soccer|futbol|goalkeepers?|midfield(?:er|ers)?|full[- ]?backs?|cent(?:re|er)[- ]?backs?|"
-    r"penalty shoot-?outs?|premier league|champions league|la liga|serie a|bundesliga|copa am[eé]rica|fifa|uefa)\b",
-    re.IGNORECASE,
-)
+# What tells football in a text. A word of _ONLY_FOOTBALL or _FOOTBALL_LIKE needs a second one of them, or one of
+# _GOES_WITH_IT: once is a figure of speech. "Striker" is missing on purpose: cricket has one too.
+_ONLY_FOOTBALL = re.compile(
+    r"\b(football(?:er|ers|ing)?|soccer|f[uú]tbol|फ\u093c?ुटबॉल|premier league|champions league|la liga|bundesliga|"
+    r"copa am[eé]rica|fifa|uefa|ballon d['’]or)\b", re.IGNORECASE)
+_FOOTBALL_LIKE = re.compile(
+    r"\b(goalkeepers?|midfield(?:er|ers)?|(?:full|left|right|cent(?:re|er))[- ]?backs?|wingers?|offside|serie a|"
+    r"penalty shoot-?outs?|messi|ronaldo|mbapp[eé]|neymar|manchester (?:united|city)|real madrid)\b", re.IGNORECASE)
+_GOES_WITH_IT = re.compile(r"\b(world cup|defen[cs]e|attack)\b", re.IGNORECASE)
+_OTHER_SPORT = re.compile(
+    r"\b(american football|nfl|quarterbacks?|touchdowns?|hockey|rugby|volleyball|handball|cricket)\b", re.IGNORECASE)
+
+
+def _is_about_football(text: str) -> bool:
+    sure = len(_ONLY_FOOTBALL.findall(text))
+    other = len(_OTHER_SPORT.findall(text))
+    if other and other >= sure:
+        return False
+    words = sure + len(_FOOTBALL_LIKE.findall(text))
+    return words >= 2 or bool(words and _GOES_WITH_IT.search(text))
 
 
 def niche_for(given: str | None, text: str) -> str:
     """The niche every step of making a script works with: the one the person typed, else "football" for a
-    text that says so at least twice, else "general". Never one that a model wrote: it may rename the
-    topic between two steps, copy the example's, or talk to the judge."""
+    text about football, else "general". Give it the person's own text, never one that a model wrote or
+    added to: that may bring in another topic, copy the example's, or talk to the judge."""
     if clean_niche(given):
         return given
-    return "football" if len(_FOOTBALL_TEXT.findall(text)) >= 2 else "general"
+    return "football" if _is_about_football(text or "") else "general"

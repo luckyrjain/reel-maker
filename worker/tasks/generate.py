@@ -256,7 +256,7 @@ def _generate_from_structured_script(
 ) -> MasterGuide:
     """`own_script`: the person said "I wrote a script", so no sentence or beat is added to it."""
     enrichment_llm = get_enrichment_provider()
-    niche = niche_for(reel.niche, context)
+    niche = niche_for(reel.niche, reel.context)
 
     def enrich(m):
         shallow_before = sum(1 for s in stubs if _is_shallow_beat(s, niche))
@@ -477,7 +477,7 @@ class _GenerationContext:
 
     @property
     def niche(self) -> str:
-        return niche_for(self.reel.niche, self.effective_context)
+        return niche_for(self.reel.niche, self.reel.context)
 
 
 class GuideResult(NamedTuple):
