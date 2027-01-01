@@ -28,7 +28,7 @@ from engine.generation.llm import (
 )
 from engine.generation.metered_llm import enforce_budget, metered_call
 from engine.generation.llm_judge import judge
-from engine.generation.niche import clean_niche, is_football_niche, structured_path_niche
+from engine.generation.niche import about_niche, clean_niche, is_football_niche, standard_path_niche, structured_path_niche
 from engine.generation.postprocess import clean_guide
 from engine.generation.prompt import build_messages, build_visuals_messages
 from engine.generation.script_parser import BeatStub
@@ -179,9 +179,10 @@ def _generate_caption_hashtags(
     standard-path caption/hashtags regeneration, Phase 7o — see CLAUDE.md's Key
     conventions and docs/roadmap.md's Open Issues table)."""
     combined_vo = " ".join(v for v in vo_scripts if v)[:600]
+    videos = "sports short-form videos" if is_football_niche(niche) else f"short-form videos{about_niche(niche)}"
     messages = [
         {"role": "system", "content":
-            "You write social media copy for sports short-form videos. "
+            f"You write social media copy for {videos}. "
             "Return ONLY valid JSON — no markdown, no commentary."},
         {"role": "user", "content": (
             f"Given this voiceover script excerpt, write:\n"
@@ -268,7 +269,7 @@ def _generate_from_structured_script(
     conflict_visual: dict[int, str] = {}
     if not own_script and not _has_conflict_beat(stubs):
         result = metered_call(db, reel.id, "enrich_conflict", enrichment_llm,
-                              lambda m: _make_conflict_stub(context, m, index=len(stubs) - 1))
+                              lambda m: _make_conflict_stub(context, m, index=len(stubs) - 1, niche=niche))
         if result:
             conflict_stub, cv = result
             stubs.insert(-1, conflict_stub)
@@ -592,6 +593,7 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
             last_exc = exc
             continue
 
+        candidate.niche = standard_path_niche(ctx.reel.niche, candidate.niche)
         clean_guide(candidate, ctx.voiceover_mode)
         def enrich(m, candidate=candidate):
             shallow_before = sum(

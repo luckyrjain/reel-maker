@@ -233,7 +233,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-108 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6228 tests run by default / 6229 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+109 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6312 tests run by default / 6313 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -265,6 +265,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_youtube_token_refresh.py` | 24 | `test_llm_stage_events.py` | 24 |
 | `test_sourcer_budgets.py` | 23 | `test_sourcer_api_limits.py` | 22 |
 | `test_niche.py` | 22 | `test_jobs_router.py` | 21 |
+| `test_prompts_by_niche.py` | 84 | | |
 | `test_from_cut.py` | 35 | `test_render_task.py` | 27 |
 | `test_sourcer_soft_limit.py` | 18 | `test_common.py` | 18 |
 | `test_visual_fallback.py` | 17 | `test_metrics_task.py` | 17 |

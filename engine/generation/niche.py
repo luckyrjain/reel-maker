@@ -25,3 +25,18 @@ def is_football_niche(niche: str | None) -> bool:
     NOT football here: see structured_path_niche()."""
     cleaned = clean_niche(niche).lower()
     return any(k in cleaned for k in _FOOTBALL_KEYWORDS)
+
+
+def about_niche(niche: str | None) -> str:
+    """" about <niche>" for a prompt, or "" when there is nothing to name."""
+    cleaned = clean_niche(niche)
+    return f" about {cleaned}" if cleaned and cleaned.lower() != "general" else ""
+
+
+def standard_path_niche(given: str | None, written: str | None) -> str:
+    """The niche every step after the script works with: the one the person typed. The model writes
+    one too, but it may rename the topic between two steps, copy the example's, or talk to the judge,
+    so without a typed one it only decides whether this is football."""
+    if clean_niche(given):
+        return given
+    return "football" if is_football_niche(written) else "general"
