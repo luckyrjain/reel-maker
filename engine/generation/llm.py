@@ -35,7 +35,12 @@ def _names_nvidia(url: str) -> bool:
 
 def _may_send_nvidia_key(url: str) -> bool:
     """For a hand-set LLM_BASE_URL: True only for https to nvidia.com or a subdomain. Parsed by httpx,
-    the library that sends the request, so this is the host the connection is opened to."""
+    the library that sends the request, so this is the host the connection is opened to.
+
+    Deliberately asymmetric with NVIDIA_BASE_URL, which is sent the key on any host AND any scheme,
+    plain http included: that one is an explicit operator setting whose default is the real NIM
+    endpoint, where LLM_BASE_URL's default is a local URL and "points at NVIDIA" is inferred from its
+    text. The inference is what needs the https requirement."""
     try:
         parsed = httpx.URL(url)
     except (httpx.InvalidURL, UnicodeError):  # UnicodeError: a non-UTF-8 byte in the env var
@@ -195,11 +200,25 @@ def validate_configured_models() -> list[str]:
     generation = get_llm_provider()
     # The NIM branch always sends the key, so this is only the hand-set LLM_BASE_URL. This warning does
     # not echo the URL (it may carry credentials).
-    if settings.nvidia_api_key and generation.billing_label == NVIDIA and not generation._headers:
+    # Not gated on a key being set. The label and the key are decided separately now, so the state
+    # worth warning about is "billed as NVIDIA, not keyed" — which happens with NO key at all, and
+    # costs more than a missing header: every free local call is written as a provider="nvidia"
+    # StageEvent, paid_call_count() counts it, and generation then fails at
+    # MAX_PAID_LLM_CALLS_PER_REEL for calls that cost nothing. A box named `nvidia-dgx.lan` is
+    # enough to trigger it.
+    if generation.billing_label == NVIDIA and not generation._headers:
+        keyed = (
+            "so NVIDIA_API_KEY is not sent with generation calls to it"
+            if settings.nvidia_api_key
+            else "and no NVIDIA_API_KEY is set"
+        )
         warnings.append(
-            "LLM_BASE_URL names NVIDIA but is not an https URL with a plain nvidia.com host name, so "
-            "NVIDIA_API_KEY is not sent with generation calls to it (for a gateway that needs the key, set "
-            "NVIDIA_BASE_URL, USE_NVIDIA_FOR_GENERATION=true and NVIDIA_GENERATION_MODEL)"
+            "LLM_BASE_URL names NVIDIA but is not an https URL with a plain nvidia.com host name, "
+            f"{keyed} — yet its calls are still counted against MAX_PAID_LLM_CALLS_PER_REEL, so "
+            "generation will start failing with \"paid-call budget exhausted\" once the cap is "
+            "reached. For a gateway that needs the key, set NVIDIA_BASE_URL, "
+            "USE_NVIDIA_FOR_GENERATION=true and NVIDIA_GENERATION_MODEL; for a local host, take "
+            "\"nvidia\" out of LLM_BASE_URL"
         )
     for label, provider in (
         ("main generation (LLM_MODEL / NVIDIA_GENERATION_MODEL)", generation),

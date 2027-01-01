@@ -183,8 +183,20 @@ def test_both_models_are_still_checked_after_the_withheld_key_warning(configure,
     assert generation.startswith("main generation") and enrichment.startswith("enrichment/judge")
 
 
+def test_startup_warns_for_a_billed_but_unkeyed_url_even_with_no_key_set(configure, monkeypatch):
+    """This row used to live in "does not warn", reasoned as "no key to withhold". The withheld
+    header is not the only harm: the label is what `paid_call_count()` counts, so every free call to
+    this URL is billed against MAX_PAID_LLM_CALLS_PER_REEL and generation starts failing with
+    "paid-call budget exhausted" at the cap. That happens with NO key set at all, which is exactly
+    when the old condition stayed silent."""
+    configure("", False, "https://llm-gateway.example.com/nvidia/v1")
+    (warning,) = _startup_warnings(monkeypatch)
+    assert "no NVIDIA_API_KEY is set" in warning
+    assert "MAX_PAID_LLM_CALLS_PER_REEL" in warning and "budget exhausted" in warning
+    assert "gateway.example" not in warning      # still echoes nothing from the URL
+
+
 @pytest.mark.parametrize("key,use_nvidia,base_url", [
-    ("", False, "https://llm-gateway.example.com/nvidia/v1"),   # no key to withhold
     ("test-key", False, "https://integrate.api.nvidia.com/v1"), # sent
     ("test-key", False, _LOCAL),                                # not an NVIDIA URL
     ("test-key", True, "http://nvidia-dgx.lan/v1"),             # generation does not use LLM_BASE_URL
@@ -217,3 +229,59 @@ def test_an_explicit_label_wins_over_the_url():
 def test_an_explicit_label_is_kept_as_given(label):
     """The provider stores what it is told; metered_call decides what that is billed as."""
     assert OllamaProvider("http://h/v1", "m", billing_label=label).billing_label == label
+
+
+# --- the credential on the wire, not just on the object ------------------------------------------
+#
+# Every other test here asserts `provider._headers`, a private attribute, and never sends a request.
+# A change that left `_headers` correct and attached the key somewhere else — `params={"api_key":
+# ...}`, or a field in the JSON body, both of which real providers accept — would pass the whole
+# file. These two go through a real httpx client so the assertion is about what leaves the process.
+
+def _recording_transport():
+    import httpx
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}], "usage": {}})
+
+    return httpx.MockTransport(handler), seen
+
+
+def _send(monkeypatch, url: str, api_key: str):
+    """One real complete() call through a MockTransport, returning the request it produced."""
+    import httpx
+
+    transport, seen = _recording_transport()
+    real_post = httpx.post
+
+    def post(u, **kwargs):
+        with httpx.Client(transport=transport) as client:
+            return client.post(u, **kwargs)
+
+    monkeypatch.setattr(httpx, "post", post)
+    try:
+        OllamaProvider(base_url=url, model="m", api_key=api_key).complete([{"role": "user", "content": "x"}])
+    finally:
+        monkeypatch.setattr(httpx, "post", real_post)
+    assert len(seen) == 1
+    return seen[0]
+
+
+def test_no_credential_leaves_the_process_for_a_look_alike_host(monkeypatch):
+    """The whole point of the change, asserted on the wire: a host that merely NAMES nvidia gets no
+    key in the header, none in the query and none in the body."""
+    request = _send(monkeypatch, "http://nvidia.evil.com/v1", "")
+    body = request.content.decode()
+    assert "authorization" not in {k.lower() for k in request.headers}
+    assert "api_key" not in str(request.url) and "api_key" not in body
+    assert "SECRET" not in body
+
+
+def test_the_key_does_reach_a_real_nvidia_host_on_the_wire(monkeypatch):
+    """The control. Without it the test above passes trivially for a provider that never keys
+    anything."""
+    request = _send(monkeypatch, "https://integrate.api.nvidia.com/v1", "SECRET")
+    assert request.headers["authorization"] == "Bearer SECRET"

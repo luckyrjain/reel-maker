@@ -180,6 +180,18 @@ def test_validate_configured_models_local_ollama_hint_differs_from_nvidia_hint()
 
 
 
+def _model_hint(warnings: list[str]) -> str:
+    """The model-availability hint, which is what these two tests are about.
+
+    A URL that names NVIDIA without being keyed also draws the paid-cap warning (it is billed against
+    MAX_PAID_LLM_CALLS_PER_REEL either way), so `(warning,) = ...` would unpack two and fail for a
+    reason that has nothing to do with the hint's wording.
+    """
+    hints = [w for w in warnings if w.startswith(("main generation", "enrichment/judge"))]
+    assert len(hints) == 1, warnings
+    return hints[0]
+
+
 @pytest.mark.parametrize("base_url,label,expected", [
     ("https://llm-gateway.example.com/v1", "nvidia", "NVIDIA_API_KEY"),  # NIM behind a gateway URL
     ("http://localhost:11434/v1", None, "ollama serve"),
@@ -191,7 +203,7 @@ def test_validate_configured_models_hint_follows_the_providers_billing_label(bas
         patch("engine.generation.llm.get_enrichment_provider", return_value=provider),
         patch("engine.generation.llm.httpx.get", return_value=_models_response([])),
     ):
-        (warning,) = validate_configured_models()
+        warning = _model_hint(validate_configured_models())
     assert expected in warning
 
 
@@ -204,7 +216,7 @@ def test_the_hint_for_a_local_box_naming_nvidia_does_not_call_it_hosted():
         patch("engine.generation.llm.get_enrichment_provider", return_value=provider),
         patch("engine.generation.llm.httpx.get", return_value=_models_response([])),
     ):
-        (warning,) = validate_configured_models()
+        warning = _model_hint(validate_configured_models())
     assert "hosted" not in warning
     assert "billed as NVIDIA" in warning and "whether this URL is sent NVIDIA_API_KEY" in warning
 
