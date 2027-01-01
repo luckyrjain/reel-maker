@@ -776,3 +776,33 @@ def test_every_beat_gets_its_first_clip_before_any_beat_gets_more():
     assert composite.call_args.kwargs["beat_video_paths"] == [
         [Path("0-0.mp4"), Path("0-1.mp4"), Path("0-2.mp4")], [None], [Path("2-0.mp4")]]
     assert cut.black_frame_beat_indices == [1]
+
+
+def test_the_clips_a_person_chose_reach_the_right_beat_in_both_passes():
+    from engine.render import asset_sourcer
+    from worker.tasks.render import render_cut
+
+    job, cut, reel = _job(), _cut(), _reel()
+    beats = [{**b, "duration_s": 9.0} for b in cut.guide["beats"]]
+    clip = {"id": "77", "duration": 20.0, "link": "https://videos.pexels.com/x.mp4"}
+    beats[1]["clips"] = {"for": asset_sourcer._fp(beats[1]["visual_direction"]), "use": [clip], "no": ["5"]}
+    cut.guide = {**cut.guide, "beats": beats}
+    db = MagicMock()
+    db.get.side_effect = lambda model, _id: job if model is models.Job else (cut if model is models.Cut else reel)
+    with (
+        patch("worker.tasks.common.SessionLocal", return_value=db),
+        patch("worker.tasks.render.get_asset_sourcer"),
+        patch("worker.tasks.render.get_wiki_sourcer"),
+        patch("worker.tasks.render.get_hf_sourcer"),
+        patch("worker.tasks.render.get_hf_video_sourcer"),
+        patch("worker.tasks.render.get_tts_provider"),
+        patch("worker.tasks.render.resolve_or_reuse", return_value=[(MagicMock(), Path("a.mp4"))]) as resolve,
+        patch("worker.tasks.render.record_stage"),
+        patch("worker.tasks.render.composite_cut", return_value=(42.0, ["thumb.jpg"], _FAKE_SRT_PATH)),
+    ):
+        render_cut(1)
+    got = [(c.kwargs["beat_index"], c.kwargs["chosen"], c.kwargs["avoid"]) for c in resolve.call_args_list]
+    index = beats[1]["index"]
+    expected = [(b["index"], [clip] if b["index"] == index else [], {"5"} if b["index"] == index else {"77"})
+                for b in beats]
+    assert got == expected * 2

@@ -124,6 +124,18 @@
     </div>
   </form>
 
+  {% if cut.guide.beats %}
+  <section class="clips" aria-labelledby="clips-title-{{ cut.id }}">
+    <h3 id="clips-title-{{ cut.id }}">Clips</h3>
+    <p class="visually-hidden" role="status" id="clips-status-{{ cut.id }}"></p>
+    <div id="clips-{{ cut.id }}">
+      <p class="field-hint">See which clip each scene gets, and change the ones you do not like. Save your other changes first.</p>
+      <button type="button" class="btn-save" hx-post="/api/cuts/{{ cut.id }}/clips"
+          hx-target="#clips-{{ cut.id }}" hx-swap="innerHTML" hx-disabled-elt="this">See the clips</button>
+    </div>
+  </section>
+  {% endif %}
+
   {# Each platform has its own copy of the script, so one typo used to be two or three identical
      edits by hand — and fixing only the first shipped platforms that disagree. #}
   {# `reviewing`, like the hook variants above: copy-guide is refused outside in_review, and every

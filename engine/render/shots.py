@@ -35,6 +35,11 @@ def clips_wanted(duration_s: float) -> int:
     return min(shot_count(duration_s), MAX_CLIPS)
 
 
+def clip_length_needed(duration_s: float) -> float:
+    """How long a clip has to be: a whole beat if it is alone, one shot otherwise."""
+    return duration_s if clips_wanted(duration_s) == 1 else MAX_SHOT_S
+
+
 def plan(clip_lengths: list[float], duration_s: float) -> list[Shot]:
     """The clips take turns. A clip that comes again goes on where it stopped, or starts again at its end."""
     count = shot_count(duration_s)

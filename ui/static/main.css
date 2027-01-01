@@ -434,3 +434,11 @@ button:disabled, .btn-render:disabled, .btn-approve:disabled, .btn-save:disabled
 }
 .filters a:hover { border-color: var(--accent); }
 .filters a.is-on { background: var(--text-0); border-color: var(--text-0); color: #fff; }
+
+/* the clips of each scene on a cut's card */
+.clips { margin-top: 14px; }
+.clip-scene { border-top: 1px solid var(--line); padding: 10px 0; }
+.clip-list { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.clip-list li { width: 120px; display: flex; flex-direction: column; gap: 4px; }
+.clip-list button { padding: 6px 4px; font-size: 0.8rem; }
+.clip-list video, .clip-list img { width: 120px; height: 213px; object-fit: cover; border-radius: 6px; background: #111827; }

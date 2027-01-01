@@ -429,24 +429,7 @@ class PexelsVideoSource:
                 return []
             asked_at = safe_fetch.now() if extra else 0.0
             try:
-                resp = safe_fetch.api_get(
-                    f"{self._API}/search",
-                    headers={"Authorization": self.api_key},
-                    params={
-                        "query": query,
-                        "per_page": 15,
-                        "orientation": "portrait",
-                        "size": "medium",
-                    },
-                    timeout=30.0,
-                )
-                resp.raise_for_status()
-                if safe_fetch.body_too_large(resp, safe_fetch.MAX_API_JSON_BYTES):
-                    raise ValueError("search response too large")
-                videos = resp.json().get("videos", [])
-                if not isinstance(videos, list):
-                    raise ValueError("search response without a list of videos")
-                self._replies[query] = videos
+                videos = self._replies[query] = self._ask(query, 30.0)
             except SoftTimeLimitExceeded:
                 raise
             except Exception:
@@ -461,6 +444,56 @@ class PexelsVideoSource:
         if found or extra:
             return found
         return self._fetch([hit for hit in hits if hit[0] in used], 1)
+
+    def _ask(self, query: str, timeout: float) -> list:
+        resp = safe_fetch.api_get(
+            f"{self._API}/search",
+            headers={"Authorization": self.api_key},
+            params={
+                "query": query,
+                "per_page": 15,
+                "orientation": "portrait",
+                "size": "medium",
+            },
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        if safe_fetch.body_too_large(resp, safe_fetch.MAX_API_JSON_BYTES):
+            raise ValueError("search response too large")
+        videos = resp.json().get("videos", [])
+        if not isinstance(videos, list):
+            raise ValueError("search response without a list of videos")
+        return videos
+
+    def choices(self, query: str, min_duration_s: float) -> "list[dict] | None":
+        """The clips a person can choose from, best match first, without downloading any. None: no answer.
+
+        Runs inside a page request, so it does not wait as long as a render does.
+        """
+        try:
+            videos = self._ask(query, 8.0)
+        except Exception as exc:
+            _log.warning("The clip search failed: %s", type(exc).__name__)
+            return None
+        found = {}
+        for video in videos:
+            picked = self._pick(video, min_duration_s)
+            if picked is None or not _pexels_url_ok(picked[2]):
+                continue
+            vid_id, duration, link = picked
+            image = video.get("image")
+            # the smallest file is enough to look at
+            files = [f for f in video["video_files"]
+                     if isinstance(f, dict) and isinstance(f.get("width"), int) and _pexels_url_ok(f.get("link"))]
+            preview = min(files, key=lambda f: f["width"])["link"] if files else link
+            found.setdefault(vid_id, {"id": vid_id, "duration": duration, "link": link, "preview": preview,
+                                      "image": image if _pexels_url_ok(image) else ""})
+        return list(found.values())
+
+    def fetch_chosen(self, clips: list[dict], count: int) -> list[SourcedAsset]:
+        """The first `count` of the clips a person chose, in that order, that can be downloaded."""
+        self.cut_short = False
+        return self._fetch([(clip["id"], clip["duration"], clip["link"]) for clip in clips], count)
 
     def _fetch(self, hits: "list[tuple[str, float, str]]", count: int, extra: bool = False) -> list[SourcedAsset]:
         """The first `count` hits that are on disk or can be downloaded."""
@@ -909,6 +942,40 @@ def _fp(visual_direction: str) -> str:
     return hashlib.sha256(visual_direction.encode()).hexdigest()[:16]
 
 
+def pin_is_current(resolved_from: "str | None", visual_direction: str) -> bool:
+    """Whether a pin was made for this picture text (with any number of shots)."""
+    plain = _fp(visual_direction)
+    return resolved_from == plain or (resolved_from or "")[:15] == f"{plain[:14]}x"
+
+
+def _pin_chosen(db, cut, beat_index, visual_direction, sourcer, chosen, count, avoid) -> None:
+    """Make the clips a person chose this beat's first pins, and take out the ones turned down.
+    If none of the chosen can be had, the pins stay as they are."""
+    rows = (
+        db.query(models.Asset.source, models.Asset.source_ref, models.CutAsset.resolved_from)
+        .join(models.CutAsset, models.CutAsset.asset_id == models.Asset.id)
+        .filter(models.CutAsset.cut_id == cut.id, models.CutAsset.beat_index == beat_index)
+        .order_by(models.CutAsset.order_in_beat)
+        .all()
+    )
+    db.commit()   # no open transaction across the downloads that follow
+    wanted = [("pexels", clip["id"]) for clip in chosen[:count]]
+    if ([(source, ref) for source, ref, _ in rows][:len(wanted)] == wanted
+            and all(pin_is_current(stamp, visual_direction) for _, _, stamp in rows)
+            and not any(source == "pexels" and ref in avoid for source, ref, _ in rows)):
+        return
+    clips = sourcer.fetch_chosen(chosen, count)
+    if not clips:
+        return
+    assets = [_cache_asset(db, clip, "footage")[0] for clip in clips]
+    db.query(models.CutAsset).filter(
+        models.CutAsset.cut_id == cut.id, models.CutAsset.beat_index == beat_index).delete()
+    for order, asset in enumerate(assets):
+        db.add(models.CutAsset(cut_id=cut.id, asset_id=asset.id, role="footage", beat_index=beat_index,
+                               order_in_beat=order, resolved_from=_fp(visual_direction)))
+    db.commit()
+
+
 def _clips_of_other_beats(db, cut: "models.Cut", beat_index: int) -> set[str]:
     rows = (
         db.query(models.Asset.source_ref)
@@ -924,11 +991,11 @@ def _clips_of_other_beats(db, cut: "models.Cut", beat_index: int) -> set[str]:
     return {ref for (ref,) in rows}
 
 
-def _add_clips(db, cut, beat_index, query, min_duration_s, sourcer, shots, have, fingerprint):
+def _add_clips(db, cut, beat_index, query, min_duration_s, sourcer, shots, have, fingerprint, avoid):
     """More clips for a beat of footage that has some. Its pins get `fingerprint` ("as many as wanted, or as
     there are") only when nothing went wrong, so that the next render tries again otherwise."""
     mine = {asset.source_ref for asset, _ in have}
-    used = _clips_of_other_beats(db, cut, beat_index) | mine
+    used = _clips_of_other_beats(db, cut, beat_index) | mine | avoid
     clips = sourcer.search_many(query, min_duration_s, shots - len(have), used, extra=True)
     complete = getattr(sourcer, "cut_short", False) is not True
     added = [_cache_asset(db, clip, "footage") for clip in clips]
@@ -957,6 +1024,8 @@ def resolve_or_reuse(
     hf: "HuggingFaceImageSource | None" = None,
     shots: int | None = None,
     first_only: bool = False,
+    chosen: "list[dict] | None" = None,
+    avoid: "frozenset[str] | set[str]" = frozenset(),
 ) -> list[tuple["models.Asset | None", "Path | None"]]:
     """Reuse previously resolved assets for this beat if visual_direction hasn't changed.
 
@@ -968,6 +1037,10 @@ def resolve_or_reuse(
     variety and not whole beats. A beat that has too few because time ran out is tried again on the
     next render; the clips it has stay.
 
+    `chosen`: the clips a person picked on the cut's page (engine/render/clip_choice.py). They come before
+    anything found here, also before a photo of a person. `avoid`: ids a person turned down for this beat,
+    or picked for another one.
+
     Commits the caller's session (after the read, and again once the pins are written) so no
     transaction is left idle across the network calls it makes or the TTS/ffmpeg work the
     caller does next.
@@ -977,6 +1050,11 @@ def resolve_or_reuse(
     # throw clips away. A photo or a generated asset does not depend on the length of the beat.
     plain = _fp(visual_direction)
     fingerprint = plain if shots in (None, 1) else f"{plain[:14]}x{shots}"
+
+    if chosen:
+        wanted = shots or 1
+        _pin_chosen(
+            db, cut, beat_index, visual_direction, sourcer, chosen[:wanted], 1 if first_only else wanted, avoid)
 
     pinned = (
         db.query(models.CutAsset)
@@ -989,7 +1067,13 @@ def resolve_or_reuse(
     )
     db.commit()   # end the read transaction before any network call below
 
-    if pinned and all(p.resolved_from == plain or (p.resolved_from or "")[:15] == f"{plain[:14]}x" for p in pinned):
+    # None of the chosen clips came, and what is left from the last render was turned down.
+    turned_down = bool(chosen) and any(
+        asset.source == "pexels" and asset.source_ref in avoid
+        for asset in (db.get(models.Asset, pin.asset_id) for pin in pinned) if asset)
+    db.commit()
+
+    if pinned and not turned_down and all(pin_is_current(p.resolved_from, visual_direction) for p in pinned):
         # All pins are current — reuse without any API call
         results = []
         for pin in pinned:
@@ -1003,7 +1087,8 @@ def resolve_or_reuse(
             return results
         if results:
             return results + _add_clips(
-                db, cut, beat_index, visual_direction, min_duration_s, sourcer, shots, results, fingerprint)
+                db, cut, beat_index, visual_direction, min_duration_s, sourcer, shots, results, fingerprint,
+                avoid)
 
     # Direction changed (or first render) — re-resolve, then delete stale pins
     # and re-pin. Resolve first, delete second: resolve_beat_assets may call
@@ -1014,10 +1099,17 @@ def resolve_or_reuse(
     # resolve just leaves the old (stale but valid) pin in place.
     more = {}
     if shots:
-        more = {"shots": 1 if first_only else shots, "used": _clips_of_other_beats(db, cut, beat_index)}
+        more = {"shots": 1 if first_only else shots, "used": _clips_of_other_beats(db, cut, beat_index) | avoid}
     results = resolve_beat_assets(
         db, visual_direction, min_duration_s, sourcer, wiki, hf_video, hf, reel_id=cut.reel_id, **more,
     )
+
+    if turned_down and not any(asset for asset, _ in results):
+        # better than a black scene; a clip that was turned down only if there is no other
+        kept = [asset for pin in pinned if (asset := db.get(models.Asset, pin.asset_id))]
+        kept = [asset for asset in kept if asset.source_ref not in avoid] or kept
+        db.commit()
+        return [(asset, Path(asset.local_path)) for asset in kept]
 
     complete = not first_only and getattr(sourcer, "cut_short", False) is not True
 

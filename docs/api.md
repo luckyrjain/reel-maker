@@ -301,6 +301,28 @@ The same captions as `/subtitles`, converted to WebVTT, for the `<track>` on the
 
 ---
 
+### `POST /api/cuts/{cut_id}/clips`
+
+The clips of every scene, before the render (`fragments/clips.html`). Looks clips up on Pexels for scenes that have none,
+for about 4 seconds, and stores them in the guide; the fragment asks again until all scenes are done. A cut whose video
+is up to date is only shown, never changed.
+
+**Errors:** `404` no such cut or no guide · `409` the cut is not in `draft`, `in_review` or `failed`, or is posted
+
+### `POST /api/cuts/{cut_id}/scenes/{position}/clips`
+
+Form field `clip`: the id of a clip that the scene shows; the next one of the search takes its place. Without it: clips
+from the top of the search, instead of a photo or after all were turned down. Cancels an earlier approval. Returns
+`fragments/clip_scene.html`.
+
+**Errors:** `404` no such scene · `409` not editable, changed meanwhile, or Pexels gave nothing (the text says which)
+
+### `GET /api/cuts/{cut_id}/clips/{asset_id}`
+
+A downloaded clip or photo that the cut uses. `404` not this cut's, or the file is gone · `403` outside `ASSET_STORE_DIR`
+
+---
+
 ### `GET /api/cuts/{cut_id}/thumbnail/{index}`
 
 Stream one of the render's sampled thumbnail candidate frames.

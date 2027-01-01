@@ -85,7 +85,7 @@ referencing an undefined CSS class, shipping a control with no accessible name, 
 live region — each of which the UI review found in production. An AST or template-lint guard in the
 style of `tests/test_module_seams.py` would make them structural.
 
-**Test coverage is deep per module and thin across the system.** 6,066 tests, heavy mutation testing,
+**Test coverage is deep per module and thin across the system.** 6,122 tests, heavy mutation testing,
 and essentially no end-to-end browser test, no fault-injection test (worker death mid-render, disk
 full, a partial upload), and no concurrency test that crosses module boundaries — two simultaneous
 approvals, an edit during a publish, a child submitting from two devices.
