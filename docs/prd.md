@@ -158,8 +158,8 @@ causing topic drift — see CLAUDE.md's topic-fence notes).
   sequential Ken Burns sub-clips.
 
 **Rendering**
-- TTS (Edge TTS default, Kokoro optional, Silent for testing) measures and budgets actual audio
-  duration per beat, adjusting speaking rate ±25% to hit target.
+- TTS (Edge TTS default, Kokoro optional, Silent for testing) measures actual audio duration per beat;
+  one speaking rate for the whole reel (±25%) keeps it near its planned length.
 - Whisper-driven word-level caption timing when available, proportional fallback otherwise.
 - Local-library background music, sidechain-ducked against VO when present.
 - Atomic MP4 write (`.tmp.mp4` → `os.replace()`); every asset download is atomic the same way.

@@ -80,50 +80,31 @@ def test_silent_provider_returns_one_shared_file(tmp_path):
     assert provider.synthesize("a long beat of narration") == provider.synthesize("short")
 
 
-# ── synth_to_budget rate clamping ─────────────────────────────────────────
+# ── one speed for the whole reel ──────────────────────────────────────────
 
 
-def _budget_provider(tmp_path):
-    """EdgeTTSProvider with synthesize stubbed to record the rate it is asked for."""
+@pytest.mark.parametrize("lengths, planned, rate", [
+    ([14.0, 6.0], [10.0, 10.0], None),            # one long, one short: together they fit
+    ([11.5, 11.5], [10.0, 10.0], None),           # 15% is still fine
+    ([11.6, 11.6], [10.0, 10.0], "+16%"),
+    ([8.0, 8.0], [10.0, 10.0], "-20%"),
+    ([20.0, 4.0], [10.0, 10.0], "+20%"),          # the sum counts, not the average of each beat
+    ([14.0, 14.0], [10.0, 10.0], "+25%"),         # never more than 25%
+    ([3.0, 3.0], [10.0, 10.0], "-25%"),
+    ([12.0, None], [10.0, 40.0], "+20%"),         # what cannot be measured counts on neither side
+    ([None, None], [10.0, 10.0], None),
+    ([0.5, 0.5], [0.0, 0.0], None),
+])
+def test_all_beats_get_the_same_speed(tmp_path, lengths, planned, rate):
     provider = EdgeTTSProvider(tmp_path)
-    calls = []
-
-    def fake_synthesize(text, rate="+0%"):
-        calls.append(rate)
-        return tmp_path / "out.mp3"
-
-    provider.synthesize = fake_synthesize
-    return provider, calls
-
-
-def test_no_resynth_when_within_tolerance(tmp_path):
-    provider, calls = _budget_provider(tmp_path)
-    with patch("engine.render.tts.audio_duration", return_value=10.5):
-        provider.synth_to_budget("some narration", target_s=10.0)
-    assert calls == ["+0%"], "5% drift is inside the 15% tolerance — no second synth"
-
-
-def test_overlong_audio_speeds_up_and_clamps_to_plus_25(tmp_path):
-    """14s of audio for a 10s beat is +40% drift; the rate must clamp to +25%."""
-    provider, calls = _budget_provider(tmp_path)
-    with patch("engine.render.tts.audio_duration", return_value=14.0):
-        provider.synth_to_budget("some narration", target_s=10.0)
-    assert calls == ["+0%", "+25%"]
-
-
-def test_short_audio_slows_down_and_clamps_to_minus_25(tmp_path):
-    """5s of audio for a 10s beat is -50% drift; the rate must clamp to -25%."""
-    provider, calls = _budget_provider(tmp_path)
-    with patch("engine.render.tts.audio_duration", return_value=5.0):
-        provider.synth_to_budget("some narration", target_s=10.0)
-    assert calls == ["+0%", "-25%"]
-
-
-def test_unmeasurable_audio_returns_first_take(tmp_path):
-    provider, calls = _budget_provider(tmp_path)
-    with patch("engine.render.tts.audio_duration", return_value=None):
-        provider.synth_to_budget("some narration", target_s=10.0)
-    assert calls == ["+0%"]
+    paths = [tmp_path / "a.mp3", tmp_path / "b.mp3"]
+    with (patch("engine.render.tts.audio_duration", side_effect=lambda path: lengths[paths.index(path)]),
+          patch.object(provider, "synthesize", side_effect=lambda text, rate: tmp_path / f"{text}{rate}") as made):
+        fitted = provider.fit_to_length(["one", "two"], paths, planned)
+    if rate is None:
+        assert fitted == paths and not made.called
+    else:
+        assert fitted == [tmp_path / f"one{rate}", tmp_path / f"two{rate}"]
 
 
 # ── synthesize() network hang/failure hardening ──────────────────────────

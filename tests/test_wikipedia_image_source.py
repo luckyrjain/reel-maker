@@ -6,6 +6,7 @@ docs/specs/2026-09-wikipedia-license-url-decode-system-design.md.
 from unittest.mock import MagicMock, patch
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -165,3 +166,77 @@ def test_cache_asset_does_not_downgrade_a_row_that_already_has_a_real_license(db
 
     assert asset.safe_to_publish is True
     assert asset.license_url == "https://creativecommons.org/licenses/by/4.0/"
+
+
+# ── only a page about a person is used ───────────────────────────────────────
+
+
+def _kind(*ids, snaktype="value"):
+    return {"claims": {"P31": [{"mainsnak": {"snaktype": snaktype, "datavalue": {"value": {"id": i}}}} for i in ids]}}
+
+
+def _search(tmp_path, wikidata, item="Q1"):
+    """search("Compound Interest") with a page that has a picture; returns (result, the requests made)."""
+    asked = []
+
+    def get(url, **kw):
+        asked.append((url, kw.get("params")))
+        if "wikidata" in url:
+            if isinstance(wikidata, Exception):
+                raise wikidata
+            resp = MagicMock(content=b"{}", headers={})
+            resp.json.return_value = wikidata
+            return resp
+        if (kw.get("params") or {}).get("action") == "opensearch":
+            body = ["q", ["Compound interest"]]
+        elif "/page/summary/" in url:
+            body = {"pageid": 7, "wikibase_item": item,
+                    "originalimage": {"source": "https://upload.wikimedia.org/a/b.jpg"}}
+        elif (kw.get("params") or {}).get("action") == "query":
+            return _license_response()
+        else:
+            return MagicMock(status_code=200, content=b"picture", headers={})
+        resp = MagicMock(content=b"{}", headers={})
+        resp.json.return_value = body
+        return resp
+
+    with patch("httpx.get", side_effect=get):
+        return WikipediaImageSource(tmp_path).search("Compound Interest"), asked
+
+
+@pytest.mark.parametrize("answer", [
+    _kind("Q11862829"), _kind("Q4167410", "Q15632617"), {"claims": {}}, {"claims": []}, _kind("Q5", snaktype="somevalue"),
+])
+def test_a_page_about_something_else_gives_no_picture(tmp_path, answer):
+    result, asked = _search(tmp_path, answer)
+    assert result is None
+    assert asked[-1] == ("https://www.wikidata.org/w/api.php",
+                         {"action": "wbgetclaims", "entity": "Q1", "property": "P31", "format": "json"})
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("answer", [_kind("Q5"), _kind("Q11862829", "Q5")])
+def test_a_page_about_a_person_gives_its_picture(tmp_path, answer):
+    result, _ = _search(tmp_path, answer)
+    assert result.source == "wikipedia" and result.local_path.read_bytes() == b"picture"
+
+
+@pytest.mark.parametrize("answer", [
+    ConnectionError("down"), {"error": {"code": "no-such-entity"}}, [], None, "x", {"claims": {"P31": [{}]}},
+    {"claims": None}, {"claims": {"P31": None}},
+])
+def test_without_a_clear_answer_the_picture_is_kept(tmp_path, answer, caplog):
+    result, _ = _search(tmp_path, answer)
+    assert result is not None
+    assert "whether Q1 is a person" in caplog.text
+
+
+@pytest.mark.parametrize("item", [None, "", 5, ["Q1"]])
+def test_a_page_without_an_entry_is_not_asked_about(tmp_path, item):
+    result, asked = _search(tmp_path, _kind("Q11862829"), item=item)
+    assert result is not None and not any("wikidata" in url for url, _ in asked)
+
+
+def test_running_out_of_time_at_wikidata_ends_the_search(tmp_path):
+    with pytest.raises(SoftTimeLimitExceeded):
+        _search(tmp_path, SoftTimeLimitExceeded())

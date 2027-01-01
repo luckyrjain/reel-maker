@@ -61,9 +61,9 @@ def test_golden_reel_two_beat_render_has_real_tts_audio_and_correct_dimensions(t
     ]
 
     # Real TTS synthesis — the whole point of this test over test_compositor.py's
-    # synthetic-WAV tests. synth_to_budget() (not synthesize()) matches what
-    # render_cut() actually calls in production.
-    vo_paths = [tts.synth_to_budget(b["vo_script"], target_s=b["duration_s"]) for b in beats]
+    # synthetic-WAV tests, in the same two steps as render_cut().
+    texts = [b["vo_script"] for b in beats]
+    vo_paths = tts.fit_to_length(texts, [tts.synthesize(t) for t in texts], [b["duration_s"] for b in beats])
 
     img1, img2 = tmp_path / "beat0.jpg", tmp_path / "beat1.jpg"
     _make_test_image(img1, (200, 60, 60))

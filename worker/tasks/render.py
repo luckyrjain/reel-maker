@@ -9,7 +9,7 @@ from engine.render import clip_choice, render_output, safe_fetch
 from engine.render import shots as beat_shots
 from engine.render.asset_sourcer import get_asset_sourcer, get_hf_sourcer, get_hf_video_sourcer, get_music_sourcer, get_wiki_sourcer, resolve_or_reuse
 from engine.render.compositor import DEFAULT_TEXT_COLOR, composite_cut
-from engine.render.tts import SilentProvider, audio_duration, get_tts_provider
+from engine.render.tts import EdgeTTSProvider, SilentProvider, audio_duration, get_tts_provider
 from worker.celery_app import celery_app
 from worker.tasks.common import heartbeat, job_task, time_limits
 
@@ -100,17 +100,17 @@ def render_cut(self, db, job, ctx):
         if not any(p is not None for p in paths):
             black_frame_beats.append(beat.index)
 
-        # Synthesize VO and nudge speaking rate toward beat target duration
-        if reel.voiceover_mode == "voiceover" and beat.vo_script.strip():
-            if hasattr(tts, "synth_to_budget"):
-                vo_path = tts.synth_to_budget(beat.vo_script, target_s=beat.duration_s)
-            else:
-                vo_path = tts.synthesize(beat.vo_script)
-        else:
-            vo_path = None
-        beat_vo_paths.append(vo_path)
+        spoken = reel.voiceover_mode == "voiceover" and beat.vo_script.strip()
+        beat_vo_paths.append(tts.synthesize(beat.vo_script) if spoken else None)
 
         heartbeat(db, job, 10 + int(50 * (i + 1) / n))
+
+    spoken = [i for i, path in enumerate(beat_vo_paths) if path is not None]
+    if spoken and isinstance(tts, EdgeTTSProvider):       # the only voice whose speed can be set
+        fitted = tts.fit_to_length([beats[i].vo_script for i in spoken], [beat_vo_paths[i] for i in spoken],
+                                   [beats[i].duration_s for i in spoken])
+        for i, path in zip(spoken, fitted, strict=True):
+            beat_vo_paths[i] = path
 
     for i, beat in enumerate(beats):
         # A beat that found nothing is not looked up again: that would pay for generated assets twice.
