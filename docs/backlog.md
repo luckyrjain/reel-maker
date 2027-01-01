@@ -4,7 +4,7 @@ Everything that is known and **not fixed**, in one place. The full review of 31 
 from older notes. `docs/roadmap.md` tells what was built, and this file tells what is open.
 
 How to use it: take an item, fix it in a pull request, and delete its row in the same pull request. Add a row when you find
-something that you do not fix. **#77** means that the open pull request #77 already repairs it.
+something that you do not fix.
 
 Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3** = small, or rare.
 "Proven" says how sure it is: *run* = shown by running it, *read* = seen in the code, *expected* = not shown.
@@ -13,15 +13,11 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 
 | ID | Pr. | What happens | Where | Proven | Idea |
 |---|---|---|---|---|---|
-| R-1 | 1 | Each beat shows **one clip**. A beat is often longer than its clip, which then repeats in view. This limits quality more than anything else | `worker/tasks/render.py`, `asset_sourcer.py` | run | Change the shot every 2 to 4 s |
-| R-2 | 1 | A video that nobody approved can be published: render, a re-render fails, then "Retry publish". **#77** adds `approved_at` | `api/routers/cuts.py` | run | Take it from #77 |
-| R-3 | 2 | The first long-enough search hit is used. Nobody can see or change a clip before rendering | `PexelsVideoSource` | read | Show the found clips on the card, with "another one" |
+| R-3 | 2 | The first search hits that are long enough are used. Nobody can see or change a clip before rendering | `PexelsVideoSource` | read | Show the found clips on the card, with "another one" |
 | R-4 | 2 | Ordinary phrases count as people ("Compound Interest", "Black Hole", "Machine Learning") and are looked up on Wikipedia before Pexels | `engine/names.py` | run | Accept a page only if it is about a person |
 | R-5 | 2 | A picture whose licence forbids publishing is reported only when publishing, after approval | `engine/publish/gate.py` | read | Show `unsafe_assets()` on the cut card |
 | R-6 | 2 | The voice speeds up or slows down by up to 25% from beat to beat, to fit a planned length that is then dropped | `synth_to_budget()` | run (stand-in voice) | One speed for the whole reel |
 | R-7 | 2 | Prompts are made for sports: the examples for pictures, the added "conflict" beat ("this squad") and the AI judge ("sports video scripts") | `prompt.py`, `beat_enrichment.py`, `llm_judge.py` | read | Choose the wording by niche |
-| R-8 | 2 | A failed reel cannot be tried again: the text has to be pasted again. **#77** adds a retry | `api/routers/reels.py` | read | Take it from #77 |
-| R-18 | 2 | Page problems: when a render finishes, the form for editing appears only after a reload; a caption cannot be emptied; Approve and Publish do not ask "are you sure?"; much cannot be reached with the keyboard. **#77** | `ui/templates/`, `cuts.py` | read | Take them from #77 |
 | R-9 | 2 | Hindi does not work and nothing says so: empty boxes as captions, English voices only, and vowel signs are removed ("पैसे" becomes "पस") | `tts.py`, `compositor.py` | run | Say so on the form, or support it |
 | R-10 | 3 | With "Auto-detect", a script that scores low is replaced by an AI one even if that scores lower, and the prompt uses only the first 2,000 characters. The page now says so; "I wrote a script" avoids it | `generate.py`, `prompt.py` | run | Keep the better of the two |
 | R-11 | 3 | The target length is ignored for scripts | `script_parser.py` | run | Say the expected length on the form |
@@ -30,6 +26,9 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | R-14 | 3 | If the AI judge is down, it counts as 50 points, so good scripts can fail | `llm_judge.py` | read | Use the rule score alone |
 | R-15 | 3 | A round-bracket note that is not closed, or runs over two lines, is read aloud | `script_parser.py` | run | |
 | R-16 | 3 | A partly failed Wikipedia search is kept until the picture text changes | `resolve_or_reuse()` | read | |
+| R-19 | 3 | A part that names one person shows one photo for its whole length, however long it is | `resolve_beat_assets()` | read | A closer view every few seconds |
+| R-20 | 3 | On a very slow connection (about 75 seconds or more for each clip, in a reel of 16 parts) the last parts can still stay black, because even one clip for each part does not fit in the 20 minutes for a render | `RENDER_ASSET_BUDGET_S` | run (simulated) | Render again: the clips that came down are kept, so each try gets further |
+| R-21 | 3 | A clip on Pexels that never downloads is tried again on every render of a part that is short of clips | `PexelsVideoSource` | run (simulated) | Bounded by the time for extra clips; remember failed clips only if it is seen in practice |
 | R-17 | 3 | The same local Ollama serves reels and lessons: a call may reach its 6-minute limit | `llm.py` | expected | |
 
 ## Kids learning app
@@ -43,7 +42,7 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | K-5 | 2 | With more than 1,000 items, the forms on "Learning content" fail ("Too many fields"). | `api/routers/learning.py` | run | Send a filter, not each code |
 | K-6 | 2 | A child who gets much wrong still collects open lessons: a subject without questions left does not count for SES-10 | `engine/learning/play.py` | run (simulated) | Count it until the new questions are there |
 | K-7 | 3 | The page for backups says 30 days, but the newest four stay longer. | `learning_backups.html` | read | |
-| K-8 | 3 | The packages page shows raw JSON for an item that does not exist, and an error for an address with `%00` on PostgreSQL. **#77** | `api/routers/learning.py` | run | |
+| K-8 | 3 | An address with `%00` in it gives an error page of the kind "something broke" on PostgreSQL, instead of "not found" | `api/routers/learning.py` | expected | |
 | K-9 | 3 | Dates of devices are not in the household's time zone; the packages table is too wide for a small screen. | templates | read | |
 | K-10 | 3 | No "last used" date for a device | `kls_device` | read | |
 | K-11 | 3 | A course cannot be renamed, and the list of suggestions is gone after "Stop" | `learning_lessons.html` | read | |
@@ -62,7 +61,7 @@ Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-b
 | O-1 | 2 | Pillow 11.3.0 has published security problems. MoviePy 2.2.1 does not allow Pillow 12 | `constraints.txt` | read | Follow MoviePy; add `pip-audit` to the checks |
 | O-2 | 2 | The child's app logs in to the database with all rights, although it needs a few tables | `docker-compose.yml` | read | A database user of its own |
 | O-3 | 2 | The NVIDIA key is sent to any `LLM_BASE_URL` with "nvidia" in it, over plain http too. Pull request **#63** is open | `engine/generation/llm.py` | run | Finish #63 |
-| O-4 | 3 | The folder with voice recordings only grows, and so do Docker's logs | `ASSET_STORE_DIR/tts`, `docker-compose.yml` | read | Remove files unused for 90 days; limit the logs |
+| O-4 | 2 | The folders with voice recordings and clips only grow (up to six clips for each part of a reel), and so do Docker's logs | `ASSET_STORE_DIR`, `docker-compose.yml` | read | Remove files unused for 90 days; limit the logs |
 | O-5 | 3 | No limit on the number of requests. The login is one password for one person, by design | `api/auth.py` | read | Only needed if it ever gets public |
 | O-6 | 3 | The limit on paid AI calls counts stages, not calls, and is not checked between the stages of a script | `metered_llm.py` | read | |
 | O-7 | 3 | Calls to YouTube and Instagram have no size limit, and some send the token in the form body | `api/platform_http.py` | read | |
@@ -73,11 +72,3 @@ Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-b
 TikTok upload, a way to schedule a post, take down or post again, a chart of views over time, a logo on the video, settings for
 each channel, and more than two pictures side by side. The reasons are in "What is not yet built" in
 [`architecture.md`](architecture.md).
-
-## Merging #77
-
-- Both #77 and #81 add a database step `0022`. When #81 is merged first, #77's becomes `0023` and follows `0022`.
-- Seven files clash: `CLAUDE.md`, `README.md`, `api/routers/cuts.py`, `worker/tasks/generate.py`, and the pages `home.html`,
-  `cut_card.html` and `index.html`. In `cuts.py` keep both rules: #81 lets a cut be edited in `draft` and `failed` but never once
-  posted, and #77 takes the approval back when a cut is edited.
-- #77 changes most pages, so repair the other page problems above after it is merged.
