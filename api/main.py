@@ -9,7 +9,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 
 from api.auth import MIN_PASSWORD_LENGTH, OperatorAuthMiddleware, password_configured
-from api.routers import reels, jobs, cuts, cut_media, credentials, insights, learning
+from api.routers import reels, jobs, cuts, clips, cut_media, credentials, insights, learning
 from engine.generation.llm import validate_configured_models
 from engine.render.compositor import CURATED_TEXT_COLORS
 from engine.render.tts import CURATED_EDGE_VOICES
@@ -48,6 +48,7 @@ app.mount("/static", StaticFiles(directory="ui/static"), name="static")
 app.include_router(reels.router, prefix="/api")
 app.include_router(jobs.router, prefix="/api")
 app.include_router(cuts.router, prefix="/api")
+app.include_router(clips.router, prefix="/api")
 app.include_router(cut_media.router, prefix="/api")
 app.include_router(credentials.router, prefix="/api")
 app.include_router(insights.router, prefix="/api")

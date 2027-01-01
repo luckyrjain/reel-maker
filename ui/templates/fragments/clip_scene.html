@@ -1,0 +1,51 @@
+{# Expects cut, scene, and optionally none_left, more (still loading: this is replaced soon, so no buttons). Replaces itself.
+   The buttons have ids so that htmx gives the focus back; a disabled one would lose it. #}
+{% macro footage(label) %}
+<button type="button" class="btn-save" id="footage-{{ cut.id }}-{{ scene.position }}"
+    hx-post="/api/cuts/{{ cut.id }}/scenes/{{ scene.position }}/clips" hx-sync="closest .clip-scene:drop"
+    hx-target="#clips-{{ cut.id }}-{{ scene.position }}" hx-swap="outerHTML">{{ label }}</button>
+{% endmacro %}
+<div class="clip-scene" id="clips-{{ cut.id }}-{{ scene.position }}">
+  <p><strong>Scene {{ scene.position + 1 }}</strong> {{ scene.text|safe_text }}</p>
+  {% if scene.new %}<p class="notice notice--warn">Not in the video yet. Render it again to put these clips in.</p>{% endif %}
+  {% if scene.clips %}
+  <ul class="clip-list">
+  {% for clip in scene.clips %}
+    <li>
+    {% if clip.photo %}
+      <img src="/api/cuts/{{ cut.id }}/clips/{{ clip.asset_id }}" alt="Photo for scene {{ scene.position + 1 }}" loading="lazy">
+    {% elif clip.asset_id %}
+      <video src="/api/cuts/{{ cut.id }}/clips/{{ clip.asset_id }}" controls muted playsinline preload="metadata"
+             aria-label="Scene {{ scene.position + 1 }}, clip {{ loop.index }}"></video>
+    {% elif clip.preview %}
+      <video src="{{ clip.preview }}" poster="{{ clip.image }}" controls muted playsinline preload="none"
+             aria-label="Scene {{ scene.position + 1 }}, clip {{ loop.index }}"></video>
+    {% else %}
+      <p class="field-hint">No preview here.</p>
+    {% endif %}
+    {% if clip.id and not more %}
+      <button type="button" class="btn-save" id="another-{{ cut.id }}-{{ scene.position }}-{{ loop.index }}"
+          aria-label="Another clip for scene {{ scene.position + 1 }}, clip {{ loop.index }}"
+          hx-post="/api/cuts/{{ cut.id }}/scenes/{{ scene.position }}/clips" hx-vals='{"clip": "{{ clip.id }}"}'
+          hx-target="#clips-{{ cut.id }}-{{ scene.position }}" hx-swap="outerHTML"
+          hx-sync="closest .clip-scene:drop">Another one</button>
+    {% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+  {% if not more and scene.clips|rejectattr("id")|list %}{{ footage("Use video clips instead") }}{% endif %}
+  {% elif scene.state == "people" %}
+  <p class="field-hint">The render looks for a photo of {{ scene.people|join(", ") }}.</p>
+  {% if not more %}{{ footage("Use video clips instead") }}{% endif %}
+  {% elif scene.state == "nothing" %}
+  <p class="error">No clip was found. Change the visual direction above and save it.</p>
+  {% elif scene.state == "no_text" %}
+  <p class="error">This scene has no visual direction. Write one above and save it.</p>
+  {% else %}
+  <p class="field-hint">No clip yet.</p>{% if not more %}{{ footage("Look for clips") }}{% endif %}
+  {% endif %}
+  {% if none_left %}
+  <p class="error" role="alert">There are no more clips for these words. Change the visual direction, or start again from the first clip.</p>
+  {{ footage("Start again") }}
+  {% endif %}
+</div>

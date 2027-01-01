@@ -13,7 +13,6 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 
 | ID | Pr. | What happens | Where | Proven | Idea |
 |---|---|---|---|---|---|
-| R-3 | 2 | The first search hits that are long enough are used. Nobody can see or change a clip before rendering | `PexelsVideoSource` | read | Show the found clips on the card, with "another one" |
 | R-4 | 2 | Ordinary phrases count as people ("Compound Interest", "Black Hole", "Machine Learning") and are looked up on Wikipedia before Pexels | `engine/names.py` | run | Accept a page only if it is about a person |
 | R-5 | 2 | A picture whose licence forbids publishing is reported only when publishing, after approval | `engine/publish/gate.py` | read | Show `unsafe_assets()` on the cut card |
 | R-6 | 2 | The voice speeds up or slows down by up to 25% from beat to beat, to fit a planned length that is then dropped | `synth_to_budget()` | run (stand-in voice) | One speed for the whole reel |
@@ -28,6 +27,7 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | R-16 | 3 | A partly failed Wikipedia search is kept until the picture text changes | `resolve_or_reuse()` | read | |
 | R-19 | 3 | A part that names one person shows one photo for its whole length, however long it is | `resolve_beat_assets()` | read | A closer view every few seconds |
 | R-20 | 3 | On a very slow connection (about 75 seconds or more for each clip, in a reel of 16 parts) the last parts can still stay black, because even one clip for each part does not fit in the 20 minutes for a render | `RENDER_ASSET_BUDGET_S` | run (simulated) | Render again: the clips that came down are kept, so each try gets further |
+| R-22 | 3 | After "Use video clips instead" there is no way back to the photo of a person, except another visual direction | `clip_choice.py` | read | A button for it; the next render must then look for the photo again |
 | R-21 | 3 | A clip on Pexels that never downloads is tried again on every render of a part that is short of clips | `PexelsVideoSource` | run (simulated) | Bounded by the time for extra clips; remember failed clips only if it is seen in practice |
 | R-17 | 3 | The same local Ollama serves reels and lessons: a call may reach its 6-minute limit | `llm.py` | expected | |
 
