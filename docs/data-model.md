@@ -369,4 +369,8 @@ The guide, caption and hashtags can be edited in `draft`, `in_review` and `faile
 }
 ```
 
+A beat can also have `"clips": {"for": …, "use": […], "no": […], "all": …}`: the clips a person saw or picked before the
+render, the ids turned down, and whether the search had no more. It counts only while `for` fits the `visual_direction`
+(`engine/render/clip_choice.py`).
+
 `cuts.hashtags` is a separate top-level JSON array (same data as `guide.hashtags`) for easy access.

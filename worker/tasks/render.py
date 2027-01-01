@@ -5,7 +5,7 @@ from api.config import settings
 from api.state import CUT_TRANSITIONS, transition
 from engine.generation.guide_schema import PlatformGuide
 from engine.observability import record_stage
-from engine.render import render_output, safe_fetch
+from engine.render import clip_choice, render_output, safe_fetch
 from engine.render import shots as beat_shots
 from engine.render.asset_sourcer import get_asset_sourcer, get_hf_sourcer, get_hf_video_sourcer, get_music_sourcer, get_wiki_sourcer, resolve_or_reuse
 from engine.render.compositor import DEFAULT_TEXT_COLOR, composite_cut
@@ -62,8 +62,12 @@ def render_cut(self, db, job, ctx):
     # beat gets what is left of the total after the earlier beats' asset time.
     asset_time_s = 0.0
 
-    def find_assets(beat, first_only):
+    choices = clip_choice.for_render(cut.guide)
+
+    def find_assets(i, first_only):
         nonlocal asset_time_s
+        beat = beats[i]
+        chosen, avoid = choices[i]
         shots = beat_shots.clips_wanted(beat.duration_s)
         started = safe_fetch.now()
         with safe_fetch.asset_budget(safe_fetch.RENDER_ASSET_BUDGET_S - asset_time_s):
@@ -72,13 +76,15 @@ def render_cut(self, db, job, ctx):
                 cut=cut,
                 beat_index=beat.index,
                 visual_direction=beat.visual_direction,
-                min_duration_s=beat.duration_s if shots == 1 else beat_shots.MAX_SHOT_S,
+                min_duration_s=beat_shots.clip_length_needed(beat.duration_s),
                 sourcer=sourcer,
                 wiki=wiki,
                 hf_video=hf_video,
                 hf=hf,
                 shots=shots,
                 first_only=first_only,
+                chosen=chosen,
+                avoid=avoid,
             )
         asset_time_s += safe_fetch.now() - started
         return pairs
@@ -88,7 +94,7 @@ def render_cut(self, db, job, ctx):
         # changed; re-resolves (and re-pins) only when the direction changed.
         # A longer beat gets several clips, and each only has to be as long as one shot.
         # One clip here; the others follow below, once every beat has something to show.
-        pairs = find_assets(beat, first_only=True)
+        pairs = find_assets(i, first_only=True)
         paths = [p for _, p in pairs]
         beat_video_paths.append(paths)
         if not any(p is not None for p in paths):
@@ -109,7 +115,7 @@ def render_cut(self, db, job, ctx):
     for i, beat in enumerate(beats):
         # A beat that found nothing is not looked up again: that would pay for generated assets twice.
         if beat_shots.clips_wanted(beat.duration_s) > 1 and any(p is not None for p in beat_video_paths[i]):
-            beat_video_paths[i] = [p for _, p in find_assets(beat, first_only=False)]
+            beat_video_paths[i] = [p for _, p in find_assets(i, first_only=False)]
             heartbeat(db, job, 60 + int(10 * (i + 1) / n))
 
     heartbeat(db, job, 70)

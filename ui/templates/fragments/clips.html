@@ -1,0 +1,14 @@
+{# Expects cut, scenes, more, problem, old_video. Swapped into #clips-{id}. #}
+<p id="clips-status-{{ cut.id }}" hx-swap-oob="innerHTML">{% if more %}Looking for clips…{% elif not problem %}The clips are shown.{% endif %}</p>
+{% if old_video %}<p class="notice notice--warn">The video does not have your latest changes yet. Render it again to put them in.</p>{% endif %}
+{% for scene in scenes %}{% include "fragments/clip_scene.html" %}{% endfor %}
+{% if problem %}
+<p class="error" role="alert">{{ problem }}</p>
+<button type="button" class="btn-save" hx-post="/api/cuts/{{ cut.id }}/clips"
+    hx-target="#clips-{{ cut.id }}" hx-swap="innerHTML" hx-disabled-elt="this">Try again</button>
+{% elif more %}
+<p class="field-hint" hx-post="/api/cuts/{{ cut.id }}/clips" hx-trigger="load"
+   hx-target="#clips-{{ cut.id }}" hx-swap="innerHTML">Looking for clips…</p>
+{% else %}
+<p class="field-hint">Videos from <a href="https://www.pexels.com" target="_blank" rel="noopener">Pexels</a>.</p>
+{% endif %}

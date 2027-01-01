@@ -26,9 +26,12 @@ def _resolve_within_video_store(path_str: str) -> Path:
     The one implementation of the path-traversal guard shared by every file-streaming
     endpoint below — previously copy-pasted three times (see CAR candidate 1, the
     improve-codebase-architecture review)."""
-    video_store = Path(settings.video_store_dir).resolve()
+    return _resolve_within(settings.video_store_dir, path_str)
+
+
+def _resolve_within(store_dir: str, path_str: str) -> Path:
     resolved = Path(path_str).resolve()
-    if not resolved.is_relative_to(video_store):
+    if not resolved.is_relative_to(Path(store_dir).resolve()):
         raise HTTPException(status_code=403, detail="Forbidden")
     return resolved
 
@@ -86,3 +89,20 @@ def stream_thumbnail(cut_id: int, index: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Thumbnail not found")
     resolved = _resolve_within_video_store(cut.thumbnail_candidates[index])
     return FileResponse(resolved, media_type="image/jpeg")
+
+
+@router.get("/cuts/{cut_id}/clips/{asset_id}")
+def stream_clip(cut_id: int, asset_id: int, db: Session = Depends(get_db)):
+    """A clip or photo that this cut uses, for the list of clips on its card."""
+    asset = (
+        db.query(models.Asset)
+        .join(models.CutAsset, models.CutAsset.asset_id == models.Asset.id)
+        .filter(models.CutAsset.cut_id == cut_id, models.Asset.id == asset_id)
+        .first()
+    )
+    if not asset or not asset.local_path:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    resolved = _resolve_within(settings.asset_store_dir, asset.local_path)
+    if not resolved.is_file():
+        raise HTTPException(status_code=404, detail="Clip not found")
+    return FileResponse(resolved)

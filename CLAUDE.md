@@ -49,7 +49,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 6008 tests across 105 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6064 tests across 106 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below.
                                              # ~189 tests SKIP without the LESSON FONTS -- Andika or DejaVu for
@@ -268,6 +268,9 @@ api/
                       what used to be 3 independent inlined copies; its own APIRouter(), mounted in
                       api/main.py the same way as every other routers/*.py module — see Key
                       conventions and docs/specs/2026-09-cut-media-router-split-module-design.md
+    clips.py          POST /api/cuts/{id}/clips (the clips of every scene; looks them up for about 4 s, and the
+                      fragment asks again for the rest) and POST /api/cuts/{id}/scenes/{position}/clips (another
+                      clip, or footage instead of a photo). Glue over engine/render/clip_choice.py
     credentials.py    GET /api/credentials (connect/disconnect UI), GET /{provider}/authorize,
                       GET /{provider}/callback, POST /{provider}/disconnect
     insights.py       GET /api/insights (quality↔engagement correlation + top/bottom performer
@@ -895,6 +898,12 @@ engine/
                       _MORE_SHOTS_BUDGET_S (90 s) for each beat and _MORE_SHOTS_TOTAL_S (200 s) for the render. A pin of a beat with all its clips ends in the number of
                       shots (`x3`), so a longer beat or a cut from before gets more on the next render; only another text drops clips. Two clips of footage take turns; only two photos
                       are a collage
+    clip_choice.py    The clips a person picked, kept in the guide as beat["clips"] = {"for", "use", "no"}, so that a
+                      changed clip makes the old video unpublishable (rendered_guide_fingerprint) and goes along
+                      with copy-guide. Void when the picture text changes. Looking at a cut whose video is up to date
+                      stores nothing. No transaction or lock is open during a search: search, lock, read again,
+                      store. render_cut passes for_render() to resolve_or_reuse(chosen=, avoid=), where chosen clips
+                      come before everything, also before a photo of a person
     srt.py            write_srt(cues, path) -> Path | None, and srt_to_vtt(text) -> str (the two
                       in-browser consumers convert: a <track> and the child's lesson player both
                       need WebVTT, while the render writes .srt). (Phase 5d, new module) — pure
@@ -1398,8 +1407,8 @@ tests/
                               literals, `unittest.mock.patch` told apart from `TestClient.patch`; an unresolved name in a
                               patch position is a failure except one allowlisted router helper; a patch of
                               `safe_fetch.now`, directly or through an alias, is rejected; the positive control asserts
-                              the per-form resolved-target counts of the retargeted tree EXACTLY, 260 in all: asset_sourcer
-                              84, media_policy 82, safe_fetch 94), G2 every patch of the three modules is strict (no
+                              the per-form resolved-target counts of the retargeted tree EXACTLY, 263 in all: asset_sourcer
+                              86, media_policy 82, safe_fetch 95), G2 every patch of the three modules is strict (no
                               `raising=False` / `create=True`, also positional) and its target resolves with hasattr, G3
                               production code never captures a seam (module-attribute access, callable seams only
                               called or caught, the five legitimate constant reads pass, no underscore attribute outside
@@ -1725,6 +1734,7 @@ tests/
                               a degraded hook-variant call recording a count of 0, every hook variant
                               returned, all 15 regenerated hashtags kept, a 25-word body beat not counted as shallow; see the design's sections 8-29 for the call-site
                               mutation runs
+  test_clip_choice.py         seeing and changing clips before the render: what is shown, kept, refused; the render's use of it
   test_shots.py               shots.py with real ffmpeg, one reader for each beat, search_many(), the pins
   test_own_script.py          "I wrote a script": the operator's words are spoken as written, nothing added, no replacement by AI
   test_auth.py, test_child_app.py  the login on every route; the child's app: exact routes, no operator module loaded
