@@ -435,7 +435,7 @@ only: no Ollama is installed on the machine this ran on, so the local path's num
 a smaller local model is exactly where a floor is most likely to misjudge. Re-run the comparison
 before trusting `LLM_ENRICHMENT_MODEL` on a local model.
 
-Threshold is **80** when main generation goes to NVIDIA (`is_nvidia_generation()`: `NVIDIA_API_KEY` set with `USE_NVIDIA_FOR_GENERATION=true`, or an `LLM_BASE_URL` containing "nvidia"), **65** for local Ollama (`QUALITY_THRESHOLD_LOCAL`). Feedback passed to retries strips `"Score breakdown — ..."` lines — the LLM doesn't understand internal axis notation.
+Threshold is **80** when main generation goes to NVIDIA (`is_nvidia_generation()`: `NVIDIA_API_KEY` set with `USE_NVIDIA_FOR_GENERATION=true`, or an `LLM_BASE_URL` containing "nvidia" in any case), **65** for local Ollama (`QUALITY_THRESHOLD_LOCAL`). Feedback passed to retries strips `"Score breakdown — ..."` lines — the LLM doesn't understand internal axis notation.
 
 ---
 
