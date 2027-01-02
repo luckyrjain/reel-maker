@@ -209,6 +209,13 @@ def main():
         ok(compose("exec", "-T", "child", "python", "-c", way_out, check=False).returncode != 0, "the child app cannot reach the internet")
         ok(compose("exec", "-T", "child", "sh", "-c", 'test -z "$APP_PASSWORD$NVIDIA_API_KEY"', check=False).returncode == 0,
            "the child app holds no password or key")
+        log_in = ("import psycopg2; c = psycopg2.connect('postgresql://{0}:{0}@postgres/reelmaker').cursor(); "
+                  "c.execute('SELECT count(*) FROM {1}')")
+        for user, table, allowed in (("kls_child_app", "kls_event", True), ("kls_child_app", "credentials", False),
+                                     ("reelmaker", "kls_event", False)):
+            r = compose("exec", "-T", "child", "python", "-c", log_in.format(user, table), check=False, quiet=True)
+            ok((r.returncode == 0) == allowed, f"from the child app's container, {user} {'can' if allowed else 'cannot'} read {table}")
+            ok(allowed or "permission denied" in r.stderr or "rejects connection" in r.stderr, "and for the right reason")
         ports = subprocess.run(["docker", "ps", "--format", "{{.Ports}}"], capture_output=True, text=True, check=True).stdout
         ok(set(re.findall(r"(?:0\.0\.0\.0|\[::\]):(\d+)->", ports)) == expected, f"open to the network: {expected or 'nothing'}")
 

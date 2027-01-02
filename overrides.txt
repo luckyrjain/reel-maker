@@ -1,0 +1,7 @@
+# Installed after everything else, without asking the other packages:
+#   pip install --no-deps -r overrides.txt
+# MoviePy 2.2.1 (its newest) wants Pillow below 12, for no reason that this app meets: all tests pass with 13.
+# Pillow 11.3 has many published security problems, some in reading the photos that this app downloads.
+# Do it again after any other `pip install`, which puts the old one back. Delete this file, and the steps
+# that use it, once MoviePy allows Pillow 13.
+pillow==13.0.0

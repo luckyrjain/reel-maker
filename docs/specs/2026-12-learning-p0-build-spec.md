@@ -36,6 +36,7 @@ The prerequisites are complete within the set: M01 → M03 → M04, L02 → L04,
 - **NET-3** A tunnel may point only at port 8000. The child app rejects any `Host` other than its configured name.
 - **NET-4** Parent screens are used on the host computer in P0.
 - **NET-6** The child app's container is on a network with no way out, so it cannot send anything to the internet. The same setting means that its port cannot be opened on this computer: the tablets reach it through the proxy.
+- **NET-7** The child app has a database user of its own: it can read lessons and questions, and store devices, what was shown and answers. It sees nothing of the reels or the connected accounts, and cannot change or delete an answer. From its network the database lets no other user in. This is so in the containers; started by hand, the app uses the `DATABASE_URL` it is given.
 - **NET-5** Family tablets trust the proxy's local certificate. There is no plain-HTTP fallback.
 
 ## 3. Pairing a child's device
