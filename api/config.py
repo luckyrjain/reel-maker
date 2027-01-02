@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     nvidia_generation_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     use_nvidia_for_generation: bool = False
 
-    # "edge" (edge-tts, default) | "kokoro" (Python <3.13) | "silent" (no audio)
+    # "edge" (edge-tts, default) | "kokoro" (local, needs .[tts] + the model files) | "silent"
     tts_provider: str = "edge"
     # The voice of reels that did not choose one; a name from engine/render/tts.py::CURATED_EDGE_VOICES.
     edge_voice: str = ""
@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # Where the lesson-video fonts live. The Dockerfile and CI install them here; point it elsewhere
     # on a machine whose fonts are somewhere else (see engine/learning/lesson_video.py).
     learning_fonts_dir: str = "/usr/share/fonts/truetype"
+    # Where KokoroProvider's two model files live (kokoro-v1.0.onnx, voices-v1.0.bin). They are ~350
+    # MB together and not in the repo; see README's TTS section for the download. With them absent,
+    # TTS_PROVIDER=kokoro falls back to edge-tts and says so.
+    kokoro_model_dir: str = "./data/kokoro"
     # The only host name the child app answers to (api/child_app.py), e.g. "my-computer.local".
     learning_child_host: str = "localhost"
     # Decides when a new learning day starts.

@@ -56,6 +56,22 @@ def test_only_old_downloads_and_voice_files_go(db_session, store, tmp_path):
     assert [p for p in gone if p.exists()] == [] and [p for p in stay if not p.exists()] == []
 
 
+def test_an_abandoned_temp_voice_file_is_reclaimed(db_session, store):
+    """A SIGKILL mid-write leaves a temp file behind, and anything the name pattern does not match is
+    never reclaimed by any sweep — it sits in ASSET_STORE_DIR/tts for good. Both providers' shapes:
+    edge writes `{key}.mp3.tmp` and its word times `{key}.words.json.tmp`, Kokoro `{key}.<hex>.tmp.wav`
+    (unique per call). Ageing them out is safe because the sweep only touches files untouched for
+    KEEP_UNUSED_FILES_DAYS, never a write in progress."""
+    gone = [_file(store / f"tts/{KEY}.mp3.tmp", 91), _file(store / f"tts/{KEY}.words.json.tmp", 91),
+            _file(store / f"tts/{KEY}.0a1b2c3d.tmp.wav", 91)]
+    stay = [_file(store / f"tts/{KEY[::-1]}.mp3.tmp", 89), _file(store / "tts/notes.tmp", 999),
+            _file(store / f"tts/{KEY}.0a1b.tmp.wav", 999),  # hex, but 4 digits: not ours
+            _file(store / f"tts/{KEY}.zz.tmp.wav", 999)]     # not hex at all: not ours
+    stored_files.remove_unused(db_session)
+    assert [p for p in gone if p.exists()] == []
+    assert [p for p in stay if not p.exists()] == []
+
+
 def test_a_link_to_another_place_is_left_alone(db_session, store, tmp_path):
     target = _file(tmp_path / "mine.mp4", 999)
     (store / "footage").mkdir(parents=True)

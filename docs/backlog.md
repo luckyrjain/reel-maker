@@ -40,6 +40,11 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | ID | Pr. | What happens | Where | Proven | Idea |
 |---|---|---|---|---|---|
 | K-1 | 1 | The parts below were never tried for real: the AI model writing lessons, the real voice inside them, and an iPad | `docs/learning-trial.md` | – | Do the checks by hand with the first five lessons |
+| K-22 | 2 | `TTS_PROVIDER` does not reach the kids' app: `make_lesson._voice` builds `EdgeTTSProvider` itself, so a lesson's text goes to Microsoft even with `kokoro` set. That is the wrong way round — the reel text is for a public feed, the lesson text is a child's | `make_lesson.py` | read | Route through `get_tts_provider`. Not a settings change: the audio is content-hashed into the package and its rights metadata names the voice, so every released lesson is reminted |
+| K-23 | 3 | Kokoro has no speaking-rate control, so `fit_to_length` is skipped (`isinstance(tts, EdgeTTSProvider)`) and nothing holds a Kokoro reel near its target length | `tts.py`, `render.py` | read | `kokoro_onnx.create(speed=)` exists; thread a `rate` through and share `fit_to_length` |
+| K-24 | 3 | Edge's own temp voice file name is fixed per cache key, so two writers of the same text+voice can land on one path — the bug class `asset_sourcer._tmp_path_for` exists for. Kokoro's is unique now; edge's is not | `tts.py` | read | The same one-liner |
+| K-25 | 3 | A right-sized but CORRUPT Kokoro model is only discovered at the first beat, inside onnxruntime, minutes into a render. `kokoro_model_files()` catches missing and truncated, not corrupt, and a sparse file passes on apparent size | `tts.py` | read | Call `_init()` in `get_tts_provider` (0.8 s) so the load fails at selection; or check the sha256 once per process |
+| K-26 | 3 | A beat whose script is only punctuation ("...", "—") passes both `.strip()` gates and then kokoro-onnx refuses text that yields no phonemes, failing the render job. Probably the same under edge | `tts.py` | read | Treat a text with no letters as blank |
 | K-5 | 2 | With more than 1,000 items, the forms on "Learning content" fail ("Too many fields"). | `api/routers/learning.py` | run | Send a filter, not each code |
 | K-7 | 3 | The page for backups says 30 days, but the newest four stay longer. | `learning_backups.html` | read | |
 | K-8 | 3 | An address with `%00` in it gives an error page of the kind "something broke" on PostgreSQL, instead of "not found" | `api/routers/learning.py` | expected | |
@@ -67,6 +72,8 @@ Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-b
 | O-7 | 3 | Calls to YouTube and Instagram have no size limit, and some send the token in the form body | `api/platform_http.py` | read | |
 | O-8 | 3 | Instagram's access is not renewed by itself; if it runs out, connect again | `engine/publish/instagram.py` | read | |
 | O-9 | 3 | The database user of the child's app can still store temporary tables and large objects, and change its own password. It reads nothing more that way, but could fill the disk or lock itself out | migration 0024 | reproduced | Take those rights from PUBLIC; a size limit |
+| O-10 | 3 | `espeakng-loader` ships a prebuilt `libespeak-ng` inside its wheel, which `constraints.txt` cannot pin — the wheel version says nothing about the C library in it, and the text fed to that parser is LLM-written. CI and developer machines only: the Dockerfile does not install `.[tts]` | `pyproject.toml` | read | Nothing cheap. Worth knowing before Kokoro is used for anything that matters |
+| O-11 | 3 | `PHONEMIZER_ESPEAK_LIBRARY` makes `.env` a way to `dlopen` arbitrary native code in the render worker, with no code change and nothing in a diff. Operator config is already trusted here, so this widens an accepted boundary rather than opening one | `.env` | read | Note it where the variable is documented; refuse a path outside the venv if it ever matters |
 
 ## Not built, on purpose or not yet
 

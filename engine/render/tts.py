@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import os
 import json
 import logging
 import re
@@ -91,44 +92,130 @@ class SilentProvider:
         return path
 
 
+KOKORO_MODEL = "kokoro-v1.0.onnx"
+KOKORO_VOICES = "voices-v1.0.bin"
+KOKORO_DEFAULT_VOICE = "af_heart"
+MIN_MODEL_BYTES = 100_000_000   # the real file is ~325 MB
+MIN_VOICES_BYTES = 10_000_000    # the real file is ~28 MB
+
+
+def kokoro_model_files() -> tuple[Path, Path] | None:
+    """The two files KokoroProvider needs, or None if either is missing or far too small.
+
+    Checked BEFORE the provider is chosen (get_tts_provider), not at synthesis time: a render that
+    gets four minutes in and then dies on a MISSING OR TRUNCATED 325 MB download is a much worse
+    failure than falling back to edge-tts with a message. It does not promise more than that — a
+    right-sized but corrupt .onnx still raises inside onnxruntime at the first beat.
+
+    Never raises: a caller gets edge-tts, not a failed render.
+    """
+    base = Path(settings.kokoro_model_dir)
+    model, voices = base / KOKORO_MODEL, base / KOKORO_VOICES
+    # Size, not just existence. A 350 MB fetch fails by truncating far more often than by leaving
+    # nothing, and `curl` without --fail writes a 404 body to the target path — either of which
+    # is_file() reports as present, putting the onnxruntime parse error back inside the render this
+    # function exists to keep it out of. The floors are an order of magnitude under the real sizes
+    # (325 MB / 28 MB), so they reject a stub without pinning a version's exact bytes. They do NOT
+    # catch a truncation past the floor, nor a sparse file (st_size is the apparent size).
+    try:
+        # One stat each, inside the guard. `is_file()` swallows OSError and `stat()` does not, so
+        # an unreadable or vanished file (a re-download mid-render, NFS, a chmod) used to raise
+        # straight out of get_tts_provider and FAIL THE RENDER JOB — the one outcome this whole
+        # function exists to prevent. Reading the size once also means the bytes logged are the
+        # bytes compared.
+        if not (model.is_file() and voices.is_file()):
+            return None
+        model_bytes, voices_bytes = model.stat().st_size, voices.stat().st_size
+    except OSError as exc:
+        _log.warning("cannot read the Kokoro model files in %s (%s) — falling back to edge-tts",
+                     settings.kokoro_model_dir, exc)
+        return None
+    if model_bytes < MIN_MODEL_BYTES or voices_bytes < MIN_VOICES_BYTES:
+        _log.warning(
+            "%s or %s in %s is too small to be the real model (%d / %d bytes) — treating it as a "
+            "failed download", KOKORO_MODEL, KOKORO_VOICES, settings.kokoro_model_dir,
+            model_bytes, voices_bytes,
+        )
+        return None
+    return (model, voices)
+
+
 class KokoroProvider:
-    """TTS via the kokoro library (pip install kokoro soundfile)."""
+    """Local neural TTS, via kokoro-onnx (onnxruntime) rather than the `kokoro` package.
+
+    Why onnx: `kokoro` depends on `misaki`, which caps itself at Python < 3.13, so on 3.13+ it cannot
+    be installed at all — the provider was unreachable and its one test permanently skipped.
+    `kokoro-onnx` declares < 3.15, runs the same model, and needs onnxruntime instead of torch.
+
+    Unlike edge-tts this sends nothing anywhere: the model runs on this machine. That applies to
+    REEL narration only. The kids' app does NOT use it — engine/learning/make_lesson.py::_voice
+    constructs EdgeTTSProvider directly and never consults TTS_PROVIDER, so a lesson's text still
+    goes to Microsoft whatever this is set to. Wiring it across is not a settings change: a lesson's
+    audio is content-hashed into its package and its rights metadata names the voice, so switching
+    voices remints every package. See docs/backlog.md K-22.
+    """
 
     def __init__(
         self,
         cache_dir: Path,
-        lang_code: str = "a",
-        voice: str = "af_heart",
+        lang: str = "en-us",
+        voice: str = KOKORO_DEFAULT_VOICE,
     ):
         self.cache_dir = cache_dir
-        self.lang_code = lang_code
+        self.lang = lang
         self.voice = voice
-        self._pipeline = None
+        self._kokoro = None
         cache_dir.mkdir(parents=True, exist_ok=True)
 
     def _init(self) -> None:
-        if self._pipeline is None:
-            from kokoro import KPipeline
+        """Load the model once per process — ~0.8 s and a few hundred MB, so not per beat."""
+        if self._kokoro is None:
+            from kokoro_onnx import Kokoro
 
-            self._pipeline = KPipeline(lang_code=self.lang_code)
+            files = kokoro_model_files()
+            if files is None:
+                raise FileNotFoundError(
+                    f"{KOKORO_MODEL} and {KOKORO_VOICES} are not in {settings.kokoro_model_dir} "
+                    "(see README's TTS section)"
+                )
+            model, voices = files
+            self._kokoro = Kokoro(str(model), str(voices))
 
     def synthesize(self, text: str) -> Path:
-        import numpy as np
         import soundfile as sf
 
         if not text.strip():
             return SilentProvider(self.cache_dir).synthesize("")
 
-        key = hashlib.sha256(text.encode()).hexdigest()[:20]
+        # Same normalization edge gets. Without it this voice says "isnt" and "doesnt" literally
+        # (LLMs drop the apostrophe constantly) and mispronounces accented names — the three
+        # defects _normalize_for_tts exists for, and spoken_captions._word_starts normalizes the
+        # written words before matching them against the transcript, so unnormalized audio makes
+        # that match miss and the beat silently drops to proportional caption timing. Keying on the
+        # normalized text (as edge does) means "isnt" and "isn't" share one file instead of
+        # synthesizing the same audio twice under two keys.
+        text = _normalize_for_tts(text)
+        # Voice AND lang in the key: two reels that differ in either must not share a file. edge's
+        # own key does the same with voice and rate.
+        key = hashlib.sha256(f"{self.voice}|{self.lang}|{text}".encode()).hexdigest()[:20]
         out = self.cache_dir / f"{key}.wav"
         if out.exists():
             mark_used(out)
             return out
 
         self._init()
-        chunks = [audio for _, _, audio in self._pipeline(text, voice=self.voice)]
-        audio_data = np.concatenate(chunks) if chunks else np.zeros(24000, dtype=np.float32)
-        sf.write(str(out), audio_data, 24000)
+        samples, sample_rate = self._kokoro.create(text, voice=self.voice, lang=self.lang)
+        # Same tmp-then-replace as EdgeTTSProvider: a killed process must not leave a truncated file
+        # at the cache path, because every caller checks `out.exists()` and would reuse it forever.
+        # Unique per call, like asset_sourcer._tmp_path_for: a fixed name lets two writers of the
+        # same text+voice land on one temp path, and one replace() then finds the other's file gone.
+        tmp = out.with_suffix(f".{os.urandom(4).hex()}.tmp.wav")
+        try:
+            sf.write(str(tmp), samples, sample_rate)
+            tmp.replace(out)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
         return out
 
 
@@ -278,12 +365,21 @@ def get_tts_provider(
     provider = settings.tts_provider.lower()
     if provider == "kokoro":
         try:
-            import kokoro  # noqa: F401
-            return KokoroProvider(cache_dir)
-        except ImportError:
+            import kokoro_onnx  # noqa: F401
+        except (ImportError, OSError):  # onnxruntime can fail its native load as OSError
             _log.warning(
-                "TTS_PROVIDER=kokoro but kokoro is not installed — falling back to edge-tts. "
-                "Run: pip install kokoro soundfile"
+                "TTS_PROVIDER=kokoro but kokoro-onnx could not be imported — falling back to edge-tts. "
+                'Run: pip install -e ".[tts]"'
+            )
+        else:
+            # The model files are checked HERE, not at synthesis: a render that dies four minutes in
+            # on a missing 325 MB download is a far worse failure than starting on edge-tts.
+            if kokoro_model_files() is not None:
+                return KokoroProvider(cache_dir)
+            _log.warning(
+                "TTS_PROVIDER=kokoro but %s and %s are not in %s — falling back to edge-tts. "
+                "See README's TTS section for the download.",
+                KOKORO_MODEL, KOKORO_VOICES, settings.kokoro_model_dir,
             )
     if provider in ("edge", "kokoro"):  # fall through from failed kokoro import
         try:

@@ -687,8 +687,7 @@ are a different namespace than edge-tts's (e.g. `en-US-JennyNeural`) — an
 edge voice name is never forwarded to `KokoroProvider`, which always uses
 its own default. A per-reel Kokoro voice choice is a separate, smaller
 follow-up if that provider sees real use; not built now since `TTS_PROVIDER`
-defaults to `edge` and Kokoro requires Python < 3.13, already a narrower
-audience.
+defaults to `edge`.
 
 ### 6c. Non-football niche evaluator fixtures — done
 
@@ -1160,5 +1159,5 @@ This table keeps the history of what was fixed. New and unfixed items belong in 
 | `edge-tts` | Required | Not in pyproject.toml extras; `pip install edge-tts` separately |
 | `openai-whisper` | Optional | `pip install -e ".[captions]"`, then `pip install --no-deps -r overrides.txt`; without it, proportional text timing is used |
 | `faster-whisper` | Not installed | Drop-in replacement for `openai-whisper`; same `transcribe_audio()` interface |
-| `kokoro` | Optional | Requires Python < 3.13; not compatible with Python 3.14 |
+| `kokoro-onnx` | Optional | `pip install -e ".[tts]"` plus ~350 MB of model files, see the README. Replaced the `kokoro` package, which caps itself at Python < 3.13 through `misaki` |
 | `cryptography` | Required for publish | Fernet; no-op import check in `api/crypto.py` if not installed |

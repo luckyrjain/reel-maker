@@ -234,7 +234,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-112 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6384 tests run by default / 6385 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+112 test files + `conftest.py` (and four helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py` / `learning_stack.py`, that are not test files), **6403 tests selected by default / 6405 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -270,7 +270,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_from_cut.py` | 35 | `test_render_task.py` | 28 |
 | `test_sourcer_soft_limit.py` | 18 | `test_common.py` | 18 |
 | `test_visual_fallback.py` | 17 | `test_metrics_task.py` | 17 |
-| `test_llm_provider.py` | 18 | `test_tts.py` | 24 |
+| `test_llm_provider.py` | 18 | `test_tts.py` | 43 (+1 deselected) |
 | `test_reel_performance.py` | 16 | `test_guide_edit.py` | 16 |
 | `test_credentials_router.py` | 16 | `test_audio_text_sync.py` | 16 |
 | `test_state.py` | 15 | `test_asset_sourcer_cost.py` | 15 |
@@ -291,7 +291,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 28 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
 | `test_child_db_user.py` | 3 | `test_packages.py` | 1 |
-| `test_missing_model.py` | 36 | `test_stored_files.py` | 31 |
+| `test_missing_model.py` | 36 | `test_stored_files.py` | 32 |
 | `test_llm_judge.py` | 9 | `test_config.py` | 2 |
 | `test_golden_reel.py` | 1 (deselected) | `test_shots.py` | 54 |
 | `test_clip_choice.py` | 55 | `test_licence_notice.py` | 20 |
@@ -629,7 +629,7 @@ Every drawtext clause carries `:expansion=none` — disables ffmpeg's own `%`-ex
 - `fit_to_length(texts, paths, planned_s)`: if all beats together drift > 15% from the plan, makes them all again at one adjusted rate
 - `Reel.tts_voice` (nullable) lets each reel pick one of `CURATED_EDGE_VOICES` — edge provider only
 
-`KokoroProvider` (activated by `TTS_PROVIDER=kokoro`, requires Python < 3.13) — local neural TTS, no per-reel voice choice yet.
+`KokoroProvider` (activated by `TTS_PROVIDER=kokoro`, needs `.[tts]` plus the two model files in `KOKORO_MODEL_DIR`) — local neural TTS via kokoro-onnx; no torch, no per-reel voice choice yet, and no speaking-rate control, so `fit_to_length` is skipped for it.
 
 ### Caption export
 
