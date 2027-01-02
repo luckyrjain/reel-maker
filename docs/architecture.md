@@ -235,7 +235,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-113 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6461 tests run by default / 6462 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+113 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6471 tests run by default / 6472 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -289,7 +289,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_tasks_real_db.py` | 7 | `test_publish_registry.py` | 7 |
 | `test_observability.py` | 7 | `test_instagram_publisher.py` | 7 |
 | `test_guide_schema.py` | 7 | `test_asset_sourcer_names.py` | 7 |
-| `test_hindi.py` | 77 | | |
+| `test_hindi.py` | 87 | | |
 | `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 28 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
 | `test_child_db_user.py` | 3 | `test_packages.py` | 1 |

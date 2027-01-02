@@ -54,6 +54,7 @@ def _guide(lines=("क्या पैसा घट रहा है?", VO, "आ
     ("Her grandmother used to say यह भी when she wanted one more story before going to bed.", True, False),
     ("What does नमस्ते mean?", True, False),
     ("5 Hindi words to learn: पानी, खाना, घर, दोस्त, किताब", True, False),
+    ("How to use ने and को in Hindi", True, False),
     ("दर महिन्याला थोडे पैसे बाजूला ठेवा आणि बचत करा.", True, False),       # Marathi
     ("हरेक महिना थोरै पैसा बचाउनुहोस् र लगानी गर्नुहोस्।", True, False),   # Nepali
     ("रुकिए मत!", True, True),
@@ -68,7 +69,9 @@ def test_what_counts_as_hindi(text, any_hindi, mostly):
 @pytest.mark.parametrize("topic", [
     "भारत का सबसे अमीर आदमी", "चाय पीने का सही तरीका", "बचत की आदत कैसे डालें", "EMI का जाल: कैसे बचें", "दिवाली", "बचत योजना 2026",
     "सुबह जल्दी उठने के फायदे", "SIP या FD: कौन बेहतर?", "दुनिया की सबसे छोटी चिड़िया", "पैसे बचाने वाले पाँच आसान तरीके", "शेर अकेला नहीं सोता",
-    "Credit card लेने से पहले यह जान लीजिए", "ISRO ने चाँद पर इतिहास रचा", "मोबाइल की लत छोड़िए", "WhatsApp वाले fraud से बचिए"])
+    "Credit card लेने से पहले यह जान लीजिए", "ISRO ने चाँद पर इतिहास रचा", "मोबाइल की लत छोड़िए", "WhatsApp वाले fraud से बचिए", "छ: महीने में 1 लाख कैसे बचाएं",
+    "Top 5 सरकारी योजनाएं", "Diwali सफाई टिप्स", "UPI fraud: सावधान!", "AI आपकी नौकरी खा जाएगा?", "iPhone खरीदना चाहिए?",
+    "Morning routine जो ज़िंदगी बदल दे", "र. के. शर्मा ने किताब लिखी है।"])
 def test_ordinary_topics_in_hindi(topic):
     assert is_hindi(topic)
 
@@ -197,7 +200,7 @@ def test_real_ffmpeg_draws_and_joins_the_letters(tmp_path):
     assert right - left < 0.8 * (apart[2] - apart[0])
 
 
-@pytest.mark.parametrize("head,tail", [("SIP ", "में निवेश कीजिए"), ("Credit card ", "की किस्त"), ("₹500 SIP-", "वाला"), ("don't ", "रुकिए मत")])
+@pytest.mark.parametrize("head,tail", [("SIP ", "में निवेश कीजिए"), ("Credit card ", "की किस्त"), ("₹500 SIP-", "वाला"), ("don't ", "रुकिए मत"), ("Wait। SIP ", "में निवेश कि")])
 def test_a_line_that_starts_in_english_is_joined_as_well(tmp_path, head, tail):
     """HarfBuzz takes the rules from the first letter: the Hindi after it must look as it does alone."""
     _hindi_font()

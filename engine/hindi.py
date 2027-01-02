@@ -18,14 +18,16 @@ _WORD = re.compile("[\u0900-\u0963\u0970-\u097f]+")
 
 # Hindi as people write it is full of English words: "SIP और mutual fund में invest करना best है".
 _SHARE = 0.25
-# With English words around it, a text is in Hindi when one of these is there too. So "5 Hindi words to learn:
-# पानी, खाना" is not: in a text in Hindi, the small words that hold it together are Hindi.
+# The small words that hold a text together tell its language: "What does नमस्ते mean?" is English, "Top 5
+# सरकारी योजनाएं" is not. Marathi and Nepali use the same letters as Hindi, but not the same small words.
 _SMALL_WORDS = set("""है हैं हूँ हूं हो था थे थी में का की के को से ने पर तक और या लेकिन तो भी ही कि क्या कैसे कौन क्यों कब कहां कहाँ
     कितना कितने कितनी यह ये वह वो एक सबसे नहीं मत आप हम मैं अपना अपने अपनी वाला वाले वाली लिए साथ बिना कर करें करना करने
     रहा रहे रही""".split())
-# Marathi and Nepali use the same letters, and one of these is in nearly every sentence of theirs.
 _NOT_HINDI = set("""आहे आहेत आणि नाही कसे कसा कशी काय साठी मध्ये पण तुम्ही आम्ही करणे
     छ छन् छैन र गर्नुहोस् गर्ने कसरी तपाईं लागि पनि भने""".split())
+
+_ENGLISH_SMALL_WORDS = set("""the a an of and or to in on for with from is are was were be what why how when who which does do did mean
+    means meaning explained word words learn say said you your my this that it its""".split())
 
 WRITE_IN_HINDI = (
     "LANGUAGE: the topic is in Hindi, so everything the viewer hears or reads must be in natural, everyday "
@@ -43,18 +45,21 @@ def has_hindi(text: str | None) -> bool:
     return bool(_SIGN.search(text or ""))
 
 
-def _hindi_words(text: str) -> tuple[list[str], int]:
-    """(the words in Hindi letters, how many others), or no words at all when those are few."""
+def _hindi_words(text: str) -> tuple[list[str], list[str]]:
+    """(the words in Hindi letters, the English ones), or no words at all when those are few."""
     words = without_notes(text).split()   # the notes in a Hindi script are usually in English
     hindi = [w for w in words if _LETTER.search(w)]
-    other = sum(1 for w in words if _LATIN.search(w) and not _LETTER.search(w))
-    return (hindi if len(hindi) >= _SHARE * (len(hindi) + other) else []), other
+    others = [w for w in words if _LATIN.search(w) and not _LETTER.search(w)]
+    return (hindi if len(hindi) >= _SHARE * (len(hindi) + len(others)) else []), others
 
 
 def is_hindi(text: str | None) -> bool:
-    found, other = _hindi_words(text or "")
-    words = set(_WORD.findall(" ".join(found)))
-    return bool(words) and not words & _NOT_HINDI and (not other or bool(words & _SMALL_WORDS))
+    found, others = _hindi_words(text or "")
+    words = _WORD.findall(" ".join(found))
+    hindi, neighbour = (sum(w in some for w in words) for some in (_SMALL_WORDS, _NOT_HINDI))
+    english = sum(w.lower().strip(".,:;!?\"'()") in _ENGLISH_SMALL_WORDS for w in others)
+    # "छ: महीने" and "र. के. शर्मा" have a Nepali word in them, so one alone does not decide
+    return bool(words) and hindi >= max(english, neighbour) and not (neighbour and not hindi)
 
 
 def guide_is_hindi(guide) -> bool:

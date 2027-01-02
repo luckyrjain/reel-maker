@@ -273,8 +273,8 @@ def _pieces(line: str) -> list[tuple[str, str]]:
     English ones, and the Hindi comes out as loose signs on top of each other. So the English words before the
     first Hindi word are drawn on their own. English after Hindi needs nothing."""
     middle = "(w-text_w)/2"
-    first = next((m for m in re.finditer(r"\S+", line) if has_hindi(m.group())), None)
-    at = first.start() + re.search("[\u0900-\u097f]", first.group()).start() if first else 0   # "SIP-वाला"
+    first = re.search("[\u0900-\u0963\u0966-\u097f]", line)   # not "।", which has no rules of its own
+    at = first.start() if first else 0
     font = _ffmpeg_font(line)
     if not re.search("[A-Za-z]", line[:at]) or not font:
         return [(line, middle)]
