@@ -132,6 +132,8 @@ def test_it_sees_nothing_of_the_reels_and_cannot_rewrite_history(server):
     refused(limited, "CREATE TABLE mine (id int)")
     refused(limited, f"ALTER ROLE {CHILD} SUPERUSER")
     with limited.connect() as c:
+        for table in readable:
+            c.execute(text(f"SELECT * FROM {table} LIMIT 1"))
         assert c.scalar(text("SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls "
                              "FROM pg_roles WHERE rolname = current_user")) is False
 
