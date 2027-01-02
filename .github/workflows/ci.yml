@@ -113,6 +113,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -c constraints.txt -e ".[dev,tts,captions]"
+          pip install -c constraints.txt edge-tts   # test_golden_reel.py skips its whole module without it
           pip install --no-deps -r overrides.txt
 
       # The only test that runs the real model: it synthesizes speech and transcribes it BACK with
@@ -121,7 +122,7 @@ jobs:
       # Kokoro(...)/create() work — which is how four mutants (a dropped `lang`, a hardcoded voice,
       # a hardcoded sample rate, a leaked temp file) survived the entire suite.
       - name: Kokoro audio round-trip
-        run: pytest -m kokoro_audio -v
+        run: pytest -m kokoro_audio -v -rs   # -rs here too: a skip must be named, not counted
 
   golden-reel:
     runs-on: ubuntu-latest
