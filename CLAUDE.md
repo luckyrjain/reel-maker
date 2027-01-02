@@ -50,22 +50,29 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 6379 tests across 110 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6380 tests across 110 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
-                                             # caption tests; 1 golden-reel test is deselected by default — see below.
-                                             # ~189 tests SKIP without the LESSON FONTS -- Andika or DejaVu for
-                                             # the letters, and the CBDT build of NotoColorEmoji for the drawings
-                                             # (Homebrew ships the COLRv1 build, which Pillow loads and then draws
-                                             # nothing from, so engine/learning/lesson_video.py::_emoji_path probes a
-                                             # real glyph instead of trusting a filename). The Dockerfile and ci.yml
-                                             # install fonts-sil-andika + fonts-dejavu-core + fonts-noto-color-emoji;
-                                             # LEARNING_FONTS_DIR points the lookup elsewhere. They used to FAIL, 147
-                                             # of them, and make_lesson.py's handler reported the FontMissing through
-                                             # the router as "the background worker could not be reached" -- the wrong
-                                             # cause, which cost a wrong diagnosis. tests/conftest.py now skips at the
-                                             # POINT OF USE, so the 262 tests in those files that need no font keep
-                                             # running, and RAISES instead of skipping when $CI is set, so a broken
-                                             # image cannot go green on nothing)
+                                             # caption tests. `pip install -e ".[captions]"` runs the whisper two; kokoro
+                                             # declares requires_python <3.13 so on 3.13+ it CANNOT be installed and that
+                                             # one is permanently skipped — its fallback (kokoro missing -> edge-tts) is
+                                             # tested instead, which is the branch that actually runs here and in CI.
+                                             # NOTE: installing the captions extra makes the suite exercise the real
+                                             # Whisper path where CI takes the proportional-timing fallback, so the two
+                                             # are not running identical code; 1 golden-reel test is deselected by
+                                             # default — see below.
+                                             # ~163 tests SKIP without the LESSON FONTS -- a letter font (Andika or
+                                             # DejaVu) and the CBDT build of NotoColorEmoji. The Dockerfile and ci.yml
+                                             # install both, so CI runs all of them, and conftest RAISES rather than
+                                             # skipping when $CI is set: a broken image cannot go green on nothing.
+                                             # macOS ships neither, and Homebrew's noto-color-emoji is the COLRv1 build,
+                                             # which Pillow loads and then draws nothing from -- _emoji_path() probes a
+                                             # real glyph rather than trusting a filename, so it is refused instead of
+                                             # silently drawing blank squares. README step 6 fetches the same Debian
+                                             # package CI installs into a git-ignored data/fonts and points
+                                             # LEARNING_FONTS_DIR at it; with that the whole suite runs on the host and
+                                             # only 3 skips remain (kokoro, two whisper). The skip is at the POINT OF
+                                             # USE, so the ~262 tests in those files that need no font keep running --
+                                             # it was per-file once, and that cost all of them)
 .venv/bin/pytest -m golden                  # the golden-reel smoke test (real edge-tts + real ffmpeg, ~20s, needs network)
 .venv/bin/pytest tests/test_foo.py::bar -s
 
