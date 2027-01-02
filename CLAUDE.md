@@ -36,9 +36,9 @@ All-Python: FastAPI + Celery/Redis + PostgreSQL + SQLAlchemy/Alembic + MoviePy/F
 # First-time setup
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/pip install edge-tts          # TTS (Kokoro requires Python <3.13 — skip it)
-.venv/bin/pip install --no-deps -r overrides.txt  # always last: a newer Pillow than MoviePy asks for
 # Optional: Whisper word-level caption timing
 .venv/bin/pip install -e ".[captions]"
+.venv/bin/pip install --no-deps -r overrides.txt  # always last: a newer Pillow than MoviePy asks for
 cp .env.example .env              # fill in PEXELS_API_KEY + NVIDIA_API_KEY at minimum; set TTS_PROVIDER=edge for audio
 docker compose up -d postgres redis  # postgres:5432 + redis:6379 (loopback only)
 .venv/bin/alembic upgrade head    # run migrations

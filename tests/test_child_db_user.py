@@ -20,7 +20,7 @@ from api import child_app, models
 from api.db import get_db
 from engine.learning import children as C
 from test_child_app import KEY, Clock, clock, content, learn, offered, start  # noqa: F401
-from test_learning_packages import _media_dir  # noqa: F401
+from test_learning_packages import _media_dir, lesson, released  # noqa: F401
 
 ROOT = Path(__file__).parent.parent
 CHILD = "kls_child_app"
@@ -31,7 +31,7 @@ ALL_TABLES = {t.name for t in models.Base.metadata.sorted_tables}
 @pytest.fixture(scope="module")
 def server():
     """(the owner's engine, the child app's engine), after all migrations."""
-    if not SERVERS:
+    if not SERVERS and not os.environ.get("CI"):    # there, a missing server must not pass unseen
         pytest.skip("PostgreSQL is not installed")
     folder = Path(tempfile.mkdtemp(prefix="pg", dir="/tmp"))
     as_user = {"user": "postgres"} if os.geteuid() == 0 else {}   # PostgreSQL refuses to run as root
@@ -86,7 +86,12 @@ def test_everything_a_child_does_works_with_the_few_rights(server, clock):
             child = C.add_child(db, "Asha", confirmed_age_band=True)
             assert client.post("/pair", data={"code": "WRNG-CODE"}).status_code == 403
             assert client.post("/pair", data={"code": C.create_pairing_code(db, child.id)}).status_code == 303
-            assert client.post("/theme", data={"theme": "neutral"}).status_code == 303
+            released(db, lesson("M01-F90", theme="trains"))
+            assert client.post("/theme", data={"theme": "trains"}).status_code == 303
+            db.refresh(child)
+            assert child.theme == "trains"
+            child.theme = "neutral"
+            db.commit()
             learn(client)
             child.next_code = codes[0]
             db.commit()
@@ -129,6 +134,13 @@ def test_it_sees_nothing_of_the_reels_and_cannot_rewrite_history(server):
                    "kls_child SET alias = 'x'", "kls_device SET revoked_at = NULL", "kls_pairing_code SET expires_at = now()",
                    "kls_shown SET family = NULL"):
         refused(limited, f"UPDATE {change}")
+    with limited.connect() as c:
+        granted = c.execute(text("SELECT privilege_type, table_name, column_name FROM information_schema.column_privileges "
+                                 "WHERE grantee = current_user AND privilege_type <> 'SELECT'")).all()
+    added = {"kls_device", "kls_shown", "kls_event"}
+    assert {(kind, table) for kind, table, _ in granted if kind == "INSERT"} == {("INSERT", t) for t in added}
+    assert {(table, column) for kind, table, column in granted if kind != "INSERT"} == {
+        ("kls_child", "theme"), ("kls_child", "next_code"), ("kls_pairing_code", "used_at")}
     refused(limited, "CREATE TABLE mine (id int)")
     refused(limited, f"ALTER ROLE {CHILD} SUPERUSER")
     with limited.connect() as c:
@@ -143,9 +155,14 @@ def test_from_the_childs_network_nobody_else_gets_in():
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
     subnet = compose["networks"]["child_network"]["ipam"]["config"][0]["subnet"]
     rules = [line.split() for line in (ROOT / "docker/pg_hba.conf").read_text().splitlines() if line and line[0] != "#"]
-    from_network = [r for r in rules if r[0] == "host" and r[3] in (subnet, "all", "0.0.0.0/0")]
-    assert from_network[:2] == [["host", "reelmaker", CHILD, subnet, "scram-sha-256"], ["host", "all", "all", subnet, "reject"]]
-    assert [r[-1] for r in rules if r[3] in ("all", "0.0.0.0/0")] == ["scram-sha-256"]
+    assert rules == [
+        ["local", "all", "all", "trust"],                       # these three: inside the database's own container
+        ["host", "all", "all", "127.0.0.1/32", "trust"],
+        ["host", "all", "all", "::1/128", "trust"],
+        ["host", "reelmaker", CHILD, subnet, "scram-sha-256"],
+        ["host", "all", "all", subnet, "reject"],
+        ["host", "all", "all", "all", "scram-sha-256"],
+    ]
     database = compose["services"]["postgres"]
     assert "hba_file=/etc/postgresql/pg_hba.conf" in database["command"]
     assert "./docker/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro" in database["volumes"]

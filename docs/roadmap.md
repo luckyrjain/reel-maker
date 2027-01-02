@@ -1158,7 +1158,7 @@ This table keeps the history of what was fixed. New and unfixed items belong in 
 | Dep | Status | Notes |
 |---|---|---|
 | `edge-tts` | Required | Not in pyproject.toml extras; `pip install edge-tts` separately |
-| `openai-whisper` | Optional | `pip install -e ".[captions]"`; without it, proportional text timing is used |
+| `openai-whisper` | Optional | `pip install -e ".[captions]"`, then `pip install --no-deps -r overrides.txt`; without it, proportional text timing is used |
 | `faster-whisper` | Not installed | Drop-in replacement for `openai-whisper`; same `transcribe_audio()` interface |
 | `kokoro` | Optional | Requires Python < 3.13; not compatible with Python 3.14 |
 | `cryptography` | Required for publish | Fernet; no-op import check in `api/crypto.py` if not installed |

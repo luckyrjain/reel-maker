@@ -66,6 +66,7 @@ Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-b
 | O-6 | 3 | The limit on paid AI calls counts stages, not calls, and is not checked between the stages of a script | `metered_llm.py` | read | |
 | O-7 | 3 | Calls to YouTube and Instagram have no size limit, and some send the token in the form body | `api/platform_http.py` | read | |
 | O-8 | 3 | Instagram's access is not renewed by itself; if it runs out, connect again | `engine/publish/instagram.py` | read | |
+| O-9 | 3 | The database user of the child's app can still store temporary tables and large objects, and change its own password. It reads nothing more that way, but could fill the disk or lock itself out | migration 0024 | reproduced | Take those rights from PUBLIC; a size limit |
 
 ## Not built, on purpose or not yet
 
