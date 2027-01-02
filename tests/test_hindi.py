@@ -215,6 +215,8 @@ def test_a_line_that_starts_in_english_is_joined_as_well(tmp_path, head, tail):
     assert abs((box[0] + box[2]) / 2 - 540) < 8                      # the two pieces together are in the middle
     gap = mixed.crop((box[0], 0, box[2] - width, 1920)).getbbox()    # and the English part is there, before it
     assert gap and gap[2] - gap[0] > 60
+    if head.endswith(" "):                                           # with the space between them
+        assert mixed.crop((box[2] - width - 9, 0, box[2] - width, 1920)).getbbox() is None
 
 
 def test_the_font_has_every_letter_of_a_mixed_line():
