@@ -24,7 +24,7 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | R-10 | 3 | With "Auto-detect", a script that scores low is replaced by an AI one even if that scores lower, and the prompt uses only the first 2,000 characters. The page now says so; "I wrote a script" avoids it | `generate.py`, `prompt.py` | run | Keep the better of the two |
 | R-11 | 3 | The target length is ignored for scripts | `script_parser.py` | run | Say the expected length on the form |
 | R-12 | 3 | Captions are one plain line, without highlighted words or a title. `transition` is made and never used | `compositor.py` | read | |
-| R-13 | 3 | Some emoji (🔥, ✅) are missing from the caption font; in a Hindi line also → and ✓ | `compositor.py` | run | |
+| R-13 | 3 | Some emoji (🔥, ✅) are missing from the caption font | `compositor.py` | run | |
 | R-14 | 3 | If the AI judge is down, it counts as 50 points, so good scripts can fail | `llm_judge.py` | read | Use the rule score alone |
 | R-15 | 3 | A round-bracket note that is not closed, or runs over two lines, is read aloud | `script_parser.py` | run | |
 | R-16 | 3 | A partly failed Wikipedia search is kept until the picture text changes | `resolve_or_reuse()` | read | |

@@ -48,10 +48,14 @@ jobs:
       - name: Build image
         run: docker build -t reel-maker:ci .
 
-      # The font and an ffmpeg that joins the letters must be in the image itself: the tests above run
-      # with the ones of this machine.
-      - name: The image can draw Hindi
-        run: docker run --rm reel-maker:ci python -c "from engine.render.compositor import require_letters; require_letters('कि')"
+      # The image has another ffmpeg than this machine, and versions differ: 7.1 once made scenes too short
+      # and drew Hindi wrongly while every test outside the image passed.
+      - name: The video tests, inside the image
+        run: |
+          docker run --rm -u root -e CI=true -v "$PWD/tests:/app/tests" reel-maker:ci sh -c '
+            ffmpeg -version | head -1 &&
+            pip install -q --root-user-action=ignore -c constraints.txt pytest pytest-asyncio &&
+            python -m pytest -q -p no:cacheprovider tests/test_shots.py tests/test_compositor.py tests/test_hindi.py'
 
   # The real containers of docker-compose.yml: a pretend tablet over HTTPS, the child app's missing
   # way out, one open port, the daily backup, and a restore onto an empty system.

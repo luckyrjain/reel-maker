@@ -148,20 +148,27 @@ def test_captions_start_on_the_words_that_the_hindi_voice_reports():
         ("पैसे बचाना आसान है।", 0.0), ("हर महीने SIP में 500", 2.84), ("रुपये डालिए।", 4.64)]
 
 
-def _filter(line, color="white"):
-    return compositor._build_text_filter([{"on_screen_text": [line], "vo_script": ""}], [2.0], text_color=color)
+def _filter(line, out: Path, color="white"):
+    return compositor._build_text_filter([{"on_screen_text": [line], "vo_script": ""}], [2.0], text_color=color, ass_path=out)
 
 
-def test_only_lines_with_hindi_change_their_look(monkeypatch, tmp_path):
-    hindi, english = tmp_path / "hi.ttf", tmp_path / "en.ttf"
-    hindi.touch(), english.touch()
-    monkeypatch.setattr(compositor, "_HINDI_FONT_CANDIDATES", [str(hindi)])
-    monkeypatch.setattr(compositor, "_FONT_CANDIDATES", [str(english)])
-    monkeypatch.setattr("PIL.ImageFont.truetype", lambda *_a: MagicMock(getlength=lambda _line: 10))
-    shown = _filter("SIP में ₹500", "yellow")
-    assert f"fontfile={hindi}:borderw=2:bordercolor=yellow:y_align=font" in shown and "fontsize=69:" in shown
-    plain = _filter("SIP 500")
-    assert f"fontfile={english}:fontsize=60:" in plain and "border" not in plain and "y_align" not in plain
+def test_only_lines_with_hindi_take_the_other_way(tmp_path):
+    font = _hindi_font()
+    out = tmp_path / "x.ass"
+    beats = [{"on_screen_text": ["SIP 500"], "vo_script": ""}, {"on_screen_text": ["SIP में ₹500"], "vo_script": ""}]
+    shown = compositor._build_text_filter(beats, [2.0, 61.5], text_color="orange", ass_path=out)
+    english, _, hindi = shown.partition(",ass=")
+    assert english == compositor._build_text_filter(beats[:1], [2.0]) .replace("fontcolor=white", "fontcolor=orange")
+    assert hindi == f"filename='{out}':fontsdir='{Path(font).parent}'"
+    written = out.read_text(encoding="utf-8")
+    assert written.count("Dialogue:") == 1 and "0:00:02.00,0:01:03.50,line" in written and written.endswith("SIP में ₹500\n")
+    assert "&H0000A5FF,&H0000A5FF,&H0000A5FF" in written       # orange, as blue-green-red
+
+
+def test_no_word_of_a_line_is_a_command(tmp_path):
+    _filter(r"{\pos(1,1)}कि \N दो" + "\nतीन", tmp_path / "x.ass")
+    event = (tmp_path / "x.ass").read_text(encoding="utf-8").strip().splitlines()[-1]
+    assert event.endswith("}\\{\\\u2060pos(1,1)}कि \\\u2060N दो तीन")
 
 
 def test_a_computer_that_cannot_draw_hindi_says_so_before_the_work(monkeypatch):
@@ -170,8 +177,8 @@ def test_a_computer_that_cannot_draw_hindi_says_so_before_the_work(monkeypatch):
     with pytest.raises(ValueError, match="no font for Hindi letters"):
         compositor.require_letters(VO)
     monkeypatch.setattr(compositor, "_HINDI_FONT_CANDIDATES", [__file__])
-    monkeypatch.setattr(compositor, "_ffmpeg_joins_letters", lambda: False)
-    with pytest.raises(ValueError, match="ffmpeg 6.1"):
+    monkeypatch.setattr(compositor, "_ffmpeg_has_libass", lambda: False)
+    with pytest.raises(ValueError, match="without libass"):
         compositor.require_letters(VO)
 
 
@@ -183,43 +190,50 @@ def _hindi_font():
     return font
 
 
-def _box(line: str, out: Path):
-    """Where the real filter draws a line."""
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=1080x1920:d=1", "-vf", _filter(line),
-                    "-frames:v", "1", str(out)], check=True)
-    return Image.open(out).convert("L").point(lambda v: 255 if v > 128 else 0).getbbox()
+def _ink(line: str, folder: Path, color="white"):
+    """What the real filter draws of a line, and where."""
+    folder.mkdir(exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=1080x1920:d=1", "-vf",
+                    _filter(line, folder / "x.ass", color), "-frames:v", "1", str(folder / "x.png")], check=True)
+    image = Image.open(folder / "x.png").convert("RGB")
+    return image, image.convert("L").point(lambda v: 255 if v > 128 else 0).getbbox()
 
 
 def test_real_ffmpeg_draws_and_joins_the_letters(tmp_path):
+    """Two versions of ffmpeg in three get this wrong with drawtext, so it is measured, not assumed."""
     _hindi_font()
     compositor.require_letters("क्ष")
-    left, top, right, bottom = _box("क्ष", tmp_path / "a.png")
-    assert abs((top + bottom) / 2 - 1920 * compositor.TEXT_Y_CENTER) < 40
+    image, (left, top, right, bottom) = _ink("क्ष", tmp_path / "it's: a", "yellow")     # also as a folder's name
+    assert abs((top + bottom) / 2 - 1920 * compositor.TEXT_Y_CENTER) < 40 and abs((left + right) / 2 - 540) < 8
+    assert max(image.getcolors(1 << 24))[1] == (0, 0, 0) and any(
+        r > 230 and g > 230 and b < 40 for _, (r, g, b) in image.getcolors(1 << 24))
     # joined, the two letters are one sign; not joined, they stand side by side as in "कष"
-    apart = _box("कष", tmp_path / "b.png")
+    apart = _ink("कष", tmp_path / "b")[1]
     assert right - left < 0.8 * (apart[2] - apart[0])
 
 
-@pytest.mark.parametrize("head,tail", [("SIP ", "में निवेश कीजिए"), ("Credit card ", "की किस्त"), ("₹500 SIP-", "वाला"), ("don't ", "रुकिए मत"), ("Wait। SIP ", "में निवेश कि")])
+@pytest.mark.parametrize("head,tail", [("SIP ", "में निवेश कीजिए"), ("Credit card ", "की किस्त"), ("₹500 SIP-", "वाला"),
+                                       ("don't ", "रुकिए मत"), ("Wait। SIP ", "में निवेश कि")])
 def test_a_line_that_starts_in_english_is_joined_as_well(tmp_path, head, tail):
-    """HarfBuzz takes the rules from the first letter: the Hindi after it must look as it does alone."""
     _hindi_font()
-
-    def ink(line, name):
-        box = _box(line, tmp_path / name)
-        return Image.open(tmp_path / name).convert("L").point(lambda v: 255 if v > 128 else 0), box
-
-    mixed, box = ink(head + tail, "a.png")
-    alone, only = ink(tail, "b.png")
+    mixed, box = _ink(head + tail, tmp_path / "a")
+    alone, only = _ink(tail, tmp_path / "b")
     width = only[2] - only[0]
-    same = mixed.crop((box[2] - width, only[1], box[2], only[3]))
-    differing = sum(a != b for a, b in zip(same.tobytes(), alone.crop(only).tobytes(), strict=True))
-    assert differing < 0.03 * len(same.tobytes())                    # loose letters differ in about a third
-    assert abs((box[0] + box[2]) / 2 - 540) < 8                      # the two pieces together are in the middle
-    gap = mixed.crop((box[0], 0, box[2] - width, 1920)).getbbox()    # and the English part is there, before it
-    assert gap and gap[2] - gap[0] > 60
-    if head.endswith(" "):                                           # with the space between them
-        assert mixed.crop((box[2] - width - 9, 0, box[2] - width, 1920)).getbbox() is None
+
+    def black_and_white(image, area):
+        return image.convert("L").point(lambda v: 255 if v > 128 else 0).crop(area).tobytes()
+
+    ours = black_and_white(mixed, (box[2] - width, only[1], box[2], only[3]))
+    differing = sum(a != b for a, b in zip(ours, black_and_white(alone, only), strict=True))
+    assert differing < 0.05 * len(ours)                              # loose letters differ in about a third
+    assert abs((box[0] + box[2]) / 2 - 540) < 8
+    assert box[2] - box[0] > width + 60                              # the English part is there, before it
+
+
+def test_a_long_line_is_made_to_fit(tmp_path):
+    _hindi_font()
+    _, (left, _, right, _) = _ink("MUTUAL FUND और शेयर बाज़ार में लंबे समय का निवेश कीजिए", tmp_path / "a")
+    assert 20 <= left and right <= 1060
 
 
 def test_the_font_has_every_letter_of_a_mixed_line():

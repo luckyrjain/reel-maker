@@ -187,6 +187,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `media_policy.py` | the media policy (Phase 8g, split out of `asset_sourcer.py`): `sniff_ok()` (magic bytes), `image_ok()` (Pillow decode, 50 Mpx / 20 Mpx WebP, TIFF tile guard), `fit_image()` (downscale) + `OversizedImage`, `refusal_marker()` / `refusal_stamp()` / `refusal_recorded()` (`.refused` markers), `require_media()`, `cached_media_ok()`. Admits, downscales or refuses bytes it is handed and never fetches; depends on nothing in `safe_fetch` or `asset_sourcer`; Pillow is imported lazily |
 | `render_output.py` | Phase 8h (C3): the one owner of the eight `Cut` columns a successful render writes together and replaces wholesale, and of the publish-time staleness checks on two of them. `RENDER_ARTIFACT_COLUMNS`; frozen `RenderOutput` (video path, candidate thumbnails, duration, black-frame beats, subtitle path — `thumbnail_path` is `candidates[0]`); `record(db, cut, output)` (computes into locals, then one assignment block: all or none in memory; no commit/flush/refresh/expire; called by `render_cut` after `composite_cut()` and its posted-while-rendering refresh); `compute_pins_fingerprint()` / `compute_pins_fingerprint_for_render()` / `EMPTY_PINS_FINGERPRINT` / `compute_guide_fingerprint()` (moved here unchanged); `assert_pins_not_stale()` / `assert_guide_not_stale()` (`None` skips without computing, else `ValueError`). Depends on `api.models` and the standard library only |
 | `pricing.py` | `hf_image_cost_usd()` / `hf_video_cost_usd()` — HF asset-generation cost (0 until configured) |
+| `ass.py` | Lines with Hindi in them, as a subtitle file that libass draws: `drawtext` joins the letters in one ffmpeg version only |
 | `spoken_captions.py` | On-screen captions that show every spoken word on its own time, unless the operator wrote the lines |
 | `tts.py` | `EdgeTTSProvider`/`KokoroProvider`/`SilentProvider`; `synthesize()` + `fit_to_length()` (one rate for all beats, at most ±25%); `audio_duration()` (public since Phase 8h); `CURATED_EDGE_VOICES` |
 | `captions.py` | `transcribe_audio()` — one Whisper pass producing both `.words` (burned-in text) and `.segments` (SRT export); no-op if Whisper isn't installed |
@@ -235,7 +236,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-113 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6471 tests run by default / 6472 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+113 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6473 tests run by default / 6474 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -289,7 +290,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_tasks_real_db.py` | 7 | `test_publish_registry.py` | 7 |
 | `test_observability.py` | 7 | `test_instagram_publisher.py` | 7 |
 | `test_guide_schema.py` | 7 | `test_asset_sourcer_names.py` | 7 |
-| `test_hindi.py` | 87 | | |
+| `test_hindi.py` | 89 | | |
 | `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 28 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
 | `test_child_db_user.py` | 3 | `test_packages.py` | 1 |

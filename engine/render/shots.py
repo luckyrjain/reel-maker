@@ -94,6 +94,9 @@ def build(clips: list[Path], duration_s: float, output: Path, *, width: int, hei
     shots = plan([seconds for _, seconds in good], duration_s)
     args = ["ffmpeg", "-y", "-v", "error"]
     chains = []
+    # The little more is part of the last shot. Padding the joined picture instead does nothing in ffmpeg 7.1,
+    # the version in the app's own container, and a scene that is a hundredth too short fails the render.
+    shots[-1] = shots[-1]._replace(length_s=shots[-1].length_s + 0.5)
     for i, shot in enumerate(shots):
         # -stream_loop: a clip shorter than its shot starts again instead of ending early
         args += ["-stream_loop", "-1", "-ss", f"{shot.start_s:.3f}", "-t", f"{shot.length_s + 0.5:.3f}",
@@ -108,7 +111,7 @@ def build(clips: list[Path], duration_s: float, output: Path, *, width: int, hei
             f"setpts=PTS-STARTPTS[s{i}]"
         )
     joined = "".join(f"[s{i}]" for i in range(len(shots)))
-    chains.append(f"{joined}concat=n={len(shots)}:v=1:a=0,tpad=stop_mode=clone:stop_duration=0.5[out]")
+    chains.append(f"{joined}concat=n={len(shots)}:v=1:a=0[out]")
     args += ["-filter_complex", ";".join(chains), "-map", "[out]", "-an",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-r", str(fps), str(output)]
     result = subprocess.run(args, capture_output=True, text=True, timeout=_TIMEOUT_S)

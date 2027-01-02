@@ -32,6 +32,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from engine.hindi import has_hindi
 from engine.render import shots
+from engine.render.ass import ass_filter, write_ass
 
 _log = logging.getLogger(__name__)
 
@@ -219,8 +220,8 @@ _FONT_CANDIDATES = [
 ]
 
 
-# Fonts that have the Hindi letters AND the English ones, because drawtext takes one font for a line
-# and "SIP में ₹500" needs both. (Noto Sans Devanagari has no English letters.)
+# Fonts that have the Hindi letters AND the English ones, so that "SIP में ₹500" is in one style.
+# (Noto Sans Devanagari has no English letters.)
 _HINDI_FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf",
     "/System/Library/Fonts/Kohinoor.ttc",
@@ -236,11 +237,9 @@ def _ffmpeg_font(line: str = "") -> str:
 
 
 @lru_cache(maxsize=1)
-def _ffmpeg_joins_letters() -> bool:
-    """Hindi letters change shape and place beside each other. drawtext does that since ffmpeg 6.1, the
-    version that also brought `y_align`; an older one draws "कि" as "क" with the sign on the wrong side."""
-    shown = subprocess.run(["ffmpeg", "-hide_banner", "-h", "filter=drawtext"], capture_output=True, text=True)
-    return "y_align" in shown.stdout
+def _ffmpeg_has_libass() -> bool:
+    shown = subprocess.run(["ffmpeg", "-hide_banner", "-h", "filter=ass"], capture_output=True, text=True)
+    return "Filter ass" in shown.stdout
 
 
 def require_letters(text: str) -> None:
@@ -251,8 +250,8 @@ def require_letters(text: str) -> None:
     if not _ffmpeg_font(text):
         raise ValueError("This reel has Hindi in it, and no font for Hindi letters is installed. "
                          "Rebuild the app (docker compose build), or install fonts-lohit-deva.")
-    if not _ffmpeg_joins_letters():
-        raise ValueError("This reel has Hindi in it, and this ffmpeg cannot join Hindi letters. It needs ffmpeg 6.1 or newer.")
+    if not _ffmpeg_has_libass():
+        raise ValueError("This reel has Hindi in it, and this ffmpeg was built without libass, which draws the Hindi letters.")
 
 
 def _fit_font_size(line: str) -> int:
@@ -262,39 +261,9 @@ def _fit_font_size(line: str) -> int:
     if not font:
         return size
     from PIL import ImageFont
-    width = ImageFont.truetype(font, size).getlength(line)
+    width = ImageFont.truetype(font, size).getlength(line.replace("\n", " "))
     limit = TARGET_W * 0.95
     return size if width <= limit else max(1, int(size * limit / width))
-
-
-def _pieces(line: str) -> list[tuple[str, str]]:
-    """(text, x position) for each drawtext that a line needs. HarfBuzz takes the rules for joining letters
-    from the first letter of the text, and drawtext gives it the whole line: in "SIP में निवेश" those are the
-    English ones, and the Hindi comes out as loose signs on top of each other. So the English words before the
-    first Hindi word are drawn on their own. English after Hindi needs nothing."""
-    middle = "(w-text_w)/2"
-    first = re.search("[\u0900-\u0963\u0966-\u097f]", line)   # not "।", which has no rules of its own
-    at = first.start() if first else 0
-    font = _ffmpeg_font(line)
-    if not re.search("[A-Za-z]", line[:at]) or not font:
-        return [(line, middle)]
-    from PIL import ImageFont
-    sized = ImageFont.truetype(font, _fit_font_size(line))
-    head, whole = sized.getlength(_curly(line[:at])), sized.getlength(_curly(line[:at])) + sized.getlength(_curly(line[at:]))
-    left = (TARGET_W - whole) / 2
-    return [(line[:at].rstrip(), f"{left:.0f}"), (line[at:], f"{left + head:.0f}")]
-
-
-def _look(line: str, color: str) -> str:
-    """Font, and for Hindi the strokes around it: its font has one weight only, which is thin next to the
-    bold English one. `y_align=font` keeps the bar on top of the letters at one height from line to line."""
-    font = _ffmpeg_font(line)
-    clause = f":fontfile={font}" if font else ""
-    return clause + (f":borderw={_HINDI_STROKE}:bordercolor={color}:y_align=font" if has_hindi(line) else "")
-
-
-def _curly(text: str) -> str:
-    return text.replace("'", "’")   # curly apostrophe — safe in filter string
 
 
 def _escape_drawtext(text: str) -> str:
@@ -315,7 +284,7 @@ def _escape_drawtext(text: str) -> str:
     function leaves alone.
     """
     text = text.replace("\\", "\\\\")
-    text = _curly(text)
+    text = text.replace("'", "’")   # curly apostrophe — safe in filter string
     text = text.replace(":", "\\:")
     return text
 
@@ -460,9 +429,11 @@ def _build_text_filter(
     beat_transcripts: list[list | None] | None = None,
     text_color: str = DEFAULT_TEXT_COLOR,
     spoken: list[list] | None = None,
+    ass_path: Path | None = None,
 ) -> str:
     """
-    Build an FFmpeg drawtext filter chain.
+    Build the FFmpeg filter chain for the text: a drawtext for each line, and one `ass` filter for all
+    lines with Hindi in them, which are written to `ass_path` (see engine/render/ass.py for why).
 
     Each on_screen_text line is shown sequentially for its proportional share
     of the beat's duration (duration / n lines). When Whisper transcripts are
@@ -473,7 +444,10 @@ def _build_text_filter(
     """
     if text_color not in _CURATED_TEXT_COLOR_NAMES:
         text_color = DEFAULT_TEXT_COLOR   # defense in depth — see CURATED_TEXT_COLORS' docstring
+    font = _ffmpeg_font()
+    font_clause = f":fontfile={font}" if font else ""
     parts: list[str] = []
+    hindi_lines: list[tuple[str, float, float, int]] = []
     t_start = 0.0
 
     for bi, (beat, duration) in enumerate(zip(beats, beat_durations)):
@@ -510,19 +484,27 @@ def _build_text_filter(
             ]
 
         for line, seg_start, seg_end in timed:
-            for piece, x in _pieces(line):
-                escaped = _escape_drawtext(piece)
-                parts.append(
-                    f"drawtext=enable='between(t,{seg_start:.3f},{seg_end:.3f})'"
-                    f":text='{escaped}'"
-                    f":expansion=none"
-                    f"{_look(line, text_color)}"
-                    f":fontsize={_fit_font_size(line)}:fontcolor={text_color}"
-                    f":shadowcolor=black@0.85:shadowx=2:shadowy=2"
-                    f":x={x}:y={_TEXT_Y}"
-                )
+            if has_hindi(line):
+                hindi_lines.append((line, seg_start, seg_end, _fit_font_size(line)))
+                continue
+            escaped = _escape_drawtext(line)
+            parts.append(
+                f"drawtext=enable='between(t,{seg_start:.3f},{seg_end:.3f})'"
+                f":text='{escaped}'"
+                f":expansion=none"
+                f"{font_clause}"
+                f":fontsize={_fit_font_size(line)}:fontcolor={text_color}"
+                f":shadowcolor=black@0.85:shadowx=2:shadowy=2"
+                f":x=(w-text_w)/2:y={_TEXT_Y}"
+            )
 
         t_start += duration
+
+    if hindi_lines:
+        font = _ffmpeg_font(hindi_lines[0][0])
+        write_ass(hindi_lines, ass_path, font=font, color=text_color, width=TARGET_W, height=TARGET_H,
+                  top=_TEXT_Y, stroke=_HINDI_STROKE)
+        parts.append(ass_filter(ass_path, font))
 
     return ",".join(parts) if parts else "null"
 
@@ -771,6 +753,7 @@ def composite_cut(
     # Named per attempt, so unlike the old fixed name nothing ever overwrites it: both intermediates
     # have to be removed on EVERY exit, not just the ffmpeg-exit-code path (see the finally below).
     tmp_path = output_path.with_suffix(f".{attempt}.tmp.mp4")
+    ass_path = output_path.with_suffix(f".{attempt}.ass")
 
     # `stack` owns closing every real VideoFileClip/AudioFileClip opened
     # anywhere in this render, at whatever depth — _build_beat_clip() and its
@@ -852,7 +835,7 @@ def composite_cut(
                 (tr.words or None) if tr else None for tr in transcripts
             ]
             spoken = _build_spoken_captions(beats, beat_durations, beat_vo_paths, transcripts)
-            text_filter = _build_text_filter(beats, beat_durations, beat_transcripts, text_color, spoken)
+            text_filter = _build_text_filter(beats, beat_durations, beat_transcripts, text_color, spoken, ass_path)
             # Write to a temp path first; atomic replace so a killed process never
             # leaves a half-written servable file.
             ffmpeg_args = _build_ffmpeg_args(
@@ -903,6 +886,7 @@ def composite_cut(
             subtitle_path = srt_writer.write_srt(srt_cues, output_path.with_suffix(".srt"))
         finally:
             notxt_path.unlink(missing_ok=True)
+            ass_path.unlink(missing_ok=True)
             tmp_path.unlink(missing_ok=True)   # a no-op once os.replace moved it
             try:
                 final.close()
