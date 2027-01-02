@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import uuid
 from contextlib import ExitStack, contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +30,7 @@ from moviepy import (
 from moviepy.audio.fx import AudioFadeIn, AudioFadeOut
 from PIL import Image, ImageDraw, ImageFont
 
+from engine.hindi import has_hindi
 from engine.render import shots
 
 _log = logging.getLogger(__name__)
@@ -217,22 +219,60 @@ _FONT_CANDIDATES = [
 ]
 
 
-def _ffmpeg_font() -> str:
-    for p in _FONT_CANDIDATES:
+# Fonts that have the Hindi letters AND the English ones, because drawtext takes one font for a line
+# and "SIP में ₹500" needs both. (Noto Sans Devanagari has no English letters.)
+_HINDI_FONT_CANDIDATES = [
+    "/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf",
+    "/System/Library/Fonts/Kohinoor.ttc",
+    "/usr/share/fonts/lohit-devanagari-fonts/Lohit-Devanagari.ttf",
+]
+
+
+def _ffmpeg_font(line: str = "") -> str:
+    for p in _HINDI_FONT_CANDIDATES if has_hindi(line) else _FONT_CANDIDATES:
         if Path(p).exists():
             return p
     return ""
 
 
+@lru_cache(maxsize=1)
+def _ffmpeg_joins_letters() -> bool:
+    """Hindi letters change shape and place beside each other. drawtext does that since ffmpeg 6.1, the
+    version that also brought `y_align`; an older one draws "कि" as "क" with the sign on the wrong side."""
+    shown = subprocess.run(["ffmpeg", "-hide_banner", "-h", "filter=drawtext"], capture_output=True, text=True)
+    return "y_align" in shown.stdout
+
+
+def require_letters(text: str) -> None:
+    """Stop before any work when this computer cannot draw the Hindi in `text`: a finished video with
+    empty boxes looks like a success."""
+    if not has_hindi(text):
+        return
+    if not _ffmpeg_font(text):
+        raise ValueError("This reel has Hindi in it, and no font for Hindi letters is installed. "
+                         "Rebuild the app (docker compose build), or install fonts-lohit-deva.")
+    if not _ffmpeg_joins_letters():
+        raise ValueError("This reel has Hindi in it, and this ffmpeg cannot join Hindi letters. It needs ffmpeg 6.1 or newer.")
+
+
 def _fit_font_size(line: str) -> int:
     """The normal size, or smaller for a line (capitals, mostly) that would not fit the width."""
-    font = _ffmpeg_font()
+    font = _ffmpeg_font(line)
+    size = _FONT_SIZE * _HINDI_SCALE_PCT // 100 if has_hindi(line) else _FONT_SIZE
     if not font:
-        return _FONT_SIZE
+        return size
     from PIL import ImageFont
-    width = ImageFont.truetype(font, _FONT_SIZE).getlength(line)
+    width = ImageFont.truetype(font, size).getlength(line)
     limit = TARGET_W * 0.95
-    return _FONT_SIZE if width <= limit else max(1, int(_FONT_SIZE * limit / width))
+    return size if width <= limit else max(1, int(size * limit / width))
+
+
+def _look(line: str, color: str) -> str:
+    """Font, and for Hindi the strokes around it: its font has one weight only, which is thin next to the
+    bold English one. `y_align=font` keeps the bar on top of the letters at one height from line to line."""
+    font = _ffmpeg_font(line)
+    clause = f":fontfile={font}" if font else ""
+    return clause + (f":borderw={_HINDI_STROKE}:bordercolor={color}:y_align=font" if has_hindi(line) else "")
 
 
 def _escape_drawtext(text: str) -> str:
@@ -323,6 +363,8 @@ def _build_spoken_captions(beats: list[dict], durations: list[float],
 
 
 _FONT_SIZE = 60
+_HINDI_STROKE = 2
+_HINDI_SCALE_PCT = 115       # the Hindi font draws smaller letters at the same size
 _TEXT_Y = int(TARGET_H * TEXT_Y_CENTER) - _FONT_SIZE // 2  # single centred line at 73%
 DEFAULT_TEXT_COLOR = "white"
 
@@ -345,8 +387,8 @@ _CURATED_TEXT_COLOR_NAMES = {c for c, _ in CURATED_TEXT_COLORS}
 # Shortest on-screen / caption window the proportional fallbacks will place.
 _MIN_SPAN_S = 0.3
 
-# VO sentence boundaries for the proportional fallbacks: . ! ? and the em dash.
-_SENTENCE_SPLIT_RE = re.compile(r"[.!?\u2014]+")
+# VO sentence boundaries for the proportional fallbacks: . ! ?, the Hindi full stops and the em dash.
+_SENTENCE_SPLIT_RE = re.compile(r"[.!?\u0964\u0965\u2014]+")
 
 
 def _split_vo_sentences(vo: str | None) -> list[str]:
@@ -409,8 +451,6 @@ def _build_text_filter(
     """
     if text_color not in _CURATED_TEXT_COLOR_NAMES:
         text_color = DEFAULT_TEXT_COLOR   # defense in depth — see CURATED_TEXT_COLORS' docstring
-    font = _ffmpeg_font()
-    font_clause = f":fontfile={font}" if font else ""
     parts: list[str] = []
     t_start = 0.0
 
@@ -453,7 +493,7 @@ def _build_text_filter(
                 f"drawtext=enable='between(t,{seg_start:.3f},{seg_end:.3f})'"
                 f":text='{escaped}'"
                 f":expansion=none"
-                f"{font_clause}"
+                f"{_look(line, text_color)}"
                 f":fontsize={_fit_font_size(line)}:fontcolor={text_color}"
                 f":shadowcolor=black@0.85:shadowx=2:shadowy=2"
                 f":x=(w-text_w)/2:y={_TEXT_Y}"

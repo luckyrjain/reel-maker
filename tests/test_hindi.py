@@ -1,0 +1,316 @@
+"""Reels in Hindi: a voice that says the words, letters that are drawn, and AI models that answer in Hindi."""
+import json
+import logging
+import os
+import subprocess
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+from PIL import Image
+
+from engine.generation.beat_enrichment import _enrich_with_insight
+from engine.generation.context_enricher import llm_enrich
+from engine.generation.guide_schema import MasterGuide
+from engine.generation.hook_variants import build_hook_variant_messages
+from engine.generation.llm_judge import Judgement, build_judge_messages
+from engine.generation.prompt import build_messages, build_visuals_messages
+from engine.generation.script_parser import BeatStub, derive_on_screen, parse
+from engine.hindi import PICTURES_IN_ENGLISH, WRITE_IN_HINDI, guide_is_hindi, has_hindi, is_hindi
+from engine.render import compositor
+from engine.render.spoken_captions import is_automatic, spoken_captions, split_captions
+from engine.render.tts import EdgeTTSProvider, KokoroProvider, _normalize_for_tts, get_tts_provider
+from tests.test_generate_task import _generation_context, _reel, _valid_guide_raw
+from tests.test_structured_niche import _run, _UselessLLM
+from worker.tasks import generate
+from worker.tasks.generate import _combined_score, _generate_caption_hashtags, _run_standard_path_attempts
+
+VO = "हर महीने SIP में ₹500 डालिए। छोटी रकम भी बड़ी बन सकती है, लेकिन रुकिए मत!"
+TOPIC = "पैसे बचाने के आसान तरीके। हर महीने थोड़ा पैसा अलग रखिए।"
+
+
+def _text(messages):
+    return "\n".join(m["content"] for m in messages)
+
+
+def _guide(lines=("क्या पैसा घट रहा है?", VO, "आज ही शुरू कीजिए।"), shown=None):
+    raw = json.loads(_valid_guide_raw())
+    for beat, line in zip(raw["cuts"][0]["beats"], lines):
+        beat["vo_script"] = line
+        beat["on_screen_text"] = shown or [line]
+    return json.dumps(raw)
+
+
+# ── what counts as Hindi ─────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("text,any_hindi,mostly", [
+    (VO, True, True),
+    ("The word नमस्ते means hello in Hindi.", True, False),
+    ("HOOK\n[Visual: an empty wallet on a wooden table]\nक्या आपकी बचत हर साल घट रही है?", True, True),
+    ("[Visual: a long and careful look at an old wooden table with an empty wallet on it] पैसा घटता है।", True, True),
+    ("SIP और mutual fund में invest करना best है", True, True),
+    ("paise bachao", False, False),
+    ("It ends here।", False, False),     # the full stop alone is no Hindi
+    ("", False, False), (None, False, False),
+])
+def test_what_counts_as_hindi(text, any_hindi, mostly):
+    assert (has_hindi(text), is_hindi(text)) == (any_hindi, mostly)
+
+
+def test_a_silent_guide_counts_by_what_it_shows():
+    raw = json.loads(_guide(lines=("", "", ""), shown=["पैसे बचाइए"]))
+    assert guide_is_hindi(MasterGuide(**raw)) and guide_is_hindi(MasterGuide(**raw).cuts[0])
+    assert not guide_is_hindi(MasterGuide(**json.loads(_valid_guide_raw())))
+
+
+# ── the voice ────────────────────────────────────────────────────────────────
+
+def test_vowel_signs_reach_the_voice_and_accents_do_not():
+    assert _normalize_for_tts("पैसे ज़रूरी हैं। Martínez isnt ready") == "पैसे ज़रूरी हैं। Martinez isn't ready"
+
+
+@pytest.mark.parametrize("chosen,default,text,used", [
+    ("en-IN-NeerjaNeural", "", VO, "hi-IN-SwaraNeural"),
+    ("en-US-GuyNeural", "", VO, "hi-IN-MadhurNeural"),
+    (None, "", VO, "hi-IN-MadhurNeural"),
+    (None, "en-IN-NeerjaNeural", VO, "hi-IN-SwaraNeural"),
+    (None, "", "The word नमस्ते means hello.", "hi-IN-MadhurNeural"),   # an English voice would leave it out
+    ("hi-IN-SwaraNeural", "", VO, "hi-IN-SwaraNeural"),
+    ("hi-IN-SwaraNeural", "", "paise bachao", "hi-IN-SwaraNeural"),
+    ("en-IN-NeerjaNeural", "", "Save money.", "en-IN-NeerjaNeural"),
+])
+def test_hindi_words_get_a_hindi_voice(tmp_path, monkeypatch, chosen, default, text, used):
+    monkeypatch.setattr("engine.render.tts.settings.tts_provider", "edge")
+    monkeypatch.setattr("engine.render.tts.settings.edge_voice", default)
+    assert get_tts_provider(tmp_path, voice=chosen, text=text).voice == used
+
+
+def test_kokoro_speaks_english_only(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr("engine.render.tts.settings.tts_provider", "kokoro")
+    monkeypatch.setitem(__import__("sys").modules, "kokoro", MagicMock())
+    assert isinstance(get_tts_provider(tmp_path, text="Save money."), KokoroProvider)
+    with caplog.at_level(logging.WARNING):
+        assert isinstance(get_tts_provider(tmp_path, text=VO), EdgeTTSProvider)
+    assert "English only" in caplog.text
+
+
+# ── captions ─────────────────────────────────────────────────────────────────
+
+def test_the_hindi_full_stop_ends_a_sentence():
+    assert derive_on_screen(VO) == ["हर महीने SIP में ₹500 डालिए", "छोटी रकम भी बड़ी बन सकती है,"]
+    assert is_automatic(VO, derive_on_screen(VO))
+    assert split_captions("पैसा घटता है। रुकिए मत!") == [["पैसा", "घटता", "है।"], ["रुकिए", "मत!"]]
+    assert compositor._split_vo_sentences("एक। दो॥ तीन") == ["एक", "दो", "तीन"]
+    beats = parse("पहला वाक्य यह है। दूसरा वाक्य यह है। तीसरा वाक्य यह है।", own_script=True)
+    assert [b.vo_script for b in beats] == ["पहला वाक्य यह है।", "दूसरा वाक्य यह है।", "तीसरा वाक्य यह है।"]
+
+
+def test_captions_start_on_the_words_that_the_hindi_voice_reports():
+    # as Swara really reported it, for "पैसे बचाना आसान है। हर महीने SIP में 500 रुपये डालिए।"
+    spoken = [("पैसे", .1), ("बचाना", .64), ("आसान", 1.25), ("है", 1.66), ("हर", 2.84), ("महीने", 3.17), ("SIP", 3.59),
+              ("में", 3.88), ("500", 4.05), ("रुपये", 4.64), ("डालिए", 5.03)]
+    cues = spoken_captions("पैसे बचाना आसान है। हर महीने SIP में 500 रुपये डालिए।", 6.0, spoken)
+    assert [(c.text, c.start_s) for c in cues] == [
+        ("पैसे बचाना आसान है।", 0.0), ("हर महीने SIP में 500", 2.84), ("रुपये डालिए।", 4.64)]
+
+
+def _filter(line, color="white"):
+    return compositor._build_text_filter([{"on_screen_text": [line], "vo_script": ""}], [2.0], text_color=color)
+
+
+def test_only_lines_with_hindi_change_their_look(monkeypatch, tmp_path):
+    hindi, english = tmp_path / "hi.ttf", tmp_path / "en.ttf"
+    hindi.touch(), english.touch()
+    monkeypatch.setattr(compositor, "_HINDI_FONT_CANDIDATES", [str(hindi)])
+    monkeypatch.setattr(compositor, "_FONT_CANDIDATES", [str(english)])
+    monkeypatch.setattr("PIL.ImageFont.truetype", lambda *_a: MagicMock(getlength=lambda _line: 10))
+    shown = _filter("SIP में ₹500", "yellow")
+    assert f"fontfile={hindi}:borderw=2:bordercolor=yellow:y_align=font" in shown and "fontsize=69:" in shown
+    plain = _filter("SIP 500")
+    assert f"fontfile={english}:fontsize=60:" in plain and "border" not in plain and "y_align" not in plain
+
+
+def test_a_computer_that_cannot_draw_hindi_says_so_before_the_work(monkeypatch):
+    monkeypatch.setattr(compositor, "_HINDI_FONT_CANDIDATES", [])
+    compositor.require_letters("English needs nothing new")
+    with pytest.raises(ValueError, match="no font for Hindi letters"):
+        compositor.require_letters(VO)
+    monkeypatch.setattr(compositor, "_HINDI_FONT_CANDIDATES", [__file__])
+    monkeypatch.setattr(compositor, "_ffmpeg_joins_letters", lambda: False)
+    with pytest.raises(ValueError, match="ffmpeg 6.1"):
+        compositor.require_letters(VO)
+
+
+def _hindi_font():
+    font = compositor._ffmpeg_font("क")
+    if not font:
+        assert not os.environ.get("CI"), "fonts-lohit-deva is not installed in CI"
+        pytest.skip("needs fonts-lohit-deva")
+    return font
+
+
+def _box(line: str, out: Path):
+    """Where the real filter draws a line."""
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=1080x1920:d=1", "-vf", _filter(line),
+                    "-frames:v", "1", str(out)], check=True)
+    return Image.open(out).convert("L").point(lambda v: 255 if v > 128 else 0).getbbox()
+
+
+def test_real_ffmpeg_draws_and_joins_the_letters(tmp_path):
+    _hindi_font()
+    compositor.require_letters("क्ष")
+    left, top, right, bottom = _box("क्ष", tmp_path / "a.png")
+    assert abs((top + bottom) / 2 - 1920 * compositor.TEXT_Y_CENTER) < 40
+    # joined, the two letters are one sign; not joined, they stand side by side as in "कष"
+    apart = _box("कष", tmp_path / "b.png")
+    assert right - left < 0.8 * (apart[2] - apart[0])
+
+
+def test_the_font_has_every_letter_of_a_mixed_line():
+    from PIL import ImageFont
+    font = ImageFont.truetype(_hindi_font(), 60)
+    missing = font.getmask("\uffff").getbbox(), bytes(font.getmask("\uffff"))
+    for ch in "कखगघचछजझटठडढणतथदधनपफबभमयरलवशषसहअआइईउऊएऐओऔऋॐ०१२३।॥" "AZaz09₹$%&?!.,:;-–—’“”()":
+        assert (font.getmask(ch).getbbox(), bytes(font.getmask(ch))) != missing, ch
+
+
+# ── what the AI models are told ──────────────────────────────────────────────
+
+def _said_to(call):
+    llm = _UselessLLM()
+    call(llm)
+    return llm.prompts[0]
+
+
+PROMPTS = {
+    "script": lambda t: _text(build_messages(t, "money", ["youtube_shorts"], "voiceover", {"youtube_shorts": 45.0})),
+    "hooks": lambda t: _text(build_hook_variant_messages(t, t, "money")),
+    "caption": lambda t: _said_to(lambda llm: _generate_caption_hashtags([t], "money", llm)),
+    "topic": lambda t: _said_to(lambda llm: llm_enrich(t, "money", llm)),
+}
+
+
+@pytest.mark.parametrize("name", PROMPTS)
+def test_every_writing_model_is_told_to_write_hindi_only_for_hindi(name):
+    assert WRITE_IN_HINDI in PROMPTS[name](TOPIC)
+    for english in ("Easy ways to save money.", "The word नमस्ते means hello in Hindi, and it is old."):
+        assert "Hindi in Devanagari" not in PROMPTS[name](english)
+
+
+def _visuals(vo):
+    return _text(build_visuals_messages([{"index": 0, "beat_type": "body", "duration_s": 3.0, "vo_script": vo}], "money"))
+
+
+def test_pictures_are_described_in_english():
+    assert PICTURES_IN_ENGLISH in PROMPTS["script"](TOPIC)
+    assert PICTURES_IN_ENGLISH in _visuals(VO) and PICTURES_IN_ENGLISH not in _visuals("Save money.")
+
+
+def test_the_judge_knows_that_hindi_is_meant():
+    assert "in Hindi on purpose" in _text(build_judge_messages(TOPIC, MasterGuide(**json.loads(_guide()))))
+    assert "Hindi" not in _text(build_judge_messages("a topic", MasterGuide(**json.loads(_valid_guide_raw()))))
+
+
+def test_a_topic_that_comes_back_in_english_is_not_used():
+    llm = MagicMock()
+    llm.complete.return_value = "Easy ways to save money."
+    assert llm_enrich(TOPIC, "money", llm) is None
+    assert llm_enrich("Save money", "money", llm) == "Easy ways to save money."
+    llm.complete.return_value = TOPIC + " लेकिन क्यों?"
+    assert llm_enrich(TOPIC, "money", llm) == TOPIC + " लेकिन क्यों?"
+
+
+# ── scoring and the steps that know English words only ───────────────────────
+
+def _judged(score, guide, rule):
+    with patch.object(generate, "get_enrichment_provider"), \
+            patch.object(generate, "judge", return_value=Judgement(score, ["Shareability: dry"], None)) as judge:
+        return _combined_score(rule, ["no English word"], MasterGuide(**json.loads(guide)), TOPIC), judge.called
+
+
+def test_the_judge_alone_scores_a_hindi_script():
+    assert _judged(90, _guide(), rule=20) == ((90, ["Shareability: dry"], []), True)
+    assert _judged(90, _valid_guide_raw(), rule=20) == ((20, ["no English word"], []), False)
+    assert _judged(90, _valid_guide_raw(), rule=60)[0][0] == 78
+
+
+def _attempts(answers, topic=TOPIC, scored=90):
+    reel = _reel()
+    reel.context = topic
+    llm = MagicMock()
+    llm.complete.side_effect = answers
+    ctx = _generation_context(reel, MagicMock(), llm=llm, active_notes=["my note"])
+    with patch.object(generate, "metered_call", side_effect=lambda _db, _id, stage, model, call, **_k:
+                      call(MagicMock(complete=model.complete, detail={})) if stage == "generate" else None), \
+            patch.object(generate, "enforce_budget"), patch.object(generate, "heartbeat"), \
+            patch.object(generate, "get_enrichment_provider"), patch.object(generate, "_maybe_regenerate_caption_hashtags"), \
+            patch.object(generate, "_combined_score", return_value=(scored, [], [])):
+        result = _run_standard_path_attempts(ctx, None)
+    return result, [_text(c.args[0]) for c in llm.complete.call_args_list], ctx.job.meta
+
+
+def test_an_english_script_for_a_hindi_topic_is_asked_for_again():
+    result, asked, _ = _attempts([_valid_guide_raw(), _guide()])
+    assert guide_is_hindi(result.guide) and len(asked) == 2
+    assert "The script was not in Hindi" in asked[1] and "my note" in asked[1]
+
+
+def test_three_english_scripts_for_a_hindi_topic_are_no_reel():
+    result, asked, _ = _attempts([_valid_guide_raw()] * 3)
+    assert result.guide is None and "your text is in Hindi" in str(result.exc) and len(asked) == 3
+
+
+def test_an_english_topic_is_not_checked_for_hindi():
+    result, asked, _ = _attempts([_valid_guide_raw()], topic="Save money")
+    assert result.guide is not None and len(asked) == 1
+
+
+def test_a_weak_hindi_script_was_judged_all_the_same():
+    """Its rule score is low, which for an English script means that the judge was never asked."""
+    result, _, meta = _attempts([_guide()] * 3, scored=40)
+    assert result.guide is not None and "floors_unmeasured" not in meta
+
+
+def test_nothing_is_added_to_a_hindi_script():
+    stub = BeatStub(index=0, beat_type="body", section="", player="Warren Buffett", vo_script=VO, duration_s=4.0)
+    llm = MagicMock()
+    _enrich_with_insight([stub], TOPIC, llm, "money")
+    assert stub.vo_script == VO and not llm.complete.called
+    beats = [BeatStub(index=i, beat_type=t, section="", player="", vo_script=VO, duration_s=4.0)
+             for i, t in enumerate(("hook", "body", "cta"))]
+    with patch("tests.test_structured_niche._stubs", return_value=beats), \
+            patch.object(generate, "_make_conflict_stub") as conflict:
+        guide, _ = _run("money", text=TOPIC)
+    assert not conflict.called and len(guide.cuts[0].beats) == 3
+
+
+# ── the render ───────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("mode,said", [("voiceover", True), ("music_only", False)])
+def test_the_render_looks_at_what_is_said_and_shown(mode, said):
+    from tests.test_render_task import _FAKE_SRT_PATH, _cut, _job
+    from tests.test_render_task import _reel as render_reel
+    from worker.tasks.render import render_cut
+    from api import models
+
+    job, cut, reel = _job(), _cut(), render_reel()
+    reel.voiceover_mode = mode
+    cut.guide = {**cut.guide, "beats": [{**b, "vo_script": VO, "on_screen_text": ["रुकिए मत"]} for b in cut.guide["beats"]]}
+    db = MagicMock()
+    db.get.side_effect = lambda model, _id: {models.Job: job, models.Cut: cut}.get(model, reel)
+    module = "worker.tasks.render."
+    with patch("worker.tasks.common.SessionLocal", return_value=db), patch(module + "get_asset_sourcer"), \
+            patch(module + "get_wiki_sourcer"), patch(module + "get_hf_sourcer"), patch(module + "get_hf_video_sourcer"), \
+            patch(module + "get_tts_provider") as voice, patch(module + "require_letters") as letters, \
+            patch(module + "resolve_or_reuse", return_value=[(MagicMock(), None)]), patch(module + "record_stage"), \
+            patch(module + "composite_cut", return_value=(18.0, ["thumb.jpg"], _FAKE_SRT_PATH)):
+        render_cut(1)
+    assert has_hindi(voice.call_args.kwargs["text"]) is said
+    assert "रुकिए मत" in letters.call_args.args[0]
+
+
+def test_the_form_offers_the_hindi_voices():
+    from fastapi.testclient import TestClient
+    from api.main import app
+    page = TestClient(app).get("/").text
+    assert 'value="hi-IN-SwaraNeural"' in page and "Hindi works too" in page

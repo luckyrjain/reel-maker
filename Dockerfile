@@ -10,8 +10,9 @@ FROM python:3.12-slim
 # dependency, must come from the OS package manager. Matches .github/workflows/ci.yml's
 # own ffmpeg install exactly, so what passes CI is what this image runs.
 #
-# fonts-*: the letters and the drawings of the lesson videos (engine/learning/lesson_video.py).
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-sil-andika fonts-dejavu-core fonts-noto-color-emoji \
+# fonts-*: the letters and the drawings of the lesson videos (engine/learning/lesson_video.py), and
+# fonts-lohit-deva for Hindi captions in reels (engine/render/compositor.py).
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-sil-andika fonts-dejavu-core fonts-noto-color-emoji fonts-lohit-deva \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

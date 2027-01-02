@@ -151,6 +151,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | File | Responsibility |
 |---|---|
 | `hidden_text.py` | `strip_tag_chars()` — removes invisible Unicode tag characters from operator text shown to a person and fed to an LLM (a reel's context and niche, performance notes), keeping only the England/Scotland/Wales flag emoji by an exact allowlist (stdlib-only; used by `create_reel`, `estimate_reel`, `create_note` and `generate.py`'s prompt seeding) (Phase 8c) |
+| `hindi.py` | What counts as Hindi in a reel, and what the AI models are told about it |
 | `names.py` | `person_names()` / `first_person_name()` — the one shared person-name extractor — strips leading sentence openers, excludes clubs/leagues/tournaments (stdlib-only; used by `evaluator.py`, `visual_fallback.py` and `asset_sourcer.py`) |
 | `observability.py` | `record_stage()` context manager — writes a `StageEvent` row on exit (success or failure); `paid_call_count()` |
 
@@ -234,7 +235,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-112 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6384 tests run by default / 6385 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+113 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6426 tests run by default / 6427 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -270,7 +271,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_from_cut.py` | 35 | `test_render_task.py` | 28 |
 | `test_sourcer_soft_limit.py` | 18 | `test_common.py` | 18 |
 | `test_visual_fallback.py` | 17 | `test_metrics_task.py` | 17 |
-| `test_llm_provider.py` | 18 | `test_tts.py` | 24 |
+| `test_llm_provider.py` | 18 | `test_tts.py` | 25 |
 | `test_reel_performance.py` | 16 | `test_guide_edit.py` | 16 |
 | `test_credentials_router.py` | 16 | `test_audio_text_sync.py` | 16 |
 | `test_state.py` | 15 | `test_asset_sourcer_cost.py` | 15 |
@@ -288,6 +289,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_tasks_real_db.py` | 7 | `test_publish_registry.py` | 7 |
 | `test_observability.py` | 7 | `test_instagram_publisher.py` | 7 |
 | `test_guide_schema.py` | 7 | `test_asset_sourcer_names.py` | 7 |
+| `test_hindi.py` | 42 | | |
 | `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 28 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
 | `test_child_db_user.py` | 3 | `test_packages.py` | 1 |

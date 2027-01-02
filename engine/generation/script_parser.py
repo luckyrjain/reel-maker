@@ -60,7 +60,7 @@ _MAX_LINE_CHARS = 28  # ~fontsize-60 safe width at 1080px
 def derive_on_screen(vo: str, max_items: int = 3) -> list[str]:
     """Derive on_screen_text segments from the vo_script — one per sentence, up to max_items."""
     vo = _clean_vo(vo)
-    sentences = [s.strip() for s in re.split(r"[.!?—]+", vo) if s.strip()]
+    sentences = [s.strip() for s in re.split(r"[.!?।॥—]+", vo) if s.strip()]
     result: list[str] = []
     for sent in sentences:
         words = sent.split()
@@ -216,7 +216,7 @@ def is_structured(context: str) -> bool:
 
 def _sentences(text: str) -> list[str]:
     found: list[str] = []
-    for part in re.split(r"(?<=[.!?।]) |\n+", text):
+    for part in re.split(r"(?<=[.!?।॥]) |\n+", text):
         said, before = _MARK_RE.sub("", part).strip(), _MARK_RE.sub("", found[-1]).strip() if found else ""
         if not part.strip():
             continue

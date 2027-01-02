@@ -14,7 +14,7 @@ from pathlib import Path
 from engine.generation.script_parser import _MAX_LINE_CHARS, derive_on_screen
 from engine.render.captions import CaptionSegment
 
-_SENTENCE_END = re.compile(r"[.!?…][\"'”’)]*$")
+_SENTENCE_END = re.compile(r"[.!?…।॥][\"'”’)]*$")
 _SHORT_FORM = re.compile(r"^(?:Dr|Mr|Mrs|Ms|St|vs|e\.g|i\.e)\.$", re.IGNORECASE)
 _PAUSE_END = re.compile(r"[,;:—–]$")
 _HAS_SOUND = re.compile(r"\w")

@@ -34,6 +34,7 @@ from engine.generation.prompt import build_messages, build_visuals_messages
 from engine.generation.script_parser import BeatStub
 from engine.generation import script_parser
 from engine.hidden_text import strip_tag_chars
+from engine.hindi import WRITE_IN_HINDI, guide_is_hindi, is_hindi
 from engine.generation.visual_fallback import (
     _fallback_visual,
     _first_person,
@@ -87,7 +88,10 @@ def _combined_score(
     shareability. A dimension below its floor (engine/generation/llm_judge.py::FLOORS) means the
     guide is refused outright, whatever the total — see docs/product.md.
     """
-    if rule < _JUDGE_RULE_MIN:
+    # The rules look for English words ("because", "but", "comment below"): they say nothing about a
+    # Hindi script, which would always fail them. The judge can read it, so it decides alone.
+    hindi = guide_is_hindi(guide)
+    if rule < _JUDGE_RULE_MIN and not hindi:
         return rule, rule_issues, []     # the judge never ran, so no floor was measured
     enrichment_llm = get_enrichment_provider()
     if db and reel_id:
@@ -112,7 +116,9 @@ def _combined_score(
         judgement = metered_call(db, reel_id, "judge", enrichment_llm, run_judge, attempt=attempt)
     else:
         judgement = judge(context, guide, enrichment_llm)
-    combined = int(rule * 0.4 + judgement.score * 0.6)
+    if hindi:
+        rule_issues = []
+    combined = judgement.score if hindi else int(rule * 0.4 + judgement.score * 0.6)
     failures = judgement.floor_failures()
     # The floor's own reason goes in the issues too: a refusal the operator cannot explain is not
     # much better than the bad guide it replaced.
@@ -189,6 +195,7 @@ def _generate_caption_hashtags(
             f"1. A caption: 1-2 punchy sentences, no hashtags, max 150 chars, hooks the viewer\n"
             f"2. Exactly 15 hashtags: no # prefix, mix of 5 broad / 5 niche / 5 trending\n\n"
             f'Return ONLY JSON: {{"caption": "...", "hashtags": ["tag1", ...]}}\n\n'
+            f"{WRITE_IN_HINDI + ' That is the caption. Write the hashtags in English letters.' + chr(10) * 2 if is_hindi(combined_vo) else ''}"
             f"SCRIPT:\n{combined_vo}\n"
             f"NICHE: {niche}"
         )},
@@ -268,7 +275,8 @@ def _generate_from_structured_script(
         metered_call(db, reel.id, "enrich", enrichment_llm, enrich)
 
     conflict_visual: dict[int, str] = {}
-    if not own_script and not _has_conflict_beat(stubs):
+    # _has_conflict_beat() knows English words only, so a Hindi script would get a second "but" every time.
+    if not own_script and not _has_conflict_beat(stubs) and not any(is_hindi(s.vo_script) for s in stubs):
         result = metered_call(db, reel.id, "enrich_conflict", enrichment_llm,
                               lambda m: _make_conflict_stub(context, m, index=len(stubs) - 1, niche=niche))
         if result:
@@ -597,6 +605,11 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
             last_exc = exc
             continue
 
+        if is_hindi(ctx.reel.context) and not guide_is_hindi(candidate):
+            last_exc = ValueError("the AI model wrote the script in English although your text is in Hindi")
+            feedback = [*ctx.active_notes, f"The script was not in Hindi. {WRITE_IN_HINDI}"]
+            continue
+
         candidate.niche = ctx.niche
         clean_guide(candidate, ctx.voiceover_mode)
         def enrich(m, candidate=candidate):
@@ -627,7 +640,7 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
         # value that 25 test sites unpack — so that case is recorded on the judge's own StageEvent
         # (`detail["floors_unmeasured"]`) instead of here. Widening the return is the better fix and
         # is a follow-up, not a thing to fake with a string.
-        judged = rule_s >= _JUDGE_RULE_MIN
+        judged = rule_s >= _JUDGE_RULE_MIN or guide_is_hindi(candidate)
 
         if last_score >= ctx.quality_threshold and not floor_failures:
             guide = candidate

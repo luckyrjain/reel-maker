@@ -11,6 +11,8 @@ import re
 
 from celery.exceptions import SoftTimeLimitExceeded
 
+from engine.hindi import WRITE_IN_HINDI, is_hindi
+
 _log = logging.getLogger(__name__)
 
 ENRICH_THRESHOLD = 60
@@ -158,7 +160,8 @@ def llm_enrich(context: str, niche: str, llm) -> str | None:
                 "- Make the first sentence a strong hook: a direct question, bold claim, "
                 "or direct address to the viewer\n"
                 "- Preserve all original facts — do not invent statistics or events\n"
-                "- Max 1200 words\n\n"
+                "- Max 1200 words\n"
+                f"{'- ' + WRITE_IN_HINDI + chr(10) if is_hindi(context) else ''}\n"
                 f"NICHE: {niche or 'general'}\n\n"
                 f"CONTEXT:\n{context}"
             ),
@@ -169,6 +172,9 @@ def llm_enrich(context: str, niche: str, llm) -> str | None:
         # default would wrap this prose as {"text": "..."} instead of returning it.
         result = llm.complete(messages, json_mode=False)
         if result and result.strip():
+            if is_hindi(context) and not is_hindi(result):
+                _log.warning("llm_enrich answered a Hindi text in English: the person's own text is used")
+                return None
             return result.strip()
         return None
     except SoftTimeLimitExceeded:

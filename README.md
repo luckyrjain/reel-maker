@@ -185,6 +185,8 @@ are in [the build spec](docs/specs/2026-12-learning-p0-build-spec.md).
 3. Choose **platforms** — YouTube Shorts and Instagram Reels are checked by default; TikTok is selectable too, but publishing isn't implemented for it (render/review only — see [Publishing](#publishing) below).
 4. Choose **voiceover mode**: `Voiceover` (AI voice), `Music only`, or `Silent`.
 5. Pick a **voice** (voiceover mode only) from a curated list of edge-tts neural voices (British/American/Australian/Irish/Indian, male/female) — or leave it on `Default` (`EDGE_VOICE` in `.env`, else `en-GB-RyanNeural`). This only applies when `TTS_PROVIDER=edge`; Kokoro always uses its own default voice.
+
+   **Hindi** works when it is written in Hindi letters. The captions and the voice are then Hindi, whichever voice you picked (Swara for a female one, Madhur for a male one), because the English voices leave Hindi words out without an error. English words and numbers may stand between them. Hindi in English letters ("paise bachao") counts as English: pick a Hindi voice for it yourself. Outside Docker, install `fonts-lohit-deva` and ffmpeg 6.1 or newer; the render says so if they are missing.
 6. Pick a **text color** for on-screen captions from a curated list (white/yellow/cyan/red/orange/black) — or leave it on `Default` (white).
 7. Choose a **target length**: 30s, 45s, 60s, 75s, or 90s.
 8. Choose **how the script is written**: `Decide for me`, `I wrote the script: use my words` (your words are used exactly as you wrote them, about 90 s; `[Visual: …]` lines say what to show and are not spoken), or `Write the script for me` (the full LLM path, 2–5 min).
@@ -396,7 +398,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (6384 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (6426 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)
