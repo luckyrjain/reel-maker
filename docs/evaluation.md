@@ -23,6 +23,9 @@ because each platform cut is separately publishable.
 
 Max deductions exceed 100; final score is clamped to 0–100.
 
+The axes look for English words, so they say nothing about a script in Hindi. For one, the judge alone gives the score, and no judge means
+50 points (see R-31 in the backlog: this has not been tried with a real model yet).
+
 | # | Axis | Max deduction | What it measures |
 |---|------|--------------|-----------------|
 | 1 | Retention Architecture | 20 | Hook quality (10) + open loops (5) + momentum shifts (5) |

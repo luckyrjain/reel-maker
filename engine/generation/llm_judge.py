@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from engine.generation.guide_schema import MasterGuide
 from engine.generation.llm import LLMProvider
 from engine.generation.niche import about_niche, is_football_niche
+from engine.hindi import guide_is_hindi
 
 
 class _JudgeResult(BaseModel):
@@ -44,11 +45,18 @@ class _JudgeResult(BaseModel):
     shareability_issue: str | None = None
 
 
+UNAVAILABLE = "LLM judge unavailable"
+
 _SYSTEM = """\
 You are a quality judge for short-form {video}.
 Score the GENERATED SCRIPT against the SOURCE CONTEXT on 5 dimensions (each 0-20).
 Return ONLY valid JSON — no markdown, no commentary.\
 """
+
+_HINDI = (
+    "\nThe script is in Hindi on purpose, with the visuals in English. Judge it as a Hindi speaker would: "
+    "the examples below are in English only to show the style. Write the issues in English."
+)
 
 _USER_TEMPLATE = """\
 SOURCE CONTEXT:
@@ -144,7 +152,7 @@ def build_judge_messages(context: str, guide: MasterGuide) -> list[dict]:
     football = is_football_niche(guide.niche)
     video = "sports video scripts" if football else f"video scripts{about_niche(guide.niche)}"
     return [
-        {"role": "system", "content": _SYSTEM.format(video=video)},
+        {"role": "system", "content": _SYSTEM.format(video=video) + (_HINDI if guide_is_hindi(guide) else "")},
         {"role": "user", "content": _USER_TEMPLATE.format(
             context=context[:1500],
             beats=_format_beats(guide),
@@ -216,7 +224,7 @@ def judge(
         raise
     except Exception as exc:
         # No dimensions: nothing was measured, so no floor can have been failed. See Judgement.
-        return Judgement(50, [f"LLM judge unavailable (neutral score applied): {exc}"], None)
+        return Judgement(50, [f"{UNAVAILABLE} (neutral score applied): {exc}"], None)
 
     score = (
         result.factual_accuracy

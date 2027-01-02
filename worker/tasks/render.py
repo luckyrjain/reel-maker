@@ -9,7 +9,7 @@ from engine.render import clip_choice, render_output, safe_fetch
 from engine.render import shots as beat_shots
 from engine.render import stored_files
 from engine.render.asset_sourcer import get_asset_sourcer, get_hf_sourcer, get_hf_video_sourcer, get_music_sourcer, get_wiki_sourcer, resolve_or_reuse
-from engine.render.compositor import DEFAULT_TEXT_COLOR, composite_cut
+from engine.render.compositor import DEFAULT_TEXT_COLOR, composite_cut, require_letters
 from engine.render.tts import EdgeTTSProvider, SilentProvider, audio_duration, get_tts_provider
 from worker.celery_app import celery_app
 from worker.tasks.common import heartbeat, job_task, time_limits
@@ -47,7 +47,9 @@ def render_cut(self, db, job, ctx):
     wiki = get_wiki_sourcer(asset_store)
     hf_video = get_hf_video_sourcer(asset_store)
     hf = get_hf_sourcer(asset_store)
-    tts = get_tts_provider(asset_store / "tts", voice=reel.tts_voice)
+    said = " ".join(b.vo_script for b in beats) if reel.voiceover_mode == "voiceover" else ""
+    require_letters(" ".join([said, *(line for b in beats for line in b.on_screen_text)]))
+    tts = get_tts_provider(asset_store / "tts", voice=reel.tts_voice, text=said)
 
     beat_video_paths: list[list[Path | None]] = []
     beat_vo_paths: list[Path | None] = []

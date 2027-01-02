@@ -19,8 +19,8 @@ jobs:
             constraints.txt
             overrides.txt
 
-      - name: Install ffmpeg and the fonts of the lesson videos
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-sil-andika fonts-noto-color-emoji
+      - name: Install ffmpeg and the fonts of the lesson videos and of Hindi captions
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-sil-andika fonts-noto-color-emoji fonts-lohit-deva
 
       - name: Install dependencies
         run: |
@@ -47,6 +47,15 @@ jobs:
       # cleanly) on every push/PR instead of only being discovered at deploy time.
       - name: Build image
         run: docker build -t reel-maker:ci .
+
+      # The image has another ffmpeg than this machine, and versions differ: 7.1 once made scenes too short
+      # and drew Hindi wrongly while every test outside the image passed.
+      - name: The video tests, inside the image
+        run: |
+          docker run --rm -u root -e CI=true -v "$PWD/tests:/app/tests" reel-maker:ci sh -c '
+            ffmpeg -version | head -1 &&
+            pip install -q --root-user-action=ignore -c constraints.txt pytest pytest-asyncio &&
+            python -m pytest -q -p no:cacheprovider tests/test_shots.py tests/test_compositor.py tests/test_hindi.py'
 
   # The real containers of docker-compose.yml: a pretend tablet over HTTPS, the child app's missing
   # way out, one open port, the daily backup, and a restore onto an empty system.

@@ -1,6 +1,7 @@
 import logging
 
 from engine.generation.niche import is_football_niche
+from engine.hindi import PICTURES_IN_ENGLISH, WRITE_IN_HINDI, has_hindi, is_hindi
 
 _log = logging.getLogger(__name__)
 
@@ -250,6 +251,8 @@ def build_messages(
         f"Include one cuts entry for EACH platform: {', '.join(platforms)}",
         f"Voiceover: {vo_note}",
         "IMPORTANT: If the TOPIC is a script with specific lines, use those exact lines as vo_script — do not invent new ones",
+        *([f"{WRITE_IN_HINDI} That is vo_script, on_screen_text and caption.",
+           f"{PICTURES_IN_ENGLISH} Write music_cue and hashtags in English letters too."] if is_hindi(context) else []),
     ])
 
     ctx = context[:2000]
@@ -307,9 +310,11 @@ def build_visuals_messages(beats: list[dict], niche: str) -> list[dict]:
             f"BEAT {b['index']} ({b['beat_type']}, {b['duration_s']}s)\n"
             f"{player_hint}"
             f"  VO: {b['vo_script']}"
+            + (f"\n  THE SCRIPT WANTS THIS PICTURE (say it in English): {b['wanted']}" if b.get("wanted") else "")
         )
 
     beat_list = "\n\n".join(lines)
+    pictures = f"\n- {PICTURES_IN_ENGLISH}" if has_hindi(beat_list) else ""
 
     user_msg = f"""\
 For each beat, write a specific visual_direction that an editor can use to find real footage.
@@ -320,7 +325,7 @@ Rules:
 - {words['named']}
 - {words['unnamed']}: describe the exact shot type and atmosphere.
 - Extract the action or moment from the VO — do NOT write generic descriptions.
-- Max 12 words. No vague phrases like {words['vague']}.
+- Max 12 words. No vague phrases like {words['vague']}.{pictures}
 
 Examples of BAD vs GOOD:
 {words['visual_examples']}

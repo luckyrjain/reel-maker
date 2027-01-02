@@ -151,6 +151,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | File | Responsibility |
 |---|---|
 | `hidden_text.py` | `strip_tag_chars()` — removes invisible Unicode tag characters from operator text shown to a person and fed to an LLM (a reel's context and niche, performance notes), keeping only the England/Scotland/Wales flag emoji by an exact allowlist (stdlib-only; used by `create_reel`, `estimate_reel`, `create_note` and `generate.py`'s prompt seeding) (Phase 8c) |
+| `hindi.py` | What counts as Hindi in a reel, and what the AI models are told about it |
 | `names.py` | `person_names()` / `first_person_name()` — the one shared person-name extractor — strips leading sentence openers, excludes clubs/leagues/tournaments (stdlib-only; used by `evaluator.py`, `visual_fallback.py` and `asset_sourcer.py`) |
 | `observability.py` | `record_stage()` context manager — writes a `StageEvent` row on exit (success or failure); `paid_call_count()` |
 
@@ -186,6 +187,7 @@ The browser never fetches JSON for its own rendering. Every route except `GET /a
 | `media_policy.py` | the media policy (Phase 8g, split out of `asset_sourcer.py`): `sniff_ok()` (magic bytes), `image_ok()` (Pillow decode, 50 Mpx / 20 Mpx WebP, TIFF tile guard), `fit_image()` (downscale) + `OversizedImage`, `refusal_marker()` / `refusal_stamp()` / `refusal_recorded()` (`.refused` markers), `require_media()`, `cached_media_ok()`. Admits, downscales or refuses bytes it is handed and never fetches; depends on nothing in `safe_fetch` or `asset_sourcer`; Pillow is imported lazily |
 | `render_output.py` | Phase 8h (C3): the one owner of the eight `Cut` columns a successful render writes together and replaces wholesale, and of the publish-time staleness checks on two of them. `RENDER_ARTIFACT_COLUMNS`; frozen `RenderOutput` (video path, candidate thumbnails, duration, black-frame beats, subtitle path — `thumbnail_path` is `candidates[0]`); `record(db, cut, output)` (computes into locals, then one assignment block: all or none in memory; no commit/flush/refresh/expire; called by `render_cut` after `composite_cut()` and its posted-while-rendering refresh); `compute_pins_fingerprint()` / `compute_pins_fingerprint_for_render()` / `EMPTY_PINS_FINGERPRINT` / `compute_guide_fingerprint()` (moved here unchanged); `assert_pins_not_stale()` / `assert_guide_not_stale()` (`None` skips without computing, else `ValueError`). Depends on `api.models` and the standard library only |
 | `pricing.py` | `hf_image_cost_usd()` / `hf_video_cost_usd()` — HF asset-generation cost (0 until configured) |
+| `ass.py` | Lines with Hindi in them, as a subtitle file that libass draws: `drawtext` joins the letters in one ffmpeg version only |
 | `spoken_captions.py` | On-screen captions that show every spoken word on its own time, unless the operator wrote the lines |
 | `tts.py` | `EdgeTTSProvider`/`KokoroProvider`/`SilentProvider`; `synthesize()` + `fit_to_length()` (one rate for all beats, at most ±25%); `audio_duration()` (public since Phase 8h); `CURATED_EDGE_VOICES` |
 | `captions.py` | `transcribe_audio()` — one Whisper pass producing both `.words` (burned-in text) and `.segments` (SRT export); no-op if Whisper isn't installed |
@@ -234,7 +236,7 @@ Rules that are load-bearing rather than cosmetic:
 
 ### `tests/`
 
-112 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6384 tests run by default / 6385 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
+113 test files + `conftest.py` (and three helper modules, `_seam_oracle.py` / `_seam_ast.py` / `_platform_http_helpers.py`, that are not test files), **6473 tests run by default / 6474 total** (1 golden-reel test, marked `golden`, is deselected by default — real edge-tts + real ffmpeg, ~20 s, run explicitly by CI). The per-file counts below are a SNAPSHOT and drift: regenerate with `pytest --collect-only -q` rather than trusting a row.
 
 | File | Tests | File | Tests |
 |---|---|---|---|
@@ -270,7 +272,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_from_cut.py` | 35 | `test_render_task.py` | 28 |
 | `test_sourcer_soft_limit.py` | 18 | `test_common.py` | 18 |
 | `test_visual_fallback.py` | 17 | `test_metrics_task.py` | 17 |
-| `test_llm_provider.py` | 18 | `test_tts.py` | 24 |
+| `test_llm_provider.py` | 18 | `test_tts.py` | 25 |
 | `test_reel_performance.py` | 16 | `test_guide_edit.py` | 16 |
 | `test_credentials_router.py` | 16 | `test_audio_text_sync.py` | 16 |
 | `test_state.py` | 15 | `test_asset_sourcer_cost.py` | 15 |
@@ -288,6 +290,7 @@ Rules that are load-bearing rather than cosmetic:
 | `test_tasks_real_db.py` | 7 | `test_publish_registry.py` | 7 |
 | `test_observability.py` | 7 | `test_instagram_publisher.py` | 7 |
 | `test_guide_schema.py` | 7 | `test_asset_sourcer_names.py` | 7 |
+| `test_hindi.py` | 89 | | |
 | `test_learning_suggestions.py` | 6 | `test_wikipedia_image_source.py` | 28 |
 | `test_pricing.py` | 4 | `test_main.py` | 3 |
 | `test_child_db_user.py` | 3 | `test_packages.py` | 1 |
@@ -588,6 +591,8 @@ unlink .notxt.mp4  (in finally block)
 ```
 
 Every drawtext clause carries `:expansion=none` — disables ffmpeg's own `%`-expansion engine wholesale, since the previous `\%` escape for a literal percent sign was never a working escape at all (confirmed empirically against real ffmpeg) and crashed the render on any on-screen text containing `%`. Font: 60px white, black shadow, centered at 73% of frame height. Up to 5 segments per beat.
+
+Lines with Hindi in them are not drawn by `drawtext`: they are written to an `.ass` file beside the video, and one `ass` filter at the end of the chain draws them in the same place (`engine/render/ass.py`).
 
 **Recording the result** (Phase 8h): once `composite_cut()` has returned and `render_cut` has re-read the cut (the "posted while it rendered" check), it builds a `render_output.RenderOutput` and calls `render_output.record(db, cut, output)`, then moves the cut to `in_review`. `record()` computes both fingerprints and every stored value into locals, then assigns the eight render-artifact columns in one block — all or none in memory — without committing, flushing, refreshing or expiring; the done-stamp commit in `job_task` lands them atomically with `status = done`. A re-render replaces all eight wholesale (an operator's thumbnail pick from the previous render is reset).
 

@@ -12,13 +12,13 @@ _log = logging.getLogger(__name__)
 from celery.exceptions import SoftTimeLimitExceeded
 
 from api.config import settings
+from engine.hindi import has_hindi
 from engine.render.spoken_captions import words_path
 from engine.render.stored_files import mark_used
 
 # Short words the TTS spells out letter-by-letter because they look like acronyms.
 _ACRONYM_FIXES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\bEmi\b"), "Emmy"),
-    (re.compile(r"\bEMI\b"), "Emmy"),
 ]
 
 # Contractions missing their apostrophe — LLMs frequently omit them, causing
@@ -61,17 +61,18 @@ def _normalize_for_tts(text: str) -> str:
     1. Restore missing apostrophes in contractions (isnt → isn't) so the TTS
        engine pronounces them as words, not letter sequences.
     2. Expand short words that get spelled out as acronyms (Emi → Emmy).
-    3. Strip diacritics so accented names (Martínez, Álvarez) are pronounced
-       naturally by an English neural voice.
+    3. Strip accents so accented names (Martínez, Álvarez) are pronounced
+       naturally by an English neural voice. Only the accents of Latin letters: the
+       vowel signs of Hindi are marks too, and "पैसे" without them is "पस". The
+       invisible marks that choose the look of an emoji go as well.
     """
     for pattern, replacement in _CONTRACTION_FIXES:
         text = pattern.sub(replacement, text)
     for pattern, replacement in _ACRONYM_FIXES:
         text = pattern.sub(replacement, text)
-    return "".join(
-        c for c in unicodedata.normalize("NFD", text)
-        if unicodedata.category(c) != "Mn"
-    )
+    return unicodedata.normalize("NFC", "".join(
+        c for c in unicodedata.normalize("NFD", text) if not ("\u0300" <= c <= "\u036f" or "\ufe00" <= c <= "\ufe0f")
+    ))
 
 
 class SilentProvider:
@@ -162,8 +163,19 @@ CURATED_EDGE_VOICES: list[tuple[str, str]] = [
     ("en-IE-ConnorNeural", "Connor (Irish, male)"),
     ("en-IN-PrabhatNeural", "Prabhat (Indian, male)"),
     ("en-IN-NeerjaNeural", "Neerja (Indian, female)"),
+    ("hi-IN-SwaraNeural", "Swara (Hindi, female)"),
+    ("hi-IN-MadhurNeural", "Madhur (Hindi, male)"),
 ]
 _CURATED_EDGE_VOICE_NAMES = {v for v, _ in CURATED_EDGE_VOICES}
+_FEMALE_EDGE_VOICES = {v for v, label in CURATED_EDGE_VOICES if "female" in label}
+
+
+def _voice_that_can_say(voice: str, text: str) -> str:
+    """`voice`, or the Hindi voice of the same kind when `text` has Hindi letters in it: an English
+    voice leaves those words out without any error. The Hindi voices read English words as well."""
+    if voice.startswith("hi-") or not has_hindi(text):
+        return voice
+    return "hi-IN-SwaraNeural" if voice in _FEMALE_EDGE_VOICES else "hi-IN-MadhurNeural"
 
 
 def _word_times(metadata: Path) -> str:
@@ -266,7 +278,7 @@ class EdgeTTSProvider:
 
 
 def get_tts_provider(
-    cache_dir: Path, voice: str | None = None
+    cache_dir: Path, voice: str | None = None, text: str = ""
 ) -> "EdgeTTSProvider | KokoroProvider | SilentProvider":
     """`voice` is a per-reel override, only meaningful for EdgeTTSProvider — Kokoro's voice
     IDs (e.g. "af_heart") are a different namespace than edge-tts's (e.g. "en-GB-RyanNeural"),
@@ -274,8 +286,14 @@ def get_tts_provider(
     always uses its own default; there is no per-reel voice choice for it in this pipeline.
     An unrecognized value (not in CURATED_EDGE_VOICES) is treated the same as None — see
     api/routers/reels.py::create_reel, which already validates against the curated set before
-    it ever reaches here, but this is defense in depth, not the only check."""
+    it ever reaches here, but this is defense in depth, not the only check.
+
+    `text` is everything the voice will say. With Hindi in it, the voice is a Hindi one (see
+    _voice_that_can_say()), for the whole reel, and Kokoro, whose voice is English, is not used."""
     provider = settings.tts_provider.lower()
+    if provider == "kokoro" and has_hindi(text):
+        _log.warning("The Kokoro voice is English only: this reel has Hindi in it and gets an edge-tts voice")
+        provider = "edge"
     if provider == "kokoro":
         try:
             import kokoro  # noqa: F401
@@ -290,10 +308,10 @@ def get_tts_provider(
             import edge_tts  # noqa: F401
             for choice in (voice, settings.edge_voice):
                 if choice in _CURATED_EDGE_VOICE_NAMES:
-                    return EdgeTTSProvider(cache_dir, voice=choice)
+                    return EdgeTTSProvider(cache_dir, voice=_voice_that_can_say(choice, text))
             if settings.edge_voice:
                 _log.warning("Unknown EDGE_VOICE=%r — using %s", settings.edge_voice, EdgeTTSProvider.DEFAULT_VOICE)
-            return EdgeTTSProvider(cache_dir)
+            return EdgeTTSProvider(cache_dir, voice=_voice_that_can_say(EdgeTTSProvider.DEFAULT_VOICE, text))
         except ImportError:
             _log.warning(
                 "edge-tts not installed — falling back to SilentProvider (no audio). "

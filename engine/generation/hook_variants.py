@@ -9,6 +9,7 @@ import json
 from celery.exceptions import SoftTimeLimitExceeded
 
 from engine.generation.llm import unwrap_json_list
+from engine.hindi import WRITE_IN_HINDI, has_hindi, is_hindi
 
 N_VARIANTS = 3
 
@@ -26,6 +27,7 @@ def build_hook_variant_messages(hook_vo: str, context: str, niche: str) -> list[
             f"Write {N_VARIANTS} alternate hook lines for the same short-form video — "
             "similar length and tone to the current one, different angle or phrasing. "
             "Do not introduce facts, names, or events not already present in the context.\n\n"
+            f"{WRITE_IN_HINDI + chr(10) * 2 if is_hindi(hook_vo) or has_hindi(hook_vo) and is_hindi(context) else ''}"
             f"Return: {example}"
         )},
     ]

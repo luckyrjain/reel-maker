@@ -60,7 +60,7 @@ _MAX_LINE_CHARS = 28  # ~fontsize-60 safe width at 1080px
 def derive_on_screen(vo: str, max_items: int = 3) -> list[str]:
     """Derive on_screen_text segments from the vo_script — one per sentence, up to max_items."""
     vo = _clean_vo(vo)
-    sentences = [s.strip() for s in re.split(r"[.!?—]+", vo) if s.strip()]
+    sentences = [s.strip() for s in re.split(r"[.!?।॥—]+", vo) if s.strip()]
     result: list[str] = []
     for sent in sentences:
         words = sent.split()
@@ -185,6 +185,11 @@ def _prepare(context: str) -> tuple[str, list[str]]:
     return _SPEAKER_RE.sub("", _NOTE_RE.sub(take, text)), notes
 
 
+def without_notes(text: str) -> str:
+    """The text without its notes ("[Visual: …]", "(SFX: …)", "Visual: …"), in every form parse() knows."""
+    return _MARK_RE.sub(" ", _prepare(text)[0])
+
+
 @dataclass
 class BeatStub:
     index: int
@@ -216,12 +221,12 @@ def is_structured(context: str) -> bool:
 
 def _sentences(text: str) -> list[str]:
     found: list[str] = []
-    for part in re.split(r"(?<=[.!?।]) |\n+", text):
+    for part in re.split(r"(?<=[.!?।॥]) |(?<=[।॥])(?=\w)|\n+", text):
         said, before = _MARK_RE.sub("", part).strip(), _MARK_RE.sub("", found[-1]).strip() if found else ""
         if not part.strip():
             continue
         # A note is no sentence, and neither is "Dr." or the "1." of a list.
-        if found and (not said or not before or re.search(r"(?:^|\W)(?:Dr|Mr|Mrs|Ms|Rs|St|vs)\.$|^\d{1,2}\.$", before)):
+        if found and (not said or not before or re.search(r"(?:^|\W)(?:Dr|Mr|Mrs|Ms|Rs|St|vs|रु|डॉ)\.$|^\d{1,2}\.$", before)):
             found[-1] += (" " if said and before else "") + part.strip()
         else:
             found.append(part.strip())

@@ -14,6 +14,7 @@ from engine.generation.evaluator import _INSIGHT_TACTICAL_UNIVERSAL
 from engine.generation.llm import unwrap_json_list
 from engine.generation.niche import about_niche, clean_niche, is_football_niche
 from engine.generation.script_parser import BeatStub, calc_duration, derive_on_screen
+from engine.hindi import is_hindi
 
 
 _TACTICAL_MARKERS = _re.compile(
@@ -103,6 +104,8 @@ def _enrich_batch(batch: list[BeatStub], context: str, llm, niche: str | None) -
 
 
 def _enrich_with_insight(stubs: list[BeatStub], context: str, llm, niche: str | None) -> None:
+    if is_hindi(" ".join(s.vo_script for s in stubs)):
+        return   # what "shallow" means is a list of English words: every Hindi beat would count as shallow
     shallow = [s for s in stubs if _is_shallow_beat(s, niche)]
     if not shallow:
         return
