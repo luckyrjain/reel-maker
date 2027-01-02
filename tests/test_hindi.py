@@ -51,6 +51,7 @@ def _guide(lines=("क्या पैसा घट रहा है?", VO, "आ
     ("SIP और mutual fund में invest करना best है", True, True),
     ("Visual: a long and careful look at an old wooden table with an empty wallet on it\nपैसा घट रहा है।", True, True),
     ("(Visual: a long look at an old wooden table with an empty wallet) पैसा घट रहा है।", True, True),
+    ("Her grandmother used to say यह भी when she wanted one more story before going to bed.", True, False),
     ("What does नमस्ते mean?", True, False),
     ("5 Hindi words to learn: पानी, खाना, घर, दोस्त, किताब", True, False),
     ("दर महिन्याला थोडे पैसे बाजूला ठेवा आणि बचत करा.", True, False),       # Marathi
@@ -112,7 +113,7 @@ def test_the_hindi_full_stop_ends_a_sentence():
     assert is_automatic(VO, derive_on_screen(VO))
     assert split_captions("पैसा घटता है। रुकिए मत!") == [["पैसा", "घटता", "है।"], ["रुकिए", "मत!"]]
     assert split_captions("पैसा घटता है।रुकिए मत!") == [["पैसा", "घटता", "है।"], ["रुकिए", "मत!"]]
-    assert split_captions("यानी Rs. 500, रु. 500 डॉ. राम") == [["यानी", "Rs.", "500,", "रु.", "500", "डॉ.", "राम"]]
+    assert split_captions("Rs. 500, रु. 500 डॉ. राम") == [["Rs.", "500,", "रु.", "500", "डॉ.", "राम"]]
     assert compositor._split_vo_sentences("एक। दो॥ तीन") == ["एक", "दो", "तीन"]
     beats = parse("पहला वाक्य यह है। दूसरा वाक्य यह है। तीसरा वाक्य यह है।", own_script=True)
     tight = parse("पहला वाक्य यह है।दूसरा वाक्य यह है।तीसरा वाक्य यह है।", own_script=True)

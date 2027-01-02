@@ -53,7 +53,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 6440 tests across 113 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6441 tests across 113 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests. `pip install -e ".[captions]"` runs the whisper two; kokoro
                                              # declares requires_python <3.13 so on 3.13+ it CANNOT be installed and that
@@ -1771,7 +1771,7 @@ tests/
   test_packages.py            the installed Pillow is the one in overrides.txt
   test_stored_files.py        what is removed and what never is, a later render getting it back, the log limits
   test_shots.py               shots.py with real ffmpeg, one reader for each beat, search_many(), the pins
-  test_hindi.py               reels in Hindi: voice, letters drawn by real ffmpeg, what each AI model is told, scoring (56 tests)
+  test_hindi.py               reels in Hindi: voice, letters drawn by real ffmpeg, what each AI model is told, scoring (57 tests)
   test_own_script.py          "I wrote a script": the operator's words are spoken as written, nothing added, no replacement by AI
   test_auth.py, test_child_app.py  the login on every route; the child's app: exact routes, no operator module loaded
   test_learning_*.py          the kids learning app, one file per part: packages, make, more (new questions, stopping), studio
