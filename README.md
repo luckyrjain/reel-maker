@@ -39,6 +39,7 @@ cd reel-maker
 python3 -m venv .venv
 .venv/bin/pip install -c constraints.txt -e ".[dev]"     # [dev] adds pytest
 .venv/bin/pip install -c constraints.txt edge-tts        # voiceover — see TTS note below
+.venv/bin/pip install --no-deps -r overrides.txt         # a newer Pillow; again after any other pip install
 ```
 
 ### 2. Configure environment
@@ -270,6 +271,7 @@ requires **Python < 3.13**:
 ```bash
 .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
 .venv/bin/pip install -e ".[tts]"
+.venv/bin/pip install --no-deps -r overrides.txt
 ```
 
 ---
@@ -286,6 +288,7 @@ If a YouTube cut is published and has a caption file, `YouTubePublisher` makes o
 
 ```bash
 .venv/bin/pip install -e ".[captions]"
+.venv/bin/pip install --no-deps -r overrides.txt
 # ffmpeg must be on PATH
 ```
 
@@ -370,7 +373,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (6379 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (6388 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)

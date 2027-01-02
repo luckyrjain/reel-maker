@@ -1,0 +1,31 @@
+name: Known problems in packages
+
+# Once a week, not for each pull request: a problem found in a package is no fault of the change that is being
+# checked. When this fails, GitHub sends a mail; the log says which version has the fix.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install what the app installs
+        run: |
+          pip install -c constraints.txt . edge-tts
+          pip install --no-deps -r overrides.txt
+          python -m venv /tmp/audit && /tmp/audit/bin/pip install pip-audit
+
+      # CVE-2026-137940: ImageMath in Pillow, which this app does not use. No version has a fix yet.
+      - name: Look them up
+        run: /tmp/audit/bin/pip-audit --path "$(python -c 'import site; print(site.getsitepackages()[0])')" --ignore-vuln CVE-2026-137940
