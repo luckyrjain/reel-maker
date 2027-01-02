@@ -51,7 +51,7 @@ This file below is the build log (what shipped, phase by phase); that one is the
 ### Phase 2 — Render pipeline
 - Pexels stock footage download + DB caching
 - Wikipedia player headshots with license metadata (`license_url`, `attribution`, `safe_to_publish`)
-- Edge TTS with `synth_to_budget()` — adjusts speaking rate ±25% to hit duration target
+- Edge TTS with `fit_to_length()` — one speaking rate for the whole reel, at most ±25% from normal, to come near the planned length
 - MoviePy 2.x compositor: Ken Burns zoom on photos, multi-image beats, font auto-scaling
 - FFmpeg drawtext text overlays: Whisper word-level timestamps (with proportional fallback)
 - TTS-driven beat duration: `ffprobe` measures actual audio; clips extend to `audio + 0.1 s`
@@ -880,7 +880,7 @@ what was, with no crash.
 
 `tests/test_golden_reel.py` — one test, marked `@pytest.mark.golden`, that
 runs the pipeline's actual TTS → compositor → ffmpeg chain with **no
-mocks**: real `EdgeTTSProvider.synth_to_budget()` calls (free, no API
+mocks**: real `EdgeTTSProvider.synthesize()` and `fit_to_length()` calls (free, no API
 key — edge-tts's public endpoint) against two real beats, real local test
 images as media, through the real `composite_cut()`, asserting the output
 MP4 has both a video stream at the correct `TARGET_W`×`TARGET_H` and a

@@ -763,7 +763,7 @@ def test_G6c_every_api_call_url_is_constant_rooted():
         _no_problems(S.g6c_problems(text, path))
         tree = S.parse(text, path)
         calls += sum(1 for _ in S._safe_fetch_calls(tree, S.import_bindings(tree, path), ("api_get", "api_post")))
-    assert calls == 6
+    assert calls == 7
 
 
 _G6C_CLASS = ("class Src:\n    _API = 'https://api.example/v1'\n    _N = 5\n"

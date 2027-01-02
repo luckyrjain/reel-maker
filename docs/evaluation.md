@@ -133,7 +133,7 @@ deduction = clamp(15 - insight_pts, 0, 15)
 ❌ `"Romero is a good defender."` — 0 pts → −15  
 ✅ `"Romero's press forces turnovers in the final third, letting Argentina defend 15 yards higher than 90% of rivals."` — stat + causal + tactical + comparison → 5+ pts
 
-Niche routing: a niche containing football/soccer/futbol (substring match via `engine/generation/niche.py::is_football_niche()`, so "Premier League football" counts; blank is not football, but the structured-script path resolves a blank reel niche to football before scoring, via `structured_path_niche()`) uses football-specific tactical vocabulary; all other niches use universal sport patterns.
+Niche routing: a niche containing football/soccer/futbol (substring match via `engine/generation/niche.py::is_football_niche()`, so "Premier League football" counts; with an empty Niche field, `niche_for()` decides from the text before scoring) uses football-specific tactical vocabulary; all other niches use universal sport patterns.
 
 ---
 
@@ -428,6 +428,10 @@ This is the SECOND time (`docs/product-gap-analysis-and-roadmap-2026-08.md` reco
 the same way). `validate_configured_models()` exists because of the first one and did its job — it
 warns at startup — but a warning in a log is not a failure, so nothing stopped a dead default from
 shipping. (Since January 2027 every page says so, checked every hour: `missing_models()`.) A judge score of exactly 50 with no dimensions is the symptom to check the model on.
+
+**Since January 2027 the judge's wording follows the niche.** The table was measured with the sports
+wording, on a guide that is not about sports; the same guide gets the neutral wording now, and that has
+not been measured (R-28 in `docs/backlog.md`). Football guides get exactly the wording they always had.
 
 One honest limit remains. The sample is one guide (one niche, five beats) — enough to show the two
 populations are far apart, not enough to claim a distribution. And this measures the NVIDIA judge

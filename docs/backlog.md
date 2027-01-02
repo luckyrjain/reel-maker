@@ -13,9 +13,11 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 
 | ID | Pr. | What happens | Where | Proven | Idea |
 |---|---|---|---|---|---|
-| R-4 | 2 | Ordinary phrases count as people ("Compound Interest", "Black Hole", "Machine Learning") and are looked up on Wikipedia before Pexels | `engine/names.py` | run | Accept a page only if it is about a person |
-| R-6 | 2 | The voice speeds up or slows down by up to 25% from beat to beat, to fit a planned length that is then dropped | `synth_to_budget()` | run (stand-in voice) | One speed for the whole reel |
-| R-7 | 2 | Prompts are made for sports: the examples for pictures, the added "conflict" beat ("this squad") and the AI judge ("sports video scripts") | `prompt.py`, `beat_enrichment.py`, `llm_judge.py` | read | Choose the wording by niche |
+| R-4 | 3 | Ordinary phrases still count as people ("Compound Interest") when a script is scored and when a missing picture text is filled in. The clips page also says a photo of them is looked for. The render itself asks Wikidata now and leaves them out | `engine/names.py`, `clip_choice.py`, `evaluator.py`, `visual_fallback.py` | run | Needs a way to tell names apart without the network |
+| R-26 | 3 | A wrong Wikipedia photo stays once a scene has it: one from before the Wikidata check, or from a render in which Wikidata gave no answer. Until then: See the clips, Use video clips instead | `resolve_or_reuse()` | run | Ask again when a kept photo was never checked |
+| R-28 | 2 | The limits for the AI judge were measured with its football wording. Other topics have neutral wording now, also the one guide that was measured ("ocean facts"), and nobody has compared the scores | `llm_judge.py`, `docs/evaluation.md` | – | Measure with real scripts about other topics |
+| R-29 | 3 | With an empty Niche field, a text that only mentions football (the physics of a ball, a club's money, rugby without that word) still counts as football, and so does "American football" typed into the field | `niche_for()`, `is_football_niche()` | reproduced | Type a niche; or let the AI model name the topic first |
+| R-30 | 3 | A scene that had a photo that may not be posted, whose file was removed as unused and for which the next render found nothing, is black, but the cut still says that it may not be posted. It errs on the safe side; "Use video clips instead" helps | `resolve_or_reuse()`, `unsafe_assets()` | reproduced | Skip pins without a file when the cut was rendered after the removal |
 | R-9 | 2 | Hindi does not work and nothing says so: empty boxes as captions, English voices only, and vowel signs are removed ("पैसे" becomes "पस") | `tts.py`, `compositor.py` | run | Say so on the form, or support it |
 | R-10 | 3 | With "Auto-detect", a script that scores low is replaced by an AI one even if that scores lower, and the prompt uses only the first 2,000 characters. The page now says so; "I wrote a script" avoids it | `generate.py`, `prompt.py` | run | Keep the better of the two |
 | R-11 | 3 | The target length is ignored for scripts | `script_parser.py` | run | Say the expected length on the form |
@@ -38,11 +40,7 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | ID | Pr. | What happens | Where | Proven | Idea |
 |---|---|---|---|---|---|
 | K-1 | 1 | The parts below were never tried for real: the AI model writing lessons, the real voice inside them, and an iPad | `docs/learning-trial.md` | – | Do the checks by hand with the first five lessons |
-| K-2 | 2 | A paused child sees "This device needs a code", as if the tablet had lost its connection. | `api/child_app.py` | run | A page of its own |
-| K-3 | 2 | Hints and explanations have no recording, so a child who reads slowly gets no help with them | `make_lesson.py`, player | read | Record them too |
-| K-4 | 2 | "Ready for the trial?" can never be complete with lessons from the app alone: it wants the six built-in skills. | `engine/learning/ready.py` | run | Count what is there |
 | K-5 | 2 | With more than 1,000 items, the forms on "Learning content" fail ("Too many fields"). | `api/routers/learning.py` | run | Send a filter, not each code |
-| K-6 | 2 | A child who gets much wrong still collects open lessons: a subject without questions left does not count for SES-10 | `engine/learning/play.py` | run (simulated) | Count it until the new questions are there |
 | K-7 | 3 | The page for backups says 30 days, but the newest four stay longer. | `learning_backups.html` | read | |
 | K-8 | 3 | An address with `%00` in it gives an error page of the kind "something broke" on PostgreSQL, instead of "not found" | `api/routers/learning.py` | expected | |
 | K-9 | 3 | Dates of devices are not in the household's time zone; the packages table is too wide for a small screen. | templates | read | |
@@ -53,6 +51,8 @@ Priority: **1** = do next, it hurts in normal use · **2** = worth doing · **3*
 | K-15 | 3 | The answer-key AI check is written twice: `from_cut.py` and `make_lesson.py` build the same verdict through different code | `engine/learning/` | read | One path; `packages.ai_check_report()` already shares the envelope |
 | K-14 | 3 | The stop-lesson lock is tested for its order only. The race itself was checked by hand on PostgreSQL | `tests/test_learning_more.py` | – | A PostgreSQL job on GitHub |
 | K-16 | 3 | Making a lesson from a reel: an AI answer without `choices`, or an address in `.env` that is not a web address, still ends in a bare error page | `llm.py` (`complete`), `api/routers/learning.py` | run | Turn an unusable answer into a ValueError; catch `httpx.InvalidURL` |
+| K-17 | 3 | Only questions made from now on have the hint and the answer read aloud. The imported sets and lessons made before have none | `make_lesson.py` | – | "Make more questions" gives new ones with a voice |
+| K-18 | 3 | If a requested change of a lesson failed and the version before is used instead, a child who uses up its questions can get one new lesson too early, until the new questions are started | `engine/learning/play.py` (`_more_are_coming`) | run | Let a failed attempt mean "none will come" only when it was for more questions |
 
 Ideas, not defects: a weekly report for the parent, a starting level, harder questions, and things done with the hands as evidence.
 Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-build-spec.md): a teacher for anyone else's child
@@ -64,7 +64,6 @@ Open decisions are in section 17 of [the build spec](specs/2026-12-learning-p0-b
 |---|---|---|---|---|---|
 | O-1 | 2 | Pillow 11.3.0 has published security problems. MoviePy 2.2.1 does not allow Pillow 12 | `constraints.txt` | read | Follow MoviePy; add `pip-audit` to the checks |
 | O-2 | 2 | The child's app logs in to the database with all rights, although it needs a few tables | `docker-compose.yml` | read | A database user of its own |
-| O-4 | 2 | The folders with voice recordings and clips only grow (up to six clips for each part of a reel), and so do Docker's logs | `ASSET_STORE_DIR`, `docker-compose.yml` | read | Remove files unused for 90 days; limit the logs |
 | O-5 | 3 | No limit on the number of requests. The login is one password for one person, by design | `api/auth.py` | read | Only needed if it ever gets public |
 | O-6 | 3 | The limit on paid AI calls counts stages, not calls, and is not checked between the stages of a script | `metered_llm.py` | read | |
 | O-7 | 3 | Calls to YouTube and Instagram have no size limit, and some send the token in the form body | `api/platform_http.py` | read | |

@@ -458,7 +458,7 @@ def test_the_age_band_is_confirmed_twice_a_year_and_leaving_it_stops_everything(
     assert parent.post(f"{url}/{child.id}/age-band", data={"in_band": "true"}).status_code == 303
     assert ask not in parent.get(url).text and client.get("/home").status_code == 200
     parent.post(f"{url}/{child.id}/age-band", data={"in_band": "false"})
-    assert client.get("/home").status_code == 401 and "outside the age band" in parent.get(url).text
+    assert client.get("/home").status_code == 403 and "outside the age band" in parent.get(url).text
     assert parent.post(f"{url}/{child.id}/pairing-code").status_code == 409
     assert "Exploring" in page(parent, db_session)
     assert parent.get(f"{url}/99/progress").status_code == 404

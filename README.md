@@ -279,9 +279,9 @@ The **Insights** page (linked in the top nav, `/api/insights`) has three section
 If `edge-tts` is not installed the provider falls back to `SilentProvider`, which emits a
 1-second silence stub per beat and logs a warning. Renders still complete, but with no audio.
 
-Synthesized audio is cached by `sha256(voice + rate + text)`. `synth_to_budget()` re-synthesizes
-at an adjusted speaking rate (clamped ±25%) when a beat's measured duration drifts more than 15%
-from its target.
+Synthesized audio is cached by `sha256(voice + rate + text)`. A reel has one speaking
+speed: if all beats together are more than 15% longer or shorter than planned, `fit_to_length()` makes
+them all again at one adjusted rate (clamped ±25%).
 
 Per-reel voice selection (the **Voice** dropdown on the create-reel form) only applies to the `edge` provider — its curated voice IDs (e.g. `en-US-JennyNeural`) are a different namespace than Kokoro's (e.g. `af_heart`), so a chosen edge voice is never forwarded to Kokoro.
 
@@ -366,6 +366,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 | `USE_NVIDIA_FOR_GENERATION` | `false` | Route main guide generation to NVIDIA NIM too (higher measured quality, 81/100 vs 50/100) |
 | `TTS_PROVIDER` | `edge` | `edge` (needs `edge-tts`), `kokoro` (Python < 3.13), or `silent` |
 | `ASSET_STORE_DIR` | `./data/assets` | Where footage clips, photos, and TTS cache are stored |
+| `KEEP_UNUSED_FILES_DAYS` | `90` | Downloaded clips and photos and voice files that no render used for so long are removed, and had again by the next render that needs them (a clip you did not pick yourself may then be another one, and if Pexels finds nothing any more, the scene goes on to the AI-made pictures, which can cost money, when you have set a key for them). Finished videos, AI-made pictures and everything of the kids' app stay. `0` keeps everything |
 | `VIDEO_STORE_DIR` | `./data/videos` | Where rendered MP4s, thumbnails, and caption files are stored |
 | `PEXELS_API_KEY` | *(empty)* | Stock footage; next in the fallback chain is HuggingFace, then a black frame |
 | `PIXABAY_API_KEY` | *(empty)* | Reserved, not yet wired in — Pixabay's public REST API has no documented Music endpoint; see Background music above |
@@ -392,7 +393,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (6182 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (6380 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)

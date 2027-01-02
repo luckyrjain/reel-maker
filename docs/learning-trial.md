@@ -29,7 +29,7 @@ Open **Lessons** (`http://localhost:8000/api/learning/lessons`), type a topic an
 
 ### Letting the lessons come by themselves
 
-On the same page, choose how many lessons should wait for you and press **Start**. The app then plans chapters for every subject, makes them one after the other, and goes on to a deeper level when your child has understood one. When your child has used up the questions of a lesson, it makes new ones, and they wait for you like a lesson. Press **Look at the next lesson**, watch it, approve it, and go on to the next. Nothing reaches your child without your approval. Try two or three lessons first, to see whether the AI model writes well enough. If many wait for you, choose a smaller number: a lesson approved without watching is a lesson nobody has checked. The computer and the worker and beat containers have to run.
+On the same page, choose how many lessons should wait for you and press **Start**. The app then plans chapters for every subject, makes them one after the other, and goes on to a deeper level when your child has understood one. When your child has used up the questions of a lesson, it makes new ones, and they wait for you like a lesson. Press **Look at the next lesson** (new questions for a lesson in use come first), watch it, approve it, and go on to the next. Nothing reaches your child without your approval. Try two or three lessons first, to see whether the AI model writes well enough. If many wait for you, choose a smaller number: a lesson approved without watching is a lesson nobody has checked. The computer and the worker and beat containers have to run.
 
 ## 2. Check by hand (once)
 

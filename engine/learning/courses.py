@@ -2,11 +2,18 @@
 
 Only the database, no AI model: the child's app loads this through play.py. Planning and making are in studio.py.
 """
+from datetime import timedelta
+
 from sqlalchemy.orm import Session
 
 from api.models import LearningChapter, LearningCourse, LearningPackage
 from engine.learning import evidence
 
+# Of make_lesson.py, which the child's app must not load. Needed by play.py to know whether more questions will come.
+MAX_RUNTIME_S = 60 * 60          # three attempts of three calls of up to six minutes, and the video
+STALE = timedelta(seconds=MAX_RUNTIME_S + 300)
+MAX_VERSIONS = 40
+KEPT_FOR_CHANGES = 10            # of these: sets of new questions must not use up the versions that a correction needs
 LEVELS = {1: "7 to 9", 2: "9 to 11", 3: "11 to 13"}  # the ages a level is written for, never the child's own age
 
 

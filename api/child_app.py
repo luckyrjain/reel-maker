@@ -108,6 +108,12 @@ def http_error(request: Request, exc: StarletteHTTPException):
     return _page(request, "gone.html", exc.status_code)
 
 
+@app.exception_handler(children.OnABreak)
+def on_a_break(request: Request, exc: children.OnABreak):
+    """Says nothing about the child: whoever holds the tablet sees it."""
+    return _page(request, "break.html", 403)
+
+
 @app.exception_handler(LookupError)
 @app.exception_handler(packages.PackageError)
 def not_found(request: Request, exc: Exception):
@@ -130,7 +136,14 @@ def pair(request: Request, code: str = Form(""), db: Session = Depends(get_db)):
     try:
         token = children.pair(db, code)
     except children.ChildError as e:
-        return _page(request, "pair.html", 403, error=str(e))
+        page = "pair.html"
+        try:
+            children.child_for_token(db, request.cookies.get(COOKIE, ""))
+        except children.OnABreak:
+            page = "break.html"  # where the code was typed
+        except LookupError:
+            pass
+        return _page(request, page, 403, error=str(e))
     response = _go("/home")
     response.set_cookie(COOKIE, token, max_age=int(children.TOKEN_TTL.total_seconds()),
                         secure=True, httponly=True, samesite="strict")

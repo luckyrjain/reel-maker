@@ -28,7 +28,7 @@ from engine.generation.llm import (
 )
 from engine.generation.metered_llm import enforce_budget, metered_call
 from engine.generation.llm_judge import judge
-from engine.generation.niche import clean_niche, is_football_niche, structured_path_niche
+from engine.generation.niche import about_niche, clean_niche, is_football_niche, niche_for
 from engine.generation.postprocess import clean_guide
 from engine.generation.prompt import build_messages, build_visuals_messages
 from engine.generation.script_parser import BeatStub
@@ -179,9 +179,10 @@ def _generate_caption_hashtags(
     standard-path caption/hashtags regeneration, Phase 7o — see CLAUDE.md's Key
     conventions and docs/roadmap.md's Open Issues table)."""
     combined_vo = " ".join(v for v in vo_scripts if v)[:600]
+    videos = "sports short-form videos" if is_football_niche(niche) else f"short-form videos{about_niche(niche)}"
     messages = [
         {"role": "system", "content":
-            "You write social media copy for sports short-form videos. "
+            f"You write social media copy for {videos}. "
             "Return ONLY valid JSON — no markdown, no commentary."},
         {"role": "user", "content": (
             f"Given this voiceover script excerpt, write:\n"
@@ -226,21 +227,22 @@ def _hashtag_from(label: str) -> str:
     return tag if any(ch.isalnum() for ch in tag) else ""
 
 
-def _fallback_caption_hashtags(reel_niche: str | None) -> tuple[str, list[str]]:
-    """The structured path's caption and hashtags when the LLM gives none. A football or blank
-    niche gets the football set; any other niche gets one built from the niche itself.
+def _fallback_caption_hashtags(niche: str) -> tuple[str, list[str]]:
+    """The structured path's caption and hashtags when the LLM gives none. `niche` is the resolved one: football
+    gets the football set; any other niche gets one built from the niche itself.
     PlatformGuide needs at least 5 hashtags and the scorer wants 10."""
-    if is_football_niche(structured_path_niche(reel_niche)):
-        label = reel_niche if clean_niche(reel_niche) else "general"
-        tag = label.replace(" ", "").lower()
-        caption = f"{label.title()} breakdown — who makes the cut? #football #{tag}"
+    if is_football_niche(niche):
+        tag = niche.replace(" ", "").lower()
+        caption = f"{niche.title()} breakdown — who makes the cut? #football #{tag}"
         return caption, [
             "football", "soccer", "footballanalysis", "socceranalysis",
             "footballreels", "sports", "sportscontent", "footballpundit",
             "footballhighlights", "soccerhighlights", tag,
             "footballcontent", "sportstiktok", "footballtactics", "sportsreels",
         ][:15]
-    label = clean_niche(reel_niche)
+    label = clean_niche(niche)
+    if label.lower() == "general":
+        return "The full breakdown: what would you add?", list(_GENERIC_HASHTAGS)
     tag = _hashtag_from(label)
     own = [tag, f"{tag}tips", f"{tag}explained", f"{tag}content"] if tag else []
     # the scorer wants at least 30 characters, whatever the niche's length
@@ -254,7 +256,7 @@ def _generate_from_structured_script(
 ) -> MasterGuide:
     """`own_script`: the person said "I wrote a script", so no sentence or beat is added to it."""
     enrichment_llm = get_enrichment_provider()
-    niche = structured_path_niche(reel.niche)
+    niche = niche_for(reel.niche, reel.context)
 
     def enrich(m):
         shallow_before = sum(1 for s in stubs if _is_shallow_beat(s, niche))
@@ -268,7 +270,7 @@ def _generate_from_structured_script(
     conflict_visual: dict[int, str] = {}
     if not own_script and not _has_conflict_beat(stubs):
         result = metered_call(db, reel.id, "enrich_conflict", enrichment_llm,
-                              lambda m: _make_conflict_stub(context, m, index=len(stubs) - 1))
+                              lambda m: _make_conflict_stub(context, m, index=len(stubs) - 1, niche=niche))
         if result:
             conflict_stub, cv = result
             stubs.insert(-1, conflict_stub)
@@ -331,7 +333,7 @@ def _generate_from_structured_script(
         lambda m: _generate_caption_hashtags([s.vo_script for s in stubs], niche, m),
     )
     if not caption:
-        caption, hashtags = _fallback_caption_hashtags(reel.niche)
+        caption, hashtags = _fallback_caption_hashtags(niche)
 
     platform_guides = []
     for cut in cuts:
@@ -345,8 +347,7 @@ def _generate_from_structured_script(
         )
         platform_guides.append(pg)
 
-    # a reel the operator gave no niche keeps the neutral title
-    title = niche.title() if clean_niche(reel.niche) and niche != "general" else "Squad Review"
+    title = niche.title() if niche != "general" else "Breakdown"
     return MasterGuide(
         title=title,
         niche=niche,
@@ -474,6 +475,10 @@ class _GenerationContext:
     llm: Any
     own_script: bool = False   # "I wrote a script": use the person's words, add nothing, never replace them
 
+    @property
+    def niche(self) -> str:
+        return niche_for(self.reel.niche, self.reel.context)
+
 
 class GuideResult(NamedTuple):
     guide: MasterGuide | None
@@ -572,7 +577,7 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
 
         messages = build_messages(
             context=ctx.effective_context,
-            niche=ctx.reel.niche or "",
+            niche=ctx.niche,
             platforms=ctx.platforms,
             voiceover_mode=ctx.voiceover_mode,
             target_lengths=ctx.target_lengths,
@@ -592,6 +597,7 @@ def _run_standard_path_attempts(ctx: _GenerationContext, stubs: list[BeatStub] |
             last_exc = exc
             continue
 
+        candidate.niche = ctx.niche
         clean_guide(candidate, ctx.voiceover_mode)
         def enrich(m, candidate=candidate):
             shallow_before = sum(
@@ -693,7 +699,7 @@ def _maybe_regenerate_caption_hashtags(ctx: _GenerationContext, guide: MasterGui
     vo_scripts = [b.vo_script for b in guide.cuts[0].beats]
     if not any(v.strip() for v in vo_scripts):
         return
-    niche = ctx.reel.niche or "general"
+    niche = ctx.niche
     def regenerate(m):
         caption, hashtags = _generate_caption_hashtags(vo_scripts, niche, m)
         m.detail["replaced"] = bool(caption and hashtags)
@@ -721,7 +727,7 @@ def _maybe_generate_hook_variants(ctx: _GenerationContext, guide: MasterGuide) -
     if hook_beat is None or hook_beat.type != "hook" or not hook_beat.vo_script.strip():
         return []
     context = ctx.effective_context
-    niche = ctx.reel.niche or ""
+    niche = ctx.niche
     def hooks(m):
         variants = generate_hook_variants(hook_beat.vo_script, context, niche, m)
         m.detail["variant_count"] = len(variants)

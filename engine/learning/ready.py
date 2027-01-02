@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session
 
 from api.config import settings
 from api.models import LearningChild, LearningPackage
-from engine.learning import backup, children, clock, packages, play
+from engine.learning import backup, children, clock, evidence, packages, play
 
-CHECKS_NEEDED = {"ACQUIRE": 5, "TRANSFER": 3, "DELAYED": 3}  # for each skill (section 14)
+CHECKS_NEEDED = {"ACQUIRE": 5, "TRANSFER": 3, "DELAYED": 3}  # for each built-in skill (section 14)
 
 
 class Check(NamedTuple):
@@ -21,15 +21,22 @@ class Check(NamedTuple):
 
 
 def _content(released: list[LearningPackage]) -> list[str]:
-    problems = []
-    for skill, name in play.SKILL_NAMES.items():
+    """Only subjects that are in use: with lessons made by the app nobody needs the six built-in ones."""
+    if not released:
+        return ["Nothing is released yet. Approve a lesson on the Lessons page first."]
+    problems, in_use = [], {p.skill: play.name_of(p) for p in released}
+    for skill, name in in_use.items():
         mine = [p for p in released if p.skill == skill]
+        needed = packages.NEEDED if packages.is_own_topic(skill) else CHECKS_NEEDED
         have = Counter(p.role for p in mine if p.type == "CHECK")
-        missing = [f"{n - have[role]} {play.ROLE_NAMES[role]} question{'s' * (n - have[role] > 1)}" for role, n in CHECKS_NEEDED.items() if have[role] < n]
+        missing = [f"{n - have[role]} {play.ROLE_NAMES[role]} question{'s' * (n - have[role] > 1)}" for role, n in needed.items() if have[role] < n]
         if not any(p.type == "LESSON" and p.theme == "neutral" for p in mine):
             missing.insert(0, "the lesson")
         if missing:
             problems.append(f"{name} still needs {', '.join(missing)}.")
+        for first in evidence.PREREQUISITES.get(skill, ()):
+            if first not in in_use:  # EV-6: it would never be offered
+                problems.append(f"{name} waits for \"{play.SKILL_NAMES[first]}\", which is not released.")
     return problems
 
 
@@ -70,7 +77,7 @@ def report(db: Session) -> list[Check]:
     released = sorted(db.query(LearningPackage).filter(LearningPackage.status == "released").order_by(LearningPackage.family),
                       key=lambda p: packages.skill_order(p.skill))
     return [
-        Check("All six skills are complete and released", _content(released)),
+        Check("Every subject in use is complete", _content(released)),
         # P0-41. release() already insists on this: here it is read back from what is stored.
         Check("Every released item was checked by someone else and approved by a parent", [
             f"{p.skill} {packages.short_code(p.code)} was not." for p in released

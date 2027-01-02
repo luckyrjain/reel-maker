@@ -1,0 +1,8 @@
+<form method="post" action="/pair">
+    <label for="code">Code</label>
+    <input id="code" name="code" class="code" required maxlength="20"
+           {% if error %}aria-describedby="code-help code-error"{% else %}aria-describedby="code-help"{% endif %}
+           {% if error %}aria-invalid="true"{% endif %}
+           autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <button type="submit">Connect</button>
+</form>
