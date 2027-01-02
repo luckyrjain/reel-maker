@@ -1,6 +1,6 @@
 """Hindi in reels: what counts as Hindi, and what the AI models are told about it.
 
-Two questions, on purpose. has_hindi(): is there any Hindi letter? Then the voice and the letters on
+Two questions, on purpose. has_hindi(): is there any Hindi letter or sign? Then the voice and the letters on
 screen must be able to do Hindi, because an English voice skips such a word without a sound and the
 usual font draws an empty box. is_hindi(): is the text as a whole in Hindi? Then the script is written
 in Hindi too; one Hindi word in an English text does not do that.
@@ -11,15 +11,21 @@ import re
 
 from engine.generation.script_parser import without_notes
 
-_LETTER = re.compile("[\u0900-\u0963\u0970-\u097f]")   # without the danda, which other scripts use too
+_SIGN = re.compile("[\u0900-\u097f]")      # letters, digits and the full stop "।": all missing in English fonts
+_LETTER = re.compile("[\u0900-\u0963\u0970-\u097f]")   # without the full stop and the digits
 _LATIN = re.compile("[A-Za-z]")
 _WORD = re.compile("[\u0900-\u0963\u0970-\u097f]+")
 
 # Hindi as people write it is full of English words: "SIP और mutual fund में invest करना best है".
 _SHARE = 0.25
-# No Hindi sentence gets far without one of these. Marathi, Nepali and Sanskrit, which use the same letters, do
-# not have them, and neither does "5 Hindi words to learn: पानी, खाना".
-_SMALL_WORDS = set("है हैं में और को के से नहीं क्या यह भी आप हम".split())
+# With English words around it, a text is in Hindi when one of these is there too. So "5 Hindi words to learn:
+# पानी, खाना" is not: in a text in Hindi, the small words that hold it together are Hindi.
+_SMALL_WORDS = set("""है हैं हूँ हूं हो था थे थी में का की के को से ने पर तक और या लेकिन तो भी ही कि क्या कैसे कौन क्यों कब कहां कहाँ
+    कितना कितने कितनी यह ये वह वो एक सबसे नहीं मत आप हम मैं अपना अपने अपनी वाला वाले वाली लिए साथ बिना कर करें करना करने
+    रहा रहे रही""".split())
+# Marathi and Nepali use the same letters, and one of these is in nearly every sentence of theirs.
+_NOT_HINDI = set("""आहे आहेत आणि नाही कसे कसा कशी काय साठी मध्ये पण तुम्ही आम्ही करणे
+    छ छन् छैन र गर्नुहोस् गर्ने कसरी तपाईं लागि पनि भने""".split())
 
 WRITE_IN_HINDI = (
     "LANGUAGE: the topic is in Hindi, so everything the viewer hears or reads must be in natural, everyday "
@@ -34,7 +40,7 @@ PICTURES_IN_ENGLISH = (
 
 
 def has_hindi(text: str | None) -> bool:
-    return bool(_LETTER.search(text or ""))
+    return bool(_SIGN.search(text or ""))
 
 
 def _hindi_words(text: str) -> tuple[list[str], int]:
@@ -46,9 +52,9 @@ def _hindi_words(text: str) -> tuple[list[str], int]:
 
 
 def is_hindi(text: str | None) -> bool:
-    hindi, other = _hindi_words(text or "")
-    short = not other and 0 < len(hindi) <= 4     # "रुकिए मत!"
-    return short or not _SMALL_WORDS.isdisjoint(_WORD.findall(" ".join(hindi)))
+    found, other = _hindi_words(text or "")
+    words = set(_WORD.findall(" ".join(found)))
+    return bool(words) and not words & _NOT_HINDI and (not other or bool(words & _SMALL_WORDS))
 
 
 def guide_is_hindi(guide) -> bool:

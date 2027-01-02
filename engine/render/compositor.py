@@ -280,7 +280,7 @@ def _pieces(line: str) -> list[tuple[str, str]]:
         return [(line, middle)]
     from PIL import ImageFont
     sized = ImageFont.truetype(font, _fit_font_size(line))
-    head, whole = sized.getlength(line[:at]), sized.getlength(line[:at]) + sized.getlength(line[at:])
+    head, whole = sized.getlength(_curly(line[:at])), sized.getlength(_curly(line[:at])) + sized.getlength(_curly(line[at:]))
     left = (TARGET_W - whole) / 2
     return [(line[:at].rstrip(), f"{left:.0f}"), (line[at:], f"{left + head:.0f}")]
 
@@ -291,6 +291,10 @@ def _look(line: str, color: str) -> str:
     font = _ffmpeg_font(line)
     clause = f":fontfile={font}" if font else ""
     return clause + (f":borderw={_HINDI_STROKE}:bordercolor={color}:y_align=font" if has_hindi(line) else "")
+
+
+def _curly(text: str) -> str:
+    return text.replace("'", "’")   # curly apostrophe — safe in filter string
 
 
 def _escape_drawtext(text: str) -> str:
@@ -311,7 +315,7 @@ def _escape_drawtext(text: str) -> str:
     function leaves alone.
     """
     text = text.replace("\\", "\\\\")
-    text = text.replace("'", "’")   # curly apostrophe — safe in filter string
+    text = _curly(text)
     text = text.replace(":", "\\:")
     return text
 

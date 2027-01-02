@@ -58,11 +58,24 @@ def _guide(lines=("क्या पैसा घट रहा है?", VO, "आ
     ("हरेक महिना थोरै पैसा बचाउनुहोस् र लगानी गर्नुहोस्।", True, False),   # Nepali
     ("रुकिए मत!", True, True),
     ("paise bachao", False, False),
-    ("It ends here।", False, False),     # the full stop alone is no Hindi
+    ("It ends here।", True, False), ("₹५,०००", True, False),     # to be drawn with the Hindi font, but no Hindi text
     ("", False, False), (None, False, False),
 ])
 def test_what_counts_as_hindi(text, any_hindi, mostly):
     assert (has_hindi(text), is_hindi(text)) == (any_hindi, mostly)
+
+
+@pytest.mark.parametrize("topic", [
+    "भारत का सबसे अमीर आदमी", "चाय पीने का सही तरीका", "बचत की आदत कैसे डालें", "EMI का जाल: कैसे बचें", "दिवाली", "बचत योजना 2026",
+    "सुबह जल्दी उठने के फायदे", "SIP या FD: कौन बेहतर?", "दुनिया की सबसे छोटी चिड़िया", "पैसे बचाने वाले पाँच आसान तरीके", "शेर अकेला नहीं सोता",
+    "Credit card लेने से पहले यह जान लीजिए", "ISRO ने चाँद पर इतिहास रचा", "मोबाइल की लत छोड़िए", "WhatsApp वाले fraud से बचिए"])
+def test_ordinary_topics_in_hindi(topic):
+    assert is_hindi(topic)
+
+
+@pytest.mark.parametrize("topic", ["पैसे कसे वाचवायचे", "भारतातील सर्वात श्रीमंत माणूस कोण आहे", "पैसा कसरी बचाउने"])
+def test_topics_in_marathi_and_nepali(topic):
+    assert not is_hindi(topic)
 
 
 def test_a_silent_guide_counts_by_what_it_shows():
@@ -184,7 +197,7 @@ def test_real_ffmpeg_draws_and_joins_the_letters(tmp_path):
     assert right - left < 0.8 * (apart[2] - apart[0])
 
 
-@pytest.mark.parametrize("head,tail", [("SIP ", "में निवेश कीजिए"), ("Credit card ", "की किस्त"), ("₹500 SIP-", "वाला")])
+@pytest.mark.parametrize("head,tail", [("SIP ", "में निवेश कीजिए"), ("Credit card ", "की किस्त"), ("₹500 SIP-", "वाला"), ("don't ", "रुकिए मत")])
 def test_a_line_that_starts_in_english_is_joined_as_well(tmp_path, head, tail):
     """HarfBuzz takes the rules from the first letter: the Hindi after it must look as it does alone."""
     _hindi_font()
