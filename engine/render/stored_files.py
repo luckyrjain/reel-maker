@@ -13,7 +13,10 @@ from api.config import settings
 _log = logging.getLogger(__name__)
 
 _DOWNLOADED = re.compile(r"(pexels|wiki)_(.+)\.(mp4|jpg|jpeg|png|webp|gif|tiff?|svg)", re.IGNORECASE)
-_VOICE = re.compile(r"[0-9a-f]{20}\.(mp3|wav|words\.json)")
+_VOICE = re.compile(r"[0-9a-f]{20}\.((mp3|wav|words\.json)(\.tmp)?|[0-9a-f]{8}\.tmp\.wav)")
+# The tmp alternation is there because a SIGKILL mid-write leaves one behind, and anything
+# this pattern does not match is never reclaimed by any sweep. Safe to age out: the removal
+# only touches files untouched for KEEP_UNUSED_FILES_DAYS (90), never a write in progress.
 _SOURCES = {"pexels": "pexels", "wiki": "wikipedia"}
 
 

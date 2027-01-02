@@ -86,13 +86,14 @@ On macOS neither font is present, and Homebrew's `font-noto-color-emoji` is the 
 
 ```bash
 mkdir -p data/fonts/noto data/fonts/andika
-curl -sSo /tmp/noto.deb \
+d=$(mktemp -d)   # not fixed /tmp names: on a shared host another user can pre-plant what we copy
+curl -fsSL --retry 3 -o "$d/noto.deb" \
   https://deb.debian.org/debian/pool/main/f/fonts-noto-color-emoji/fonts-noto-color-emoji_2.051-1_all.deb
-cd /tmp && ar x noto.deb && tar -xJf data.tar.xz ./usr/share/fonts/truetype/noto/NotoColorEmoji.ttf
-cp /tmp/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf "$OLDPWD/data/fonts/noto/"
+(cd "$d" && ar x noto.deb && tar -xJf data.tar.xz ./usr/share/fonts/truetype/noto/NotoColorEmoji.ttf)
+cp "$d/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf" data/fonts/noto/ && rm -rf "$d"
 
 brew install --cask font-andika                       # the letters
-cp ~/Library/Fonts/Andika-{Bold,Regular}.ttf "$OLDPWD/data/fonts/andika/"
+cp ~/Library/Fonts/Andika-{Bold,Regular}.ttf data/fonts/andika/
 ```
 
 Then set `LEARNING_FONTS_DIR=./data/fonts` in `.env`. `data/` is git-ignored, so the fonts are not committed. Check it took:
@@ -288,14 +289,59 @@ Per-reel voice selection (the **Voice** dropdown on the create-reel form) only a
 
 On-screen captions show every spoken word, each piece on its own word times from edge-tts. If you write your own on-screen lines for a beat, those are shown instead.
 
-**Kokoro** (`TTS_PROVIDER=kokoro`) is an alternative local neural TTS with higher quality, but
-requires **Python < 3.13**:
+**Kokoro** (`TTS_PROVIDER=kokoro`) is an alternative local neural TTS. Unlike edge-tts it sends
+nothing anywhere — the model runs on this machine. It needs no torch, and runs on any Python this
+project does (kokoro-onnx declares < 3.15).
+
+Three things it does **not** do, all worth knowing before you set it:
+
+- **It does not cover the kids' app.** `TTS_PROVIDER` governs reel narration only; lesson narration
+  constructs edge-tts directly and never reads the setting, so a lesson's text still goes to
+  Microsoft. That is the wrong way round for privacy and is tracked as `K-22` — not a one-line
+  change, because a lesson's audio is content-hashed into its package and the package's rights
+  metadata names the voice, so switching voices remints every released lesson.
+- **It has no speaking-rate control**, so the `fit_to_length` pass that holds a reel near its target
+  length is skipped and a 30 s guide renders at whatever the voice takes (`K-23`).
+- **It does not work in the Docker image**, which installs neither the extra nor the model files —
+  a container falls back to edge-tts even with `TTS_PROVIDER=kokoro` in `.env`.
 
 ```bash
-.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
-.venv/bin/pip install -e ".[tts]"
-.venv/bin/pip install --no-deps -r overrides.txt
+.venv/bin/pip install -e ".[tts,captions]"  # kokoro-onnx (onnxruntime, no torch); captions = Whisper, for the check below
+.venv/bin/pip install --no-deps -r overrides.txt   # any install puts the old Pillow back — see that file
+
+mkdir -p data/kokoro                        # the two model files, ~350 MB, not in the repo
+B=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+curl -fsSL --retry 3 -o data/kokoro/kokoro-v1.0.onnx "$B/kokoro-v1.0.onnx"
+curl -fsSL --retry 3 -o data/kokoro/voices-v1.0.bin   "$B/voices-v1.0.bin"
+
+# The bytes this project was tested against, and what CI checks. NOT an upstream attestation:
+# GitHub publishes no digest for either asset, and voices-v1.0.bin was re-uploaded 12 days after
+# that tag was first published — a release tag is mutable, so pin the bytes yourself.
+cd data/kokoro && shasum -a 256 -c <<'SUMS' && cd -
+7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5  kokoro-v1.0.onnx
+bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  voices-v1.0.bin
+SUMS
 ```
+
+`KOKORO_MODEL_DIR` points elsewhere if you keep them outside the repo (`data/` is git-ignored).
+kokoro-onnx's own error message names `model-files-v1.1/voices-v1.0.bin`; the `v1.0` tag above
+carries both assets and is what the digests match, so don't "fix" it to match the library.
+
+With the package missing, the files missing, or the files present but far too small — which is what
+a cut-off download leaves behind — `TTS_PROVIDER=kokoro` falls back to edge-tts and says which of
+the two is at fault. A right-sized but *corrupt* model is the one case it cannot catch early: that
+raises inside onnxruntime at the first beat (`K-25`).
+
+The per-reel **Voice** dropdown does not apply: Kokoro always uses its own default (`af_heart`),
+because its voice IDs are a different namespace from edge's. To hear it for yourself:
+
+```bash
+.venv/bin/pytest -m kokoro_audio           # synthesizes real audio, then transcribes it back
+```
+
+That test is deselected by default and CI runs it as its own job. It checks intelligibility by
+running Whisper over the output rather than asserting a duration, since a buzz of the right length
+would pass that — which is also why it needs `.[captions]`.
 
 ---
 
@@ -367,7 +413,8 @@ All values are read from `.env` (or environment variables). Defaults below are t
 | `NVIDIA_ENRICHMENT_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Hosted enrichment/judge model |
 | `NVIDIA_GENERATION_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Hosted generation model |
 | `USE_NVIDIA_FOR_GENERATION` | `false` | Route main guide generation to NVIDIA NIM too (higher measured quality, 81/100 vs 50/100) |
-| `TTS_PROVIDER` | `edge` | `edge` (needs `edge-tts`), `kokoro` (Python < 3.13), or `silent` |
+| `TTS_PROVIDER` | `edge` | `edge` (needs `edge-tts`), `kokoro` (needs `.[tts]` + the model download), or `silent` |
+| `KOKORO_MODEL_DIR` | `./data/kokoro` | Where `kokoro-v1.0.onnx` and `voices-v1.0.bin` live |
 | `ASSET_STORE_DIR` | `./data/assets` | Where footage clips, photos, and TTS cache are stored |
 | `KEEP_UNUSED_FILES_DAYS` | `90` | Downloaded clips and photos and voice files that no render used for so long are removed, and had again by the next render that needs them (a clip you did not pick yourself may then be another one, and if Pexels finds nothing any more, the scene goes on to the AI-made pictures, which can cost money, when you have set a key for them). Finished videos, AI-made pictures and everything of the kids' app stay. `0` keeps everything |
 | `VIDEO_STORE_DIR` | `./data/videos` | Where rendered MP4s, thumbnails, and caption files are stored |
@@ -396,7 +443,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (6384 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (6403; 2 more — `golden` and `kokoro_audio` — are deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)

@@ -29,7 +29,9 @@ dev = [
     "httpx>=0.27,<0.29",
 ]
 tts = [
-    "kokoro>=0.7",
+    # kokoro-onnx, not kokoro: the latter depends on misaki, which caps itself at Python < 3.13, so
+    # on 3.13+ the provider could not be installed at all. Same model, onnxruntime instead of torch.
+    "kokoro-onnx>=0.7,<0.8",
 ]
 captions = [
     "openai-whisper>=20231117",
@@ -44,6 +46,7 @@ markers = [
     "real_dns: runs with the real engine.render.safe_fetch._dns_in_time (a bounded getaddrinfo pre-resolution). Every other test gets a no-op that always answers \"in time\" (tests/conftest.py), so no test performs a real DNS lookup.",
     "real_media_sniffing: runs with the real engine.render.media_policy.sniff_ok. Every other test gets a permissive one (tests/conftest.py), because their fakes serve placeholder bytes such as b\"orig\" rather than valid JPEG/PNG/MP4 headers.",
     "full_size_frame: a tests/test_compositor.py test that renders at the shipped 1080x1920. Every other test in that file renders at a quarter of the width and height (its _small_frame fixture), which is much faster.",
+    "kokoro_audio: real local TTS — loads the ~350 MB kokoro-onnx model and synthesizes actual audio, then transcribes it back with Whisper to check it is intelligible. Needs `pip install -e \".[tts,captions]\"` and the model download in README's TTS section; no network at run time, unlike `golden`. Excluded from the default run by addopts below; run it with `-m kokoro_audio`.",
     "golden: end-to-end smoke test — real edge-tts synthesis + real ffmpeg render, no mocks. Slow (~20s, dominated by a real TTS network call) and needs network access, unlike the rest of the suite (which only needs ffmpeg on PATH, no network). Excluded from the default run by addopts below; see tests/test_golden_reel.py and .github/workflows/ci.yml's golden-reel job, which runs it explicitly.",
 ]
 # Default run skips the `golden` test: it makes a real network call and adds ~20s to every routine
@@ -51,7 +54,7 @@ markers = [
 # explicitly instead. The other real-ffmpeg tests (test_compositor.py) only need a binary on
 # PATH; they stay in the default run and are kept fast by rendering all but one at a quarter-size
 # frame.
-addopts = "-m 'not golden' --strict-markers"
+addopts = "-m 'not golden and not kokoro_audio' --strict-markers"
 
 [build-system]
 requires = ["hatchling"]
