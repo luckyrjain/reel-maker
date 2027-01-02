@@ -78,6 +78,29 @@ ollama pull qwen3:14b      # ~9 GB download; runs locally via Ollama
 
 A smaller model works if VRAM is tight — change `LLM_MODEL` in `.env`. The 3.2B `llama3.2` model is too small and fails schema validation; test any new model with one generation before relying on it.
 
+### 6. The lesson-video fonts (optional, macOS)
+
+The kids learning app draws its slides with Pillow, so it needs a letter font and **the CBDT (bitmap) build** of NotoColorEmoji. The Dockerfile and CI install both, so everything works in the container and in CI without this step. Skip it unless you want the ~163 lesson tests to run on the host too — without the fonts they skip, with a reason that says so.
+
+On macOS neither font is present, and Homebrew's `font-noto-color-emoji` is the **COLRv1** build, which Pillow loads happily and then draws nothing from (`lesson_video._emoji_path()` probes a real glyph, so it is rejected rather than silently producing blank squares). Fetch the same package CI installs:
+
+```bash
+mkdir -p data/fonts/noto data/fonts/andika
+curl -sSo /tmp/noto.deb \
+  https://deb.debian.org/debian/pool/main/f/fonts-noto-color-emoji/fonts-noto-color-emoji_2.051-1_all.deb
+cd /tmp && ar x noto.deb && tar -xJf data.tar.xz ./usr/share/fonts/truetype/noto/NotoColorEmoji.ttf
+cp /tmp/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf "$OLDPWD/data/fonts/noto/"
+
+brew install --cask font-andika                       # the letters
+cp ~/Library/Fonts/Andika-{Bold,Regular}.ttf "$OLDPWD/data/fonts/andika/"
+```
+
+Then set `LEARNING_FONTS_DIR=./data/fonts` in `.env`. `data/` is git-ignored, so the fonts are not committed. Check it took:
+
+```bash
+python -c "from engine.learning import lesson_video as v; print(v.fonts_available())"   # True
+```
+
 ---
 
 ## Running the app
@@ -373,7 +396,7 @@ All values are read from `.env` (or environment variables). Defaults below are t
 ## Development
 
 ```bash
-# Run all tests (6383 tests; 1 more — the `golden` marker — is deselected by default)
+# Run all tests (6384 tests; 1 more — the `golden` marker — is deselected by default)
 .venv/bin/pytest
 
 # Run the golden-reel smoke test too (real edge-tts + real ffmpeg, ~20s, needs network)

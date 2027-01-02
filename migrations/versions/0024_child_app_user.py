@@ -2,7 +2,9 @@
 
 Roles belong to the whole server, not to one database, so the role may already be there, and downgrade
 only takes its rights away. Making it needs a superuser or CREATEROLE, as the user of docker-compose.yml is.
-A dump loaded on another server brings no roles along: go down to 0023 and up again there. Its password is no secret: docker/pg_hba.conf lets nobody else in from the
+A dump loaded on another server brings no roles along: go down to 0023 and up again there.
+
+The role's password is no secret: docker/pg_hba.conf lets nobody else in from the
 child app's network.
 
 When the child's app needs another table or column, grant it in a new migration.
