@@ -592,6 +592,8 @@ unlink .notxt.mp4  (in finally block)
 
 Every drawtext clause carries `:expansion=none` — disables ffmpeg's own `%`-expansion engine wholesale, since the previous `\%` escape for a literal percent sign was never a working escape at all (confirmed empirically against real ffmpeg) and crashed the render on any on-screen text containing `%`. Font: 60px white, black shadow, centered at 73% of frame height. Up to 5 segments per beat.
 
+Lines with Hindi in them are not drawn by `drawtext`: they are written to an `.ass` file beside the video, and one `ass` filter at the end of the chain draws them in the same place (`engine/render/ass.py`).
+
 **Recording the result** (Phase 8h): once `composite_cut()` has returned and `render_cut` has re-read the cut (the "posted while it rendered" check), it builds a `render_output.RenderOutput` and calls `render_output.record(db, cut, output)`, then moves the cut to `in_review`. `record()` computes both fingerprints and every stored value into locals, then assigns the eight render-artifact columns in one block — all or none in memory — without committing, flushing, refreshing or expiring; the done-stamp commit in `job_task` lands them atomically with `status = done`. A re-render replaces all eight wholesale (an operator's thumbnail pick from the previous render is reset).
 
 ---
