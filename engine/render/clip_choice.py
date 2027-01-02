@@ -66,7 +66,7 @@ def _wanted(beat: dict) -> int:
 
 
 def _of_asset(asset: models.Asset) -> dict:
-    return {"id": asset.source_ref if asset.source == "pexels" else "", "asset_id": asset.id,
+    return {"id": asset.source_ref if asset.source == "pexels" else "", "asset_id": asset.id if asset.local_path else None,
             "photo": asset.type == "photo", "blocked": not asset.safe_to_publish}
 
 
@@ -80,13 +80,13 @@ def scenes(db, cut) -> list[dict]:
         scene = {"position": position, "text": _text(beat), "clips": [], "state": "waiting", "people": [],
                  "new": False, "short": False}
         if stored and stored["use"]:
-            on_disk = {asset.source_ref: asset.id for asset in assets if asset.source == "pexels"}
+            on_disk = {asset.source_ref: asset.id for asset in assets if asset.source == "pexels" and asset.local_path}
             use = stored["use"][:_wanted(beat)]
             scene["clips"] = [{**clip, "asset_id": on_disk.get(clip["id"]), "photo": False} for clip in use]
             scene["state"] = "clips"
             # the render adds clips of its own when the scene needs more than were chosen
             known = {*_ids(stored["use"]), *stored["no"]}
-            added = [asset for asset in assets if asset.source == "pexels" and asset.source_ref not in known]
+            added = [asset for asset in assets if asset.source == "pexels" and asset.local_path and asset.source_ref not in known]
             scene["clips"] += [_of_asset(asset) for asset in added][:_wanted(beat) - len(use)]
             scene["short"] = len(scene["clips"]) < _wanted(beat) and not stored.get("all")
             scene["new"] = bool(cut.video_path) and [a.source_ref for a in assets][:len(use)] != _ids(use)
@@ -150,11 +150,12 @@ def _search(db, beat: dict) -> list[dict]:
     return hits
 
 
-def _kept(shown: list[dict], stored: dict, hits: list[dict]) -> list[dict]:
-    """The clips shown, as they are stored. One that only the last render knew has its file here: no link."""
+def _kept(shown: list[dict], stored: dict, hits: list[dict], replaced: str = "") -> list[dict]:
+    """The clips shown, as they are stored. One that only the last render knew has its file here: no link.
+    Without that file (stored_files.py) it can't be had again, so it is left out, and another one comes."""
     known = {clip["id"]: clip for clip in [*hits, *stored["use"]]}
     return [known.get(clip["id"]) or {"id": clip["id"], "duration": 0.0, "link": "", "preview": "", "image": ""}
-            for clip in shown if clip["id"]]
+            for clip in shown if clip["id"] and (clip["id"] in known or clip["asset_id"] or clip["id"] == replaced)]
 
 
 def find_next(db, cut) -> bool:
@@ -215,7 +216,7 @@ def another(db, cut, position: int, clip_id: str) -> bool:
     if not new:
         db.commit()
         return False
-    use = [new[0] if clip["id"] == clip_id else clip for clip in _kept(shown, stored, hits)]
+    use = [new[0] if clip["id"] == clip_id else clip for clip in _kept(shown, stored, hits, replaced=clip_id)]
     _save(cut, position, use, no, stored.get("all", False))
     cut.approved_at = None
     db.commit()

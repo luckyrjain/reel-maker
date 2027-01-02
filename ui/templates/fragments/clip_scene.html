@@ -12,7 +12,7 @@
   <ul class="clip-list">
   {% for clip in scene.clips %}
     <li>
-    {% if clip.photo %}
+    {% if clip.photo and clip.asset_id %}
       <img src="/api/cuts/{{ cut.id }}/clips/{{ clip.asset_id }}" alt="Photo for scene {{ scene.position + 1 }}" loading="lazy">
     {% elif clip.asset_id %}
       <video src="/api/cuts/{{ cut.id }}/clips/{{ clip.asset_id }}" controls muted playsinline preload="metadata"
@@ -21,7 +21,7 @@
       <video src="{{ clip.preview }}" poster="{{ clip.image }}" controls muted playsinline preload="none"
              aria-label="Scene {{ scene.position + 1 }}, clip {{ loop.index }}"></video>
     {% else %}
-      <p class="field-hint">No preview here.</p>
+      <p class="field-hint">No preview here. Render again to get it.</p>
     {% endif %}
     {% if clip.blocked %}<p class="field-hint">May not be posted.</p>{% endif %}
     {% if clip.id and not more %}

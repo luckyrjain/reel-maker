@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     # The voice of reels that did not choose one; a name from engine/render/tts.py::CURATED_EDGE_VOICES.
     edge_voice: str = ""
     asset_store_dir: str = "./data/assets"
+    # Downloaded clips and voice files that no render used for so many days are removed
+    # (engine/render/stored_files.py). 0 keeps everything.
+    keep_unused_files_days: int = 90
     video_store_dir: str = "./data/videos"
     # Pictures and audio of learning packages, named by SHA-256 (engine/learning/packages.py).
     learning_media_dir: str = "./data/learning"

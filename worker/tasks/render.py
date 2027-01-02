@@ -7,6 +7,7 @@ from engine.generation.guide_schema import PlatformGuide
 from engine.observability import record_stage
 from engine.render import clip_choice, render_output, safe_fetch
 from engine.render import shots as beat_shots
+from engine.render import stored_files
 from engine.render.asset_sourcer import get_asset_sourcer, get_hf_sourcer, get_hf_video_sourcer, get_music_sourcer, get_wiki_sourcer, resolve_or_reuse
 from engine.render.compositor import DEFAULT_TEXT_COLOR, composite_cut
 from engine.render.tts import EdgeTTSProvider, SilentProvider, audio_duration, get_tts_provider
@@ -87,6 +88,9 @@ def render_cut(self, db, job, ctx):
                 avoid=avoid,
             )
         asset_time_s += safe_fetch.now() - started
+        for _, path in pairs:
+            if path is not None:
+                stored_files.mark_used(path)
         return pairs
 
     for i, beat in enumerate(beats):

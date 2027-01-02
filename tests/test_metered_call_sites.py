@@ -354,6 +354,19 @@ def test_every_hook_variant_that_came_back_is_returned(ctx):
     assert ev.detail["variant_count"] == 3
 
 
+@pytest.mark.parametrize("step, asked", [
+    ("_maybe_regenerate_caption_hashtags", "_generate_caption_hashtags"),
+    ("_maybe_generate_hook_variants", "generate_hook_variants"),
+])
+def test_with_an_empty_niche_field_these_steps_see_the_niche_of_the_text(ctx, step, asked):
+    import worker.tasks.generate as generate
+    ctx.reel.niche, ctx.reel.context = None, "Football. Football!"
+    with patch.object(generate, "get_enrichment_provider", return_value=_ThreeVariants()), \
+            patch.object(generate, asked, return_value=("", [])) as call:
+        getattr(generate, step)(ctx, _guide())
+    assert "football" in call.call_args.args
+
+
 class _NoVariants:
     billing_label, model = "nvidia", "enr-nim"
     last_usage = {}

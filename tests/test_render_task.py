@@ -697,6 +697,28 @@ def test_the_whole_reel_is_spoken_at_one_speed(tmp_path, mode, silent_beat, voic
     assert seen == ([(texts, texts, [b["duration_s"] for b in spoken])] if spoken else [])
 
 
+def test_the_clips_of_a_render_count_as_used(tmp_path):
+    from worker.tasks.render import render_cut
+
+    job, cut, reel = _job(), _cut(), _reel()
+    db = MagicMock()
+    db.get.side_effect = lambda model, _id: job if model is models.Job else (cut if model is models.Cut else reel)
+    with (
+        patch("worker.tasks.common.SessionLocal", return_value=db),
+        patch("worker.tasks.render.get_asset_sourcer"),
+        patch("worker.tasks.render.get_wiki_sourcer"),
+        patch("worker.tasks.render.get_hf_sourcer"),
+        patch("worker.tasks.render.get_hf_video_sourcer"),
+        patch("worker.tasks.render.get_tts_provider"),
+        patch("worker.tasks.render.resolve_or_reuse", return_value=[(MagicMock(), tmp_path / "clip"), (None, None)]),
+        patch("worker.tasks.render.record_stage"),
+        patch("worker.tasks.render.composite_cut", return_value=(18.0, ["thumb.jpg"], _FAKE_SRT_PATH)),
+        patch("worker.tasks.render.stored_files.mark_used") as used,
+    ):
+        render_cut(1)
+    assert {c.args[0] for c in used.call_args_list} == {tmp_path / "clip"}
+
+
 def test_a_voice_without_a_speed_setting_is_used_as_it_is(tmp_path):
     from engine.render.tts import SilentProvider
     from worker.tasks.render import render_cut

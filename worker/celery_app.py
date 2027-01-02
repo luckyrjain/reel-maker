@@ -52,6 +52,7 @@ celery_app.conf.update(
         # Beat publishes this by name; without a route it lands on the default
         # "celery" queue, which neither documented worker consumes.
         "worker.tasks.maintenance.reap_stuck_jobs":         {"queue": "generation"},
+        "worker.tasks.maintenance.remove_unused_files":     {"queue": "rendering"},  # never beside a render
         "worker.tasks.learning_backup.back_up_learning":    {"queue": "generation"},
         # A lesson can take an hour. On the generation queue four of them would hold up every reel, the reaper and publishing.
         "worker.tasks.learning_lesson.make_lesson":         {"queue": "learning"},
@@ -70,6 +71,11 @@ celery_app.conf.update(
         "pull-publish-metrics": {
             "task": "worker.tasks.metrics.pull_publish_metrics",
             "schedule": 6 * 60 * 60.0,  # every 6 h — engagement doesn't need finer granularity
+        },
+        "remove-unused-files": {
+            "task": "worker.tasks.maintenance.remove_unused_files",
+            "schedule": 6 * 60 * 60.0,  # not daily: the count starts again whenever the app is updated
+            "options": {"expires": 5 * 60 * 60},
         },
         "back-up-learning": {
             "task": "worker.tasks.learning_backup.back_up_learning",
