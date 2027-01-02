@@ -209,9 +209,9 @@ def test_a_whole_sitting_opens_no_connection_and_names_no_other_site(device, db_
 def test_the_child_apps_container_has_no_way_out_and_only_the_proxy_is_public():
     text = Path("docker-compose.yml").read_text()
     services = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n)+)", text.split("\nnetworks:")[0], re.M))
-    assert "    networks: [child_only]\n" in services["child"] and "env_file:" not in services["child"]
+    assert "    networks: [child_network]\n" in services["child"] and "env_file:" not in services["child"]
     assert "ports:" not in services["child"]
-    assert re.search(r"^  child_only:\n    internal: true$", text, re.M)
+    assert re.search(r"^  child_network:\n    internal: true$", text, re.M)
     public = {name: re.findall(r'- "(\d[^"]*)"', body)
               for name, body in services.items() if "ports:" in body}
     assert [p for ports in public.values() for p in ports if not p.startswith("127.0.0.1:")] == ["443:443"]

@@ -9,6 +9,7 @@ All-Python: FastAPI + Celery/Redis + PostgreSQL + SQLAlchemy/Alembic + MoviePy/F
 ## Runtime requirements
 
 - **Dependency caps** — CI and the Dockerfile install with `-c constraints.txt` (exact versions; regeneration command in its header), so a dependency change is now a visible diff. The caps below still bound what a regeneration can pick. They date from when CI installed unpinned: an unannounced major/minor release can break `main` for a reason unrelated to the change under test (this happened once: pytest 9.2 rejected a nested `pytest.approx`, which a cap on the next major would not have prevented, so a failure like that is still fixed in a normal PR; the caps stop the larger jumps). Three tools are therefore capped: `pytest>=8.0,<10` and `httpx>=0.27,<0.29` in `pyproject.toml` (httpx is a 0.x library whose minor releases have removed arguments, and `engine/render/safe_fetch.py` leans on `httpx.Client.stream` and httpcore's `connection.connect_tcp.complete` trace event for the download watchdog), and `ruff>=0.16,<0.17` in `.github/workflows/ci.yml` (0.x minors change rule behaviour even inside `--select F,E9`). The `httpx<0.29` cap now also protects `api/platform_http.py`'s reliance on the module-level `httpx.get/post/put` signatures, and is why the site-8 test compares the YouTube metadata as parsed JSON rather than raw bytes (httpx 0.28 changed the encoder's separators). Raise a cap deliberately, with a full test run on the new version, not by loosening it.
+- **Pillow is newer than MoviePy allows** (`overrides.txt`, installed last with `--no-deps`): MoviePy 2.2.1 asks for Pillow below 12, whose known security problems include the JPEG and TIFF reading used for downloaded photos. Any other `pip install` puts the old one back; `tests/test_packages.py` fails then. `.github/workflows/packages.yml` looks up known problems in all packages once a week.
 - **Starlette ≥ 0.36 / 1.x** — `TemplateResponse` takes `request` as the first positional argument, not inside the context dict. All template calls use `templates.TemplateResponse(request, "template.html", {...})`.
 - **LLM — two tiers:**
   - `LLM_MODEL` (main generation, default `qwen3:14b`) — used for full guide generation and visuals prompts. Any OpenAI-compatible model works. The 3.2B `llama3.2` model is too small — it fails schema validation. Test a new model with one generation before relying on it.
@@ -35,6 +36,7 @@ All-Python: FastAPI + Celery/Redis + PostgreSQL + SQLAlchemy/Alembic + MoviePy/F
 # First-time setup
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/pip install edge-tts          # TTS (Kokoro requires Python <3.13 — skip it)
+.venv/bin/pip install --no-deps -r overrides.txt  # always last: a newer Pillow than MoviePy asks for
 # Optional: Whisper word-level caption timing
 .venv/bin/pip install -e ".[captions]"
 cp .env.example .env              # fill in PEXELS_API_KEY + NVIDIA_API_KEY at minimum; set TTS_PROVIDER=edge for audio
@@ -50,7 +52,7 @@ DATABASE_URL=... .venv/bin/celery -A worker.celery_app beat -l info             
 ollama serve                                                                                  # local LLM (skip if using NVIDIA)
 
 # Tests
-.venv/bin/pytest                            # 6379 tests across 110 files, default run (20 test_compositor tests need ffmpeg
+.venv/bin/pytest                            # 6388 tests across 112 files, default run (20 test_compositor tests need ffmpeg
                                              # on PATH; 3 tests skip without optional packages — kokoro voice, two whisper
                                              # caption tests; 1 golden-reel test is deselected by default — see below.
                                              # ~189 tests SKIP without the LESSON FONTS -- Andika or DejaVu for
@@ -295,7 +297,7 @@ api/
                       without which iPhones and iPads do not play video
   child_app.py        The child's app: a SEPARATE FastAPI process on port 8100 (`uvicorn api.child_app:app --port 8100
                       --no-access-log`, or `docker compose --profile learning up -d` with the HTTPS proxy in Caddyfile).
-                      It must never import an operator, reel, credential or publishing module, and its container has no way out to the internet (docker-compose.yml, `child_only`; a test checks the
+                      It must never import an operator, reel, credential or publishing module, and its container has no way out to the internet (docker-compose.yml, `child_network`; a test checks the
                       loaded modules and the exact route list). The child comes only from the device cookie. Plain
                       HTML forms, no JavaScript and nothing loaded from outside; templates in ui/child/
 
@@ -1092,6 +1094,7 @@ migrations/
     0022_learning_more_questions.py  kls_lesson.more (questions only), kls_course.wanted_at
     0023_cut_approved_at.py  Cut.approved_at, backfilled from the statuses only Approve can
                       reach (`failed` deliberately NOT backfilled — see Key conventions)
+    0024_child_app_user.py  the database user of the child's app (kls_child_app) and its few rights
 
 tests/
   test_evaluator.py           47 tests (3 added in Phase 7w: clip-availability credits a short-particle name, throughline sees the player in an interrogative hook, and its callback is case-insensitive — each mutation-tested at its call site) — all 17 evaluator axes + helpers, multi-platform dedupe,
@@ -1755,6 +1758,8 @@ tests/
                               mutation runs
   test_clip_choice.py         seeing and changing clips before the render: what is shown, kept, refused; the render's use of it
   test_licence_notice.py      a picture that may not be posted: told on the card, Publish hidden and refused early
+  test_child_db_user.py       the child's app on a real PostgreSQL with its own user: everything it does works, the rest is refused
+  test_packages.py            the installed Pillow is the one in overrides.txt
   test_stored_files.py        what is removed and what never is, a later render getting it back, the log limits
   test_shots.py               shots.py with real ffmpeg, one reader for each beat, search_many(), the pins
   test_own_script.py          "I wrote a script": the operator's words are spoken as written, nothing added, no replacement by AI
@@ -2257,6 +2262,7 @@ Video files live on disk (`VIDEO_STORE_DIR`); Wikipedia images in `ASSET_STORE_D
 - **A Wikipedia photo only for people, bands and places**: `person_names()` is a guess ("Compound Interest" has the shape of a name), so `WikipediaImageSource.search()` keeps a page with coordinates (a place) and asks Wikidata what any other page is about (`P31` in `_PEOPLE`). Anything else, a fictional character too, gives nothing, which leaves the beat to Pexels. Only a clear answer turns a page down: if Wikidata can't be reached or says something odd, the picture is used as before, and pinned (R-26).
 - **Wikipedia licensing**: always check `asset.safe_to_publish` before publishing. Wikipedia images are often CC-BY-SA (requires attribution) or non-free. Pexels assets hardcode `safe_to_publish=True`.
 - **A downloaded file may be gone, its row not** (`engine/render/stored_files.py`): `Asset.local_path` is None after the file was removed as unused. Anything that reads a pinned asset must allow for that: `resolve_or_reuse()` looks the clip up again (a clip a person chose comes back as the same clip, a searched one may be another; one that was kept without a link can't come back, so its file is never removed). If the search finds nothing, the clips that still have a file are shown, nothing is paid for, and the pins stay for the next try, `_cache_asset()` fills the path in again, the clips page shows "No preview here". The time of a file's last change IS the time of its last use, so a new place that uses a cached clip or voice file must call `mark_used()`. The removal runs on the `rendering` queue, one job at a time, so never beside a render; lessons share the voice files from another queue, hence the second look at the file's age right before it goes. Only names the app itself makes are removed; finished videos, pictures an AI service was paid for (`hf`, `hfvid`) and the kids' folders never are.
+- **The child's app has a database user of its own** (`kls_child_app`, migration 0024): it reads ten `kls_` tables, adds devices, shown items and events, and changes three columns. A new table, or a new column that the child's app writes, needs a grant in a new migration. The password of the full user is public (docker-compose.yml), so `docker/pg_hba.conf` is the real lock: from the child app's network (a fixed address range, written in both files) only this user gets in.
 - **TTS caching**: `EdgeTTSProvider.synthesize(text, rate="+0%")` is idempotent. Cache key includes voice + rate + normalized text. `fit_to_length()` may produce a second file for each beat, all at one adjusted rate. Clearing `ASSET_STORE_DIR/tts/` forces re-synthesis.
 - **Observability**: wrap slow/paid call sites with `record_stage(db, reel_id, "stage_name")`. The context manager writes a `StageEvent` row on exit (success or failure). Do not instrument trivial DB operations. An LLM stage goes through `engine/generation/metered_llm.py::metered_call()` instead (Phase 8l): it opens `record_stage` itself and fills the label, model, tokens, cost and call counts, so a new LLM stage never writes that bookkeeping by hand and never works out a billing label from settings.
 - **LLM helpers re-raise Celery's soft time limit** (Phase 8l): `SoftTimeLimitExceeded` is an `Exception` subclass, so an LLM helper that degrades with `except Exception` must put `except SoftTimeLimitExceeded: raise` before it (`_enrich_batch`, `_make_conflict_stub`, `judge`, `generate_hook_variants`, `llm_enrich`, `_generate_caption_hashtags` all do; `tests/test_llm_helpers_soft_limit.py` has one test per clause for the first five, `tests/test_generate_task.py` covers `_generate_caption_hashtags`). The visuals stage's reply parsing re-raises it too (`tests/test_metered_call_sites.py`). `metered_call` also raises it again if a helper swallowed one that a call raised or that the Meter's usage accounting raised, as a best-effort second line (a limit landing elsewhere in the Meter is not stored), so the clauses above are what the rule rests on.

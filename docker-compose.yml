@@ -8,6 +8,7 @@ services:
     image: postgres:16
     restart: unless-stopped
     logging: *small-logs
+    command: postgres -c hba_file=/etc/postgresql/pg_hba.conf
     environment:
       POSTGRES_DB: reelmaker
       POSTGRES_USER: reelmaker
@@ -18,7 +19,8 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    networks: [default, child_only]
+      - ./docker/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    networks: [default, child_network]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U reelmaker"]
       interval: 5s
@@ -184,10 +186,11 @@ services:
     command: uvicorn api.child_app:app --host 0.0.0.0 --port 8100 --no-access-log
     # This network has no way out, so nothing about a child can be sent to the internet, whatever
     # the code does (P0-40). It also means that this port cannot be published: use the proxy.
-    networks: [child_only]
+    networks: [child_network]
     # No env file here: this process must not hold the operator's password or API keys.
+    # Its database user may read the lessons and store answers, and see nothing of the reels (migration 0024).
     environment:
-      DATABASE_URL: postgresql+psycopg2://reelmaker:reelmaker@postgres:5432/reelmaker
+      DATABASE_URL: postgresql+psycopg2://kls_child_app:kls_child_app@postgres:5432/reelmaker
       LEARNING_CHILD_HOST: ${LEARNING_CHILD_HOST:-localhost}
       HOUSEHOLD_TIMEZONE: ${HOUSEHOLD_TIMEZONE:-Asia/Kolkata}
     volumes:
@@ -201,7 +204,7 @@ services:
     restart: unless-stopped
     logging: *small-logs
     profiles: ["learning"]
-    networks: [default, child_only]
+    networks: [default, child_network]
     ports:
       - "443:443"
     environment:
@@ -213,8 +216,11 @@ services:
       - child
 
 networks:
-  child_only:
+  child_network:
     internal: true
+    ipam:
+      config:
+        - subnet: 10.213.57.0/28  # also in docker/pg_hba.conf
 
 volumes:
   postgres_data:
