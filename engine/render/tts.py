@@ -19,7 +19,6 @@ from engine.render.stored_files import mark_used
 # Short words the TTS spells out letter-by-letter because they look like acronyms.
 _ACRONYM_FIXES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"\bEmi\b"), "Emmy"),
-    (re.compile(r"\bEMI\b"), "Emmy"),
 ]
 
 # Contractions missing their apostrophe — LLMs frequently omit them, causing
@@ -64,14 +63,15 @@ def _normalize_for_tts(text: str) -> str:
     2. Expand short words that get spelled out as acronyms (Emi → Emmy).
     3. Strip accents so accented names (Martínez, Álvarez) are pronounced
        naturally by an English neural voice. Only the accents of Latin letters: the
-       vowel signs of Hindi are marks too, and "पैसे" without them is "पस".
+       vowel signs of Hindi are marks too, and "पैसे" without them is "पस". The
+       invisible marks that choose the look of an emoji go as well.
     """
     for pattern, replacement in _CONTRACTION_FIXES:
         text = pattern.sub(replacement, text)
     for pattern, replacement in _ACRONYM_FIXES:
         text = pattern.sub(replacement, text)
     return unicodedata.normalize("NFC", "".join(
-        c for c in unicodedata.normalize("NFD", text) if not "\u0300" <= c <= "\u036f"
+        c for c in unicodedata.normalize("NFD", text) if not ("\u0300" <= c <= "\u036f" or "\ufe00" <= c <= "\ufe0f")
     ))
 
 

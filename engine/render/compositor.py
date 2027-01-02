@@ -267,6 +267,24 @@ def _fit_font_size(line: str) -> int:
     return size if width <= limit else max(1, int(size * limit / width))
 
 
+def _pieces(line: str) -> list[tuple[str, str]]:
+    """(text, x position) for each drawtext that a line needs. HarfBuzz takes the rules for joining letters
+    from the first letter of the text, and drawtext gives it the whole line: in "SIP में निवेश" those are the
+    English ones, and the Hindi comes out as loose signs on top of each other. So the English words before the
+    first Hindi word are drawn on their own. English after Hindi needs nothing."""
+    middle = "(w-text_w)/2"
+    first = next((m for m in re.finditer(r"\S+", line) if has_hindi(m.group())), None)
+    at = first.start() + re.search("[\u0900-\u097f]", first.group()).start() if first else 0   # "SIP-वाला"
+    font = _ffmpeg_font(line)
+    if not re.search("[A-Za-z]", line[:at]) or not font:
+        return [(line, middle)]
+    from PIL import ImageFont
+    sized = ImageFont.truetype(font, _fit_font_size(line))
+    head, whole = sized.getlength(line[:at]), sized.getlength(line[:at]) + sized.getlength(line[at:])
+    left = (TARGET_W - whole) / 2
+    return [(line[:at].rstrip(), f"{left:.0f}"), (line[at:], f"{left + head:.0f}")]
+
+
 def _look(line: str, color: str) -> str:
     """Font, and for Hindi the strokes around it: its font has one weight only, which is thin next to the
     bold English one. `y_align=font` keeps the bar on top of the letters at one height from line to line."""
@@ -488,16 +506,17 @@ def _build_text_filter(
             ]
 
         for line, seg_start, seg_end in timed:
-            escaped = _escape_drawtext(line)
-            parts.append(
-                f"drawtext=enable='between(t,{seg_start:.3f},{seg_end:.3f})'"
-                f":text='{escaped}'"
-                f":expansion=none"
-                f"{_look(line, text_color)}"
-                f":fontsize={_fit_font_size(line)}:fontcolor={text_color}"
-                f":shadowcolor=black@0.85:shadowx=2:shadowy=2"
-                f":x=(w-text_w)/2:y={_TEXT_Y}"
-            )
+            for piece, x in _pieces(line):
+                escaped = _escape_drawtext(piece)
+                parts.append(
+                    f"drawtext=enable='between(t,{seg_start:.3f},{seg_end:.3f})'"
+                    f":text='{escaped}'"
+                    f":expansion=none"
+                    f"{_look(line, text_color)}"
+                    f":fontsize={_fit_font_size(line)}:fontcolor={text_color}"
+                    f":shadowcolor=black@0.85:shadowx=2:shadowy=2"
+                    f":x={x}:y={_TEXT_Y}"
+                )
 
         t_start += duration
 

@@ -310,6 +310,7 @@ def build_visuals_messages(beats: list[dict], niche: str) -> list[dict]:
             f"BEAT {b['index']} ({b['beat_type']}, {b['duration_s']}s)\n"
             f"{player_hint}"
             f"  VO: {b['vo_script']}"
+            + (f"\n  THE SCRIPT WANTS THIS PICTURE (say it in English): {b['wanted']}" if b.get("wanted") else "")
         )
 
     beat_list = "\n\n".join(lines)

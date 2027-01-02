@@ -47,8 +47,15 @@ def _guide(lines=("क्या पैसा घट रहा है?", VO, "आ
     (VO, True, True),
     ("The word नमस्ते means hello in Hindi.", True, False),
     ("HOOK\n[Visual: an empty wallet on a wooden table]\nक्या आपकी बचत हर साल घट रही है?", True, True),
-    ("[Visual: a long and careful look at an old wooden table with an empty wallet on it] पैसा घटता है।", True, True),
+    ("[Visual: a long and careful look at an old wooden table with an empty wallet on it] पैसा घट रहा है।", True, True),
     ("SIP और mutual fund में invest करना best है", True, True),
+    ("Visual: a long and careful look at an old wooden table with an empty wallet on it\nपैसा घट रहा है।", True, True),
+    ("(Visual: a long look at an old wooden table with an empty wallet) पैसा घट रहा है।", True, True),
+    ("What does नमस्ते mean?", True, False),
+    ("5 Hindi words to learn: पानी, खाना, घर, दोस्त, किताब", True, False),
+    ("दर महिन्याला थोडे पैसे बाजूला ठेवा आणि बचत करा.", True, False),       # Marathi
+    ("हरेक महिना थोरै पैसा बचाउनुहोस् र लगानी गर्नुहोस्।", True, False),   # Nepali
+    ("रुकिए मत!", True, True),
     ("paise bachao", False, False),
     ("It ends here।", False, False),     # the full stop alone is no Hindi
     ("", False, False), (None, False, False),
@@ -59,7 +66,9 @@ def test_what_counts_as_hindi(text, any_hindi, mostly):
 
 def test_a_silent_guide_counts_by_what_it_shows():
     raw = json.loads(_guide(lines=("", "", ""), shown=["पैसे बचाइए"]))
-    assert guide_is_hindi(MasterGuide(**raw)) and guide_is_hindi(MasterGuide(**raw).cuts[0])
+    assert guide_is_hindi(MasterGuide(**raw))
+    spoken = json.loads(_guide(lines=("Is money shrinking?", "It is.", "Start now."), shown=["पैसे बचाइए"]))
+    assert not guide_is_hindi(MasterGuide(**spoken))    # the lines on screen will be made from the speech
     assert not guide_is_hindi(MasterGuide(**json.loads(_valid_guide_raw())))
 
 
@@ -67,6 +76,8 @@ def test_a_silent_guide_counts_by_what_it_shows():
 
 def test_vowel_signs_reach_the_voice_and_accents_do_not():
     assert _normalize_for_tts("पैसे ज़रूरी हैं। Martínez isnt ready") == "पैसे ज़रूरी हैं। Martinez isn't ready"
+    assert _normalize_for_tts("love \u2764\ufe0f") == "love \u2764"
+    assert _normalize_for_tts("EMI की किस्त, Emi Martínez") == "EMI की किस्त, Emmy Martinez"
 
 
 @pytest.mark.parametrize("chosen,default,text,used", [
@@ -100,8 +111,14 @@ def test_the_hindi_full_stop_ends_a_sentence():
     assert derive_on_screen(VO) == ["हर महीने SIP में ₹500 डालिए", "छोटी रकम भी बड़ी बन सकती है,"]
     assert is_automatic(VO, derive_on_screen(VO))
     assert split_captions("पैसा घटता है। रुकिए मत!") == [["पैसा", "घटता", "है।"], ["रुकिए", "मत!"]]
+    assert split_captions("पैसा घटता है।रुकिए मत!") == [["पैसा", "घटता", "है।"], ["रुकिए", "मत!"]]
+    assert split_captions("यानी Rs. 500, रु. 500 डॉ. राम") == [["यानी", "Rs.", "500,", "रु.", "500", "डॉ.", "राम"]]
     assert compositor._split_vo_sentences("एक। दो॥ तीन") == ["एक", "दो", "तीन"]
     beats = parse("पहला वाक्य यह है। दूसरा वाक्य यह है। तीसरा वाक्य यह है।", own_script=True)
+    tight = parse("पहला वाक्य यह है।दूसरा वाक्य यह है।तीसरा वाक्य यह है।", own_script=True)
+    assert [b.vo_script for b in tight] == [b.vo_script for b in beats]
+    short = parse("डॉ. शर्मा ने रु. 500 दिए। दूसरा वाक्य यह है। तीसरा वाक्य यह है।", own_script=True)
+    assert short[0].vo_script == "डॉ. शर्मा ने रु. 500 दिए।"
     assert [b.vo_script for b in beats] == ["पहला वाक्य यह है।", "दूसरा वाक्य यह है।", "तीसरा वाक्य यह है।"]
 
 
@@ -164,6 +181,26 @@ def test_real_ffmpeg_draws_and_joins_the_letters(tmp_path):
     # joined, the two letters are one sign; not joined, they stand side by side as in "कष"
     apart = _box("कष", tmp_path / "b.png")
     assert right - left < 0.8 * (apart[2] - apart[0])
+
+
+@pytest.mark.parametrize("head,tail", [("SIP ", "में निवेश कीजिए"), ("Credit card ", "की किस्त"), ("₹500 SIP-", "वाला")])
+def test_a_line_that_starts_in_english_is_joined_as_well(tmp_path, head, tail):
+    """HarfBuzz takes the rules from the first letter: the Hindi after it must look as it does alone."""
+    _hindi_font()
+
+    def ink(line, name):
+        box = _box(line, tmp_path / name)
+        return Image.open(tmp_path / name).convert("L").point(lambda v: 255 if v > 128 else 0), box
+
+    mixed, box = ink(head + tail, "a.png")
+    alone, only = ink(tail, "b.png")
+    width = only[2] - only[0]
+    same = mixed.crop((box[2] - width, only[1], box[2], only[3]))
+    differing = sum(a != b for a, b in zip(same.tobytes(), alone.crop(only).tobytes(), strict=True))
+    assert differing < 0.03 * len(same.tobytes())                    # loose letters differ in about a third
+    assert abs((box[0] + box[2]) / 2 - 540) < 8                      # the two pieces together are in the middle
+    gap = mixed.crop((box[0], 0, box[2] - width, 1920)).getbbox()    # and the English part is there, before it
+    assert gap and gap[2] - gap[0] > 60
 
 
 def test_the_font_has_every_letter_of_a_mixed_line():
@@ -274,7 +311,8 @@ def test_a_weak_hindi_script_was_judged_all_the_same():
 def test_nothing_is_added_to_a_hindi_script():
     stub = BeatStub(index=0, beat_type="body", section="", player="Warren Buffett", vo_script=VO, duration_s=4.0)
     llm = MagicMock()
-    _enrich_with_insight([stub], TOPIC, llm, "money")
+    line = BeatStub(index=1, beat_type="body", section="", player="Warren Buffett", vo_script="SIP रोकिए मत", duration_s=4.0)
+    _enrich_with_insight([stub, line], TOPIC, llm, "money")
     assert stub.vo_script == VO and not llm.complete.called
     beats = [BeatStub(index=i, beat_type=t, section="", player="", vo_script=VO, duration_s=4.0)
              for i, t in enumerate(("hook", "body", "cta"))]
@@ -282,6 +320,36 @@ def test_nothing_is_added_to_a_hindi_script():
             patch.object(generate, "_make_conflict_stub") as conflict:
         guide, _ = _run("money", text=TOPIC)
     assert not conflict.called and len(guide.cuts[0].beats) == 3
+    assert is_hindi(guide.cuts[0].caption)        # the model gave none
+
+
+def test_a_picture_note_in_hindi_is_put_into_english_by_the_model():
+    beats = [BeatStub(index=i, beat_type=t, section="", player="", vo_script=VO, duration_s=4.0, visual=v)
+             for i, (t, v) in enumerate((("hook", "खाली बटुआ मेज़ पर"), ("body", "a red kite"), ("cta", "")))]
+    llm = MagicMock()
+    llm.complete.return_value = json.dumps([{"index": i, "visual_direction": "empty wallet on wooden table"} for i in range(3)])
+    with patch("tests.test_structured_niche._stubs", return_value=beats):
+        guide, _ = _run("money", llm=llm, text=TOPIC)
+    assert [b.visual_direction for b in guide.cuts[0].beats] == [
+        "empty wallet on wooden table", "a red kite", "empty wallet on wooden table"]
+    asked = [t for t in (_text(c.args[0]) for c in llm.complete.call_args_list) if "BEAT 0" in t][0]
+    assert "say it in English): खाली बटुआ मेज़ पर" in asked and asked.count("say it in English") == 1
+
+
+@pytest.mark.parametrize("raw,answer,kept", [
+    (_guide(), Judgement(50, ["LLM judge unavailable (neutral score applied): down"], None), True),
+    (_guide(), Judgement(50, ["Shareability: dry"], {"shareability": 2}), False),
+    (_valid_guide_raw(), Judgement(50, ["LLM judge unavailable (neutral score applied): down"], None), False),
+])
+def test_without_a_judge_a_hindi_script_is_kept(raw, answer, kept):
+    reel = _reel()
+    reel.context = TOPIC
+    ctx = _generation_context(reel, MagicMock())
+    with patch.object(generate, "_generate_from_structured_script", return_value=MasterGuide(**json.loads(raw))), \
+            patch.object(generate, "heartbeat"), patch.object(generate, "score_guide", return_value=(60, [])), \
+            patch.object(generate, "get_enrichment_provider"), patch.object(generate, "metered_call", return_value=answer):
+        result = generate._try_structured_path(ctx, [])
+    assert (result.guide is not None) is kept
 
 
 # ── the render ───────────────────────────────────────────────────────────────

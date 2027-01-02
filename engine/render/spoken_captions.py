@@ -15,8 +15,9 @@ from engine.generation.script_parser import _MAX_LINE_CHARS, derive_on_screen
 from engine.render.captions import CaptionSegment
 
 _SENTENCE_END = re.compile(r"[.!?…।॥][\"'”’)]*$")
-_SHORT_FORM = re.compile(r"^(?:Dr|Mr|Mrs|Ms|St|vs|e\.g|i\.e)\.$", re.IGNORECASE)
+_SHORT_FORM = re.compile(r"^(?:Dr|Mr|Mrs|Ms|Rs|St|vs|रु|डॉ|e\.g|i\.e)\.$", re.IGNORECASE)
 _PAUSE_END = re.compile(r"[,;:—–]$")
+_NO_SPACE = re.compile(r"([।॥])(?=\w)")   # "यह है।वह था"
 _HAS_SOUND = re.compile(r"\w")
 
 
@@ -48,7 +49,7 @@ def split_captions(vo: str) -> list[list[str]]:
     is filled, preferring to end at a comma, and never leaves one short word alone at the end."""
     pieces: list[list[str]] = []
     line: list[str] = []
-    for word in vo.split():
+    for word in _NO_SPACE.sub(r"\1 ", vo).split():
         if line and len(" ".join([*line, word])) > _MAX_LINE_CHARS:
             pieces.append(line)
             line = []

@@ -9,12 +9,17 @@ Hindi written with English letters ("paise bachao") counts as English here: noth
 """
 import re
 
+from engine.generation.script_parser import without_notes
+
 _LETTER = re.compile("[\u0900-\u0963\u0970-\u097f]")   # without the danda, which other scripts use too
 _LATIN = re.compile("[A-Za-z]")
-_NOTE = re.compile(r"\[[^\[\]]*\]")   # "[Visual: an empty wallet]" in a script in Hindi is usually in English
+_WORD = re.compile("[\u0900-\u0963\u0970-\u097f]+")
 
 # Hindi as people write it is full of English words: "SIP और mutual fund में invest करना best है".
 _SHARE = 0.25
+# No Hindi sentence gets far without one of these. Marathi, Nepali and Sanskrit, which use the same letters, do
+# not have them, and neither does "5 Hindi words to learn: पानी, खाना".
+_SMALL_WORDS = set("है हैं में और को के से नहीं क्या यह भी आप हम".split())
 
 WRITE_IN_HINDI = (
     "LANGUAGE: the topic is in Hindi, so everything the viewer hears or reads must be in natural, everyday "
@@ -32,14 +37,24 @@ def has_hindi(text: str | None) -> bool:
     return bool(_LETTER.search(text or ""))
 
 
-def is_hindi(text: str | None) -> bool:
-    words = _NOTE.sub(" ", text or "").split()
-    hindi = sum(1 for w in words if _LETTER.search(w))
+def _hindi_words(text: str) -> tuple[list[str], int]:
+    """(the words in Hindi letters, how many others), or no words at all when those are few."""
+    words = without_notes(text).split()   # the notes in a Hindi script are usually in English
+    hindi = [w for w in words if _LETTER.search(w)]
     other = sum(1 for w in words if _LATIN.search(w) and not _LETTER.search(w))
-    return hindi > 0 and hindi >= _SHARE * (hindi + other)
+    return (hindi if len(hindi) >= _SHARE * (len(hindi) + other) else []), other
+
+
+def is_hindi(text: str | None) -> bool:
+    hindi, other = _hindi_words(text or "")
+    short = not other and 0 < len(hindi) <= 4     # "रुकिए मत!"
+    return short or not _SMALL_WORDS.isdisjoint(_WORD.findall(" ".join(hindi)))
 
 
 def guide_is_hindi(guide) -> bool:
-    """Whether what a guide (or one platform's part of it) says and shows is in Hindi."""
-    cuts = getattr(guide, "cuts", None) or [guide]
-    return is_hindi(" ".join(part for cut in cuts for b in cut.beats for part in (b.vo_script or "", *(b.on_screen_text or []))))
+    """Whether a guide is in Hindi: what it says, or what it shows when nobody speaks. (The lines on
+    screen are made from the speech anyway.) Going by the letters is enough here, and a few short lines
+    may have none of the small words."""
+    beats = [b for cut in guide.cuts for b in cut.beats]
+    return bool(_hindi_words(" ".join(b.vo_script or "" for b in beats).strip()
+                    or " ".join(line for b in beats for line in b.on_screen_text or []))[0])

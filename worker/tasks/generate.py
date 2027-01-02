@@ -27,14 +27,14 @@ from engine.generation.llm import (
     unwrap_json_list,
 )
 from engine.generation.metered_llm import enforce_budget, metered_call
-from engine.generation.llm_judge import judge
+from engine.generation.llm_judge import UNAVAILABLE, judge
 from engine.generation.niche import about_niche, clean_niche, is_football_niche, niche_for
 from engine.generation.postprocess import clean_guide
 from engine.generation.prompt import build_messages, build_visuals_messages
 from engine.generation.script_parser import BeatStub
 from engine.generation import script_parser
 from engine.hidden_text import strip_tag_chars
-from engine.hindi import WRITE_IN_HINDI, guide_is_hindi, is_hindi
+from engine.hindi import WRITE_IN_HINDI, guide_is_hindi, has_hindi, is_hindi
 from engine.generation.visual_fallback import (
     _fallback_visual,
     _first_person,
@@ -276,7 +276,7 @@ def _generate_from_structured_script(
 
     conflict_visual: dict[int, str] = {}
     # _has_conflict_beat() knows English words only, so a Hindi script would get a second "but" every time.
-    if not own_script and not _has_conflict_beat(stubs) and not any(is_hindi(s.vo_script) for s in stubs):
+    if not own_script and not _has_conflict_beat(stubs) and not is_hindi(" ".join(s.vo_script for s in stubs)):
         result = metered_call(db, reel.id, "enrich_conflict", enrichment_llm,
                               lambda m: _make_conflict_stub(context, m, index=len(stubs) - 1, niche=niche))
         if result:
@@ -295,9 +295,13 @@ def _generate_from_structured_script(
     beat_dicts = [
         {"index": s.index, "beat_type": s.beat_type,
          "duration_s": s.duration_s, "vo_script": s.vo_script,
-         "player": s.player}
+         "player": s.player, "wanted": s.visual if has_hindi(s.visual) else ""}
         for s in stubs
     ]
+    # The footage search understands English only, so the model puts a picture note in Hindi into English.
+    for s in stubs:
+        if has_hindi(s.visual):
+            s.visual = ""
     visuals_messages = build_visuals_messages(beat_dicts, niche)
 
     visuals: dict[int, str] = {}
@@ -342,6 +346,8 @@ def _generate_from_structured_script(
     )
     if not caption:
         caption, hashtags = _fallback_caption_hashtags(niche)
+        if is_hindi(" ".join(s.vo_script for s in stubs)):
+            caption = "पूरी बात इस वीडियो में है। आप क्या सोचते हैं?"
 
     platform_guides = []
     for cut in cuts:
@@ -542,7 +548,9 @@ def _try_structured_path(ctx: _GenerationContext, stubs: list[BeatStub]) -> Guid
             ctx.job.meta = {**(ctx.job.meta or {}), "own_script_floor_failures": floor_failures}
         # Fall through to the standard path if quality is too low, but never for a script that the
         # person asked to have used: for that one the score is only advice.
-        if score < ctx.quality_threshold and not ctx.own_script:
+        # A Hindi script has no score at all when the judge is down (see _combined_score()): keep the person's words.
+        unscored = guide_is_hindi(guide) and any(i.startswith(UNAVAILABLE) for i in issues)
+        if score < ctx.quality_threshold and not ctx.own_script and not unscored:
             ctx.job.meta = {**(ctx.job.meta or {}), "structured_score": score, "structured_fallback": True}
             return GuideResult(None, score, issues, None)
         return GuideResult(guide, score, issues, None)

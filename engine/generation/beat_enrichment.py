@@ -104,8 +104,9 @@ def _enrich_batch(batch: list[BeatStub], context: str, llm, niche: str | None) -
 
 
 def _enrich_with_insight(stubs: list[BeatStub], context: str, llm, niche: str | None) -> None:
-    # What "shallow" means is a list of English words, so a Hindi beat would always count as shallow.
-    shallow = [s for s in stubs if _is_shallow_beat(s, niche) and not is_hindi(s.vo_script)]
+    if is_hindi(" ".join(s.vo_script for s in stubs)):
+        return   # what "shallow" means is a list of English words: every Hindi beat would count as shallow
+    shallow = [s for s in stubs if _is_shallow_beat(s, niche)]
     if not shallow:
         return
     stub_map = {s.index: s for s in shallow}

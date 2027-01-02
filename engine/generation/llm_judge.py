@@ -45,6 +45,8 @@ class _JudgeResult(BaseModel):
     shareability_issue: str | None = None
 
 
+UNAVAILABLE = "LLM judge unavailable"
+
 _SYSTEM = """\
 You are a quality judge for short-form {video}.
 Score the GENERATED SCRIPT against the SOURCE CONTEXT on 5 dimensions (each 0-20).
@@ -222,7 +224,7 @@ def judge(
         raise
     except Exception as exc:
         # No dimensions: nothing was measured, so no floor can have been failed. See Judgement.
-        return Judgement(50, [f"LLM judge unavailable (neutral score applied): {exc}"], None)
+        return Judgement(50, [f"{UNAVAILABLE} (neutral score applied): {exc}"], None)
 
     score = (
         result.factual_accuracy
